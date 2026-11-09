@@ -1,0 +1,91 @@
+<Window x:Class="AgentDeck.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AgentDeck" Width="1320" Height="820" MinWidth="840" MinHeight="580"
+        WindowStartupLocation="CenterScreen" Loaded="OnLoaded">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="16,10">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <Button Content="Projects" Click="ToggleProjects"/>
+          <Button Content="Monitor" Click="ToggleMonitor"/>
+          <Button x:Name="SkillsButton" Content="Skills" Click="ShowSkills" Visibility="Collapsed"/>
+          <Button Content="Settings" Click="ShowSettings"/>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <TextBlock Text="◈" Foreground="{StaticResource Mint}" FontSize="22" Margin="0,0,10,0"/>
+          <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
+          <TextBlock Text="WORKSPACE" Foreground="{StaticResource Muted}" FontSize="10" Margin="14,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition x:Name="ProjectsColumn" Width="225"/>
+        <ColumnDefinition Width="5"/>
+        <ColumnDefinition Width="*" MinWidth="370"/>
+        <ColumnDefinition Width="5"/>
+        <ColumnDefinition x:Name="MonitorColumn" Width="285"/>
+      </Grid.ColumnDefinitions>
+      <Border x:Name="ProjectsPanel" Background="{StaticResource Panel}" Padding="14">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="PROJECTS" Foreground="{StaticResource Mint}" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,10"/>
+            <Button Content="+ Add project" Click="AddProject"/>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="AGENT ROSTER" Foreground="{StaticResource Mint}" FontSize="11" FontWeight="SemiBold" Margin="0,10,0,8"/>
+            <TextBlock x:Name="CodexHealth" TextWrapping="Wrap" Margin="0,0,0,5"/>
+            <TextBlock x:Name="ClaudeHealth" TextWrapping="Wrap" Margin="0,0,0,5"/>
+            <TextBlock x:Name="LocalHealth" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <Button Content="Refresh health" Click="RefreshHealth"/>
+          </StackPanel>
+          <ListBox x:Name="ProjectsList" DisplayMemberPath="Name" SelectionChanged="ProjectChanged" Margin="0,8"/>
+        </DockPanel>
+      </Border>
+      <GridSplitter x:Name="ProjectsSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource Line}"/>
+      <Grid Grid.Column="2" Margin="18,12">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,10">
+          <TextBlock x:Name="ProjectTitle" FontSize="24" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ProjectDetail" Foreground="{StaticResource Muted}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <ScrollViewer x:Name="ConversationScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+          <StackPanel x:Name="Conversation"/>
+        </ScrollViewer>
+        <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="6" Padding="10" AllowDrop="True" DragOver="DragAttachment" Drop="DropAttachment">
+          <StackPanel>
+            <TextBlock x:Name="SelectedSkillsText" Foreground="{StaticResource Mint}" TextWrapping="Wrap"/>
+            <WrapPanel x:Name="DraftAttachments"/>
+            <TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="78" MaxHeight="180" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Ctrl+Enter submits. Paste or drop images here."/>
+            <DockPanel Margin="0,8,0,0">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="CancelButton" Content="Cancel" IsEnabled="False" Click="CancelTask"/>
+                <Button x:Name="RunButton" Content="Save prompt" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Click="Submit"/>
+              </StackPanel>
+              <WrapPanel>
+                <Button Content="Attach files" Click="AddFiles"/>
+                <Button Content="Paste image" Click="PasteImage"/>
+                <Button Content="Compare" Click="CompareImages"/>
+              </WrapPanel>
+            </DockPanel>
+            <TextBlock x:Name="ComposerStatus" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+      </Grid>
+      <GridSplitter x:Name="MonitorSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource Line}"/>
+      <Border x:Name="MonitorPanel" Grid.Column="4" Background="{StaticResource Panel}" Padding="14">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="EXECUTION" Foreground="{StaticResource Mint}" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,8"/>
+            <TextBlock x:Name="ExecutionStatus" Text="Ready" FontSize="17" Margin="0,0,0,10"/>
+            <TextBlock x:Name="UsageText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Activity"/></ScrollViewer>
+        </DockPanel>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>

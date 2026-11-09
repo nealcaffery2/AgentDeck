@@ -1,0 +1,274 @@
+using Microsoft.Win32;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace AgentDeck;
+
+public partial class MainWindow : Window
+{
+    private readonly DeckStore store;
+    private readonly string data;
+    private readonly List<Project> projects;
+    private readonly List<Attachment> draft = [];
+    private List<Entry> entries = [];
+    private Settings settings;
+    private Project? project;
+
+    internal MainWindow(DeckStore store, string data)
+    {
+        this.store = store;
+        this.data = data;
+        settings = store.Load("settings", new Settings());
+        var flint = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Flint");
+        projects = store.Load<List<Project>>("projects",
+            [new("general", "General", null, "General"), new("flint", "Flint", Directory.Exists(flint) ? flint : null, "C# / WinForms"),
+             new("skyrim", "Skyrim SE / AE", null, "Papyrus / SKSE"), new("stardew", "Stardew Valley", null, "SMAPI / Content Patcher")]);
+        InitializeComponent();
+        ProjectsList.ItemsSource = projects;
+        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        UpdateHealth();
+        if (!settings.SetupComplete)
+            EditSettings(true);
+    }
+
+    private void ProjectChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (ProjectsList.SelectedItem is not Project selected)
+            return;
+        project = selected;
+        ProjectTitle.Text = selected.Name;
+        ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
+        store.Save("selected-project", selected.Id);
+        entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
+        Conversation.Children.Clear();
+        foreach (var entry in entries)
+            RenderEntry(entry);
+        ConversationScroll.ScrollToEnd();
+        draft.Clear();
+        Prompt.Clear();
+        RefreshDraft();
+    }
+
+    private void AddProject(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog { Title = "Choose a development project" };
+        if (dialog.ShowDialog(this) != true)
+            return;
+        var root = dialog.FolderName;
+        var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
+        if (added is null)
+        {
+            added = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar)), root, "General");
+            projects.Add(added);
+            store.Save("projects", projects);
+            ProjectsList.Items.Refresh();
+        }
+        ProjectsList.SelectedItem = added;
+    }
+
+    private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
+    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 285);
+
+    private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
+    {
+        var visible = panel.Visibility == Visibility.Visible;
+        panel.Visibility = splitter.Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+        if (visible)
+            panel.SetValue(FrameworkElement.TagProperty, column.Width.Value);
+        column.Width = new GridLength(visible ? 0 : ((FrameworkElement)panel).Tag as double? ?? width);
+    }
+
+    private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings(false);
+
+    private void EditSettings(bool setup)
+    {
+        var dialog = new Window { Owner = this, Title = setup ? "Set up AgentDeck" : "AgentDeck settings",
+            Width = 475, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
+        var body = new StackPanel { Margin = new Thickness(20) };
+        body.Children.Add(new TextBlock { Text = setup ? "Choose available agents" : "Provider controls", FontSize = 22, Margin = new Thickness(0, 0, 0, 10) });
+        body.Children.Add(new TextBlock { Text = "Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.", TextWrapping = TextWrapping.Wrap });
+        var codex = new CheckBox { Content = "Pause Codex", IsChecked = settings.CodexPaused };
+        var claude = new CheckBox { Content = "Pause Claude Code", IsChecked = settings.ClaudePaused };
+        var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
+        body.Children.Add(codex);
+        body.Children.Add(claude);
+        body.Children.Add(local);
+        var save = new Button { Content = setup ? "Finish setup" : "Save settings", IsDefault = true };
+        save.Click += (_, _) =>
+        {
+            settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true,
+                LocalPaused = local.IsChecked == true, SetupComplete = true };
+            store.Save("settings", settings);
+            dialog.DialogResult = true;
+        };
+        body.Children.Add(save);
+        dialog.Content = body;
+        dialog.ShowDialog();
+        UpdateHealth();
+    }
+
+    private void RefreshHealth(object sender, RoutedEventArgs e) => UpdateHealth();
+
+    private void UpdateHealth()
+    {
+        CodexHealth.Text = HealthText("Codex", "codex", settings.CodexPaused);
+        ClaudeHealth.Text = HealthText("Claude Code", "claude", settings.ClaudePaused);
+        LocalHealth.Text = HealthText("Ollama", "ollama", settings.LocalPaused);
+    }
+
+    private static string HealthText(string label, string command, bool paused) =>
+        $"{label} · {(paused ? "Paused" : ToolPath.Find(command) is null ? "CLI missing" : "CLI found")}";
+
+    private void AddFiles(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog { Multiselect = true, Title = "Attach files" };
+        if (dialog.ShowDialog(this) == true)
+            ImportFiles(dialog.FileNames);
+    }
+
+    private void DragAttachment(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void DropAttachment(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            ImportFiles(paths);
+        e.Handled = true;
+    }
+
+    private void ImportFiles(IEnumerable<string> paths)
+    {
+        foreach (var path in paths)
+        {
+            try
+            {
+                draft.Add(Media.Import(path, data));
+                ComposerStatus.Text = "";
+            }
+            catch (Exception ex) { ComposerStatus.Text = ex.Message; break; }
+        }
+        RefreshDraft();
+    }
+
+    private void PasteImage(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (Clipboard.GetImage() is not BitmapSource image)
+            {
+                ComposerStatus.Text = "Copy an image or use Win+Shift+S to capture a screenshot, then paste it here.";
+                return;
+            }
+            draft.Add(Media.ImportClipboard(image, data));
+            ComposerStatus.Text = "";
+            RefreshDraft();
+        }
+        catch (Exception ex) { ComposerStatus.Text = ex.Message; }
+    }
+
+    private void PromptKeyDown(object sender, KeyEventArgs e)
+    {
+        if (Keyboard.Modifiers != ModifierKeys.Control)
+            return;
+        if (e.Key == Key.V && Clipboard.ContainsImage())
+        {
+            e.Handled = true;
+            PasteImage(sender, e);
+        }
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            Submit(sender, e);
+        }
+    }
+
+    private void RefreshDraft()
+    {
+        DraftAttachments.Children.Clear();
+        foreach (var attachment in draft)
+        {
+            DraftAttachments.Children.Add(AttachmentButton(attachment));
+            var remove = new Button { Content = "×", ToolTip = $"Remove {attachment.Name}", Padding = new Thickness(6, 2, 6, 2) };
+            remove.Click += (_, _) => { draft.Remove(attachment); RefreshDraft(); };
+            DraftAttachments.Children.Add(remove);
+        }
+    }
+
+    private Button AttachmentButton(Attachment attachment)
+    {
+        var button = new Button { Content = $"{attachment.Name}  ·  {attachment.Detail}", ToolTip = attachment.Path, MaxWidth = 300 };
+        if (attachment.IsImage)
+            button.Click += (_, _) => ShowImages([attachment]);
+        else
+            button.IsEnabled = false;
+        return button;
+    }
+
+    private void CompareImages(object sender, RoutedEventArgs e)
+    {
+        var images = draft.Where(a => a.IsImage).Concat(entries.AsEnumerable().Reverse().SelectMany(x => x.Attachments).Where(a => a.IsImage))
+            .DistinctBy(a => a.Path).Take(2).ToArray();
+        if (images.Length != 2)
+            ComposerStatus.Text = "Attach two images to compare them.";
+        else
+            ShowImages(images);
+    }
+
+    private void ShowImages(Attachment[] attachments)
+    {
+        try { Media.Preview(this, attachments); }
+        catch (Exception ex) { ComposerStatus.Text = ex.Message; }
+    }
+
+    private void Submit(object sender, RoutedEventArgs e)
+    {
+        if (project is null || string.IsNullOrWhiteSpace(Prompt.Text))
+            return;
+        AddEntry(new Entry("You", Prompt.Text.Trim(), draft.ToArray()));
+        Prompt.Clear();
+        draft.Clear();
+        RefreshDraft();
+        ExecutionStatus.Text = "Prompt saved";
+    }
+
+    private void AddEntry(Entry entry)
+    {
+        if (project is null)
+            return;
+        entries.Add(entry);
+        store.Save($"entries:{project.Id}", entries);
+        RenderEntry(entry);
+        ConversationScroll.ScrollToEnd();
+    }
+
+    private TextBox RenderEntry(Entry entry)
+    {
+        var card = new StackPanel { Margin = new Thickness(10) };
+        card.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Mint"), FontWeight = FontWeights.SemiBold });
+        var content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0, 4, 0, 0) };
+        card.Children.Add(content);
+        var files = new WrapPanel();
+        foreach (var attachment in entry.Attachments)
+            files.Children.Add(AttachmentButton(attachment));
+        card.Children.Add(files);
+        Conversation.Children.Add(new Border { Background = (Brush)FindResource("Panel"), Child = card,
+            CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 0, 8) });
+        return content;
+    }
+
+    private void CancelTask(object sender, RoutedEventArgs e) { }
+    private void ShowSkills(object sender, RoutedEventArgs e) { }
+}
