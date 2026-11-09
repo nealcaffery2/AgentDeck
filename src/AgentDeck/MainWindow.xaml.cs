@@ -29,6 +29,7 @@ public partial class MainWindow : Window
             [new("general", "General", null, "General"), new("flint", "Flint", Directory.Exists(flint) ? flint : null, "C# / WinForms"),
              new("skyrim", "Skyrim SE / AE", null, "Papyrus / SKSE"), new("stardew", "Stardew Valley", null, "SMAPI / Content Patcher")]);
         InitializeComponent();
+        InitializeRuntime();
         ProjectsList.ItemsSource = projects;
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
     }
@@ -61,7 +62,7 @@ public partial class MainWindow : Window
     private void AddProject(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose a development project" };
-        if (dialog.ShowDialog(this) != true)
+        if (activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
         var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
@@ -102,11 +103,23 @@ public partial class MainWindow : Window
         body.Children.Add(codex);
         body.Children.Add(claude);
         body.Children.Add(local);
+        var mode = new ComboBox { ItemsSource = Coordinator.Modes, SelectedItem = settings.Mode, Margin = new Thickness(0, 4, 0, 6) };
+        var manual = new ComboBox { ItemsSource = Enum.GetValues<Agent>(), SelectedItem = settings.ManualAgent, Margin = new Thickness(0, 4, 0, 6) };
+        var models = roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray();
+        var model = new ComboBox { ItemsSource = models, SelectedItem = settings.LocalModel ?? "Automatic", Margin = new Thickness(0, 4, 0, 10) };
+        body.Children.Add(new TextBlock { Text = "Routing mode" });
+        body.Children.Add(mode);
+        body.Children.Add(new TextBlock { Text = "Agent for manual assignment" });
+        body.Children.Add(manual);
+        body.Children.Add(new TextBlock { Text = "Ollama model" });
+        body.Children.Add(model);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", IsDefault = true };
         save.Click += (_, _) =>
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true,
-                LocalPaused = local.IsChecked == true, SetupComplete = true };
+                LocalPaused = local.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
+                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             dialog.DialogResult = true;
         };
@@ -117,13 +130,6 @@ public partial class MainWindow : Window
     }
 
     private void RefreshHealth(object sender, RoutedEventArgs e) => UpdateHealth();
-
-    private void UpdateHealth()
-    {
-        CodexHealth.Text = HealthText("Codex", "codex", settings.CodexPaused);
-        ClaudeHealth.Text = HealthText("Claude Code", "claude", settings.ClaudePaused);
-        LocalHealth.Text = HealthText("Ollama", "ollama", settings.LocalPaused);
-    }
 
     private static string HealthText(string label, string command, bool paused) =>
         $"{label} · {(paused ? "Paused" : ToolPath.Find(command) is null ? "CLI missing" : "CLI found")}";
@@ -232,17 +238,6 @@ public partial class MainWindow : Window
         catch (Exception ex) { ComposerStatus.Text = ex.Message; }
     }
 
-    private void Submit(object sender, RoutedEventArgs e)
-    {
-        if (project is null || string.IsNullOrWhiteSpace(Prompt.Text))
-            return;
-        AddEntry(new Entry("You", Prompt.Text.Trim(), draft.ToArray()));
-        Prompt.Clear();
-        draft.Clear();
-        RefreshDraft();
-        ExecutionStatus.Text = "Prompt saved";
-    }
-
     private void AddEntry(Entry entry)
     {
         if (project is null)
@@ -269,6 +264,6 @@ public partial class MainWindow : Window
         return content;
     }
 
-    private void CancelTask(object sender, RoutedEventArgs e) { }
+
     private void ShowSkills(object sender, RoutedEventArgs e) { }
 }

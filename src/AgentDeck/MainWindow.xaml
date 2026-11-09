@@ -58,12 +58,12 @@
         <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="6" Padding="10" AllowDrop="True" DragOver="DragAttachment" Drop="DropAttachment">
           <StackPanel>
             <TextBlock x:Name="SelectedSkillsText" Foreground="{StaticResource Mint}" TextWrapping="Wrap"/>
-            <WrapPanel x:Name="DraftAttachments"/>
+            <CheckBox x:Name="DelegateTask" Content="Ask a senior agent to delegate to Ollama"/><WrapPanel x:Name="DraftAttachments"/>
             <TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="78" MaxHeight="180" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Ctrl+Enter submits. Paste or drop images here."/>
             <DockPanel Margin="0,8,0,0">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button x:Name="CancelButton" Content="Cancel" IsEnabled="False" Click="CancelTask"/>
-                <Button x:Name="RunButton" Content="Save prompt" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Click="Submit"/>
+                <Button x:Name="RunButton" Content="Run task" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Click="Submit"/>
               </StackPanel>
               <WrapPanel>
                 <Button Content="Attach files" Click="AddFiles"/>
