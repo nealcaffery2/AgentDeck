@@ -114,7 +114,12 @@ public partial class MainWindow
                 throw new InvalidOperationException("A run can use up to six images totaling 24 MB.");
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
+            var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
             context = BuildContext(prompt, draft);
+            if (skillText.Length > 0)
+                context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
+            if (context.Length > 30000)
+                throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
@@ -130,6 +135,8 @@ public partial class MainWindow
             UpdateRun(run);
             AddEntry(new Entry("You", prompt, draft.ToArray()));
             Prompt.Clear();
+            selectedSkills = [];
+            RefreshSkillsLabel();
             draft.Clear();
             RefreshDraft();
             await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);

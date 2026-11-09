@@ -54,6 +54,8 @@ public partial class MainWindow : Window
         foreach (var entry in entries)
             RenderEntry(entry);
         ConversationScroll.ScrollToEnd();
+        selectedSkills = [];
+        RefreshSkillsLabel();
         draft.Clear();
         Prompt.Clear();
         RefreshDraft();
@@ -265,5 +267,5 @@ public partial class MainWindow : Window
     }
 
 
-    private void ShowSkills(object sender, RoutedEventArgs e) { }
+
 }

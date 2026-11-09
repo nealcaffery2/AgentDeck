@@ -9,7 +9,7 @@
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
           <Button Content="Projects" Click="ToggleProjects"/>
           <Button Content="Monitor" Click="ToggleMonitor"/>
-          <Button x:Name="SkillsButton" Content="Skills" Click="ShowSkills" Visibility="Collapsed"/>
+          <Button x:Name="SkillsButton" Content="Skills" Click="ShowSkills"/>
           <Button Content="Settings" Click="ShowSettings"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
