@@ -1,0 +1,85 @@
+using System.IO;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+
+namespace AgentDeck;
+
+internal sealed record LocalModel(string Name, string[] Capabilities)
+{
+    public bool Vision => Capabilities.Contains("vision");
+    public bool Completion => Capabilities.Contains("completion");
+    public override string ToString() => $"{Name}  ·  {string.Join(", ", Capabilities)}";
+}
+
+internal static class OllamaClient
+{
+    private static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+    {
+        BaseAddress = new Uri("http://127.0.0.1:11434/"), Timeout = Timeout.InfiniteTimeSpan
+    };
+
+    public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
+    {
+        var list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
+        var result = new List<LocalModel>();
+        foreach (var model in list.Get("models").Items())
+        {
+            if (model.Str("name") is not string name || name.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase) || model.Str("remote_model") is { Length: > 0 })
+                continue;
+            using var response = await Http.PostAsJsonAsync("api/show", new { model = name }, ct);
+            if (!response.IsSuccessStatusCode)
+                continue;
+            var metadata = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            if (metadata.Str("remote_model") is { Length: > 0 } || metadata.Str("remote_host") is { Length: > 0 })
+                continue;
+            var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>().ToArray();
+            result.Add(new LocalModel(name, capabilities));
+        }
+        return result.ToArray();
+    }
+
+    public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
+        Action<string> delta, CancellationToken ct)
+    {
+        if (!model.Completion || (images.Length > 0 && !model.Vision))
+            throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
+        var encoded = new List<string>();
+        foreach (var image in images)
+            encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/chat")
+        {
+            Content = JsonContent.Create(new
+            {
+                model = model.Name, stream = true, messages = new[] { new { role = "user", content = prompt, images = encoded } },
+                options = new { temperature = 0.2, num_ctx = 8192, num_predict = 1536 }
+            })
+        };
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        var text = new StringBuilder();
+        while (await reader.ReadLineAsync(ct) is string line)
+        {
+            using var doc = JsonDocument.Parse(line);
+            var message = doc.RootElement;
+            if (message.Str("error") is string error)
+                throw new InvalidOperationException(TextSafety.Clean(error));
+            if (message.Get("message").Str("content") is string chunk)
+            {
+                text.Append(chunk);
+                if (chunk.Length > 0)
+                    delta(chunk);
+            }
+            if (message.True("done"))
+            {
+                if (string.IsNullOrWhiteSpace(text.ToString()))
+                    throw new InvalidOperationException("Ollama returned no answer. Try a different local model.");
+                return new AgentResult(TextSafety.Clean(text.ToString()), message.Int("prompt_eval_count"), message.Int("eval_count"));
+            }
+        }
+        throw new InvalidOperationException("Ollama stream ended before completion.");
+    }
+}
