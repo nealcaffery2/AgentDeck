@@ -20,7 +20,7 @@ internal sealed class ProviderProcess : IDisposable
         };
         foreach (var key in start.Environment.Keys.ToArray())
         {
-            if (key.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase) ||
+            if ((command == "git" && key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)) || key.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("ANTHROPIC_", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("CLAUDE_CODE_", StringComparison.OrdinalIgnoreCase) ||
                 key is "CODEX_API_KEY" or "CLAUDECODE" or "OTEL_EXPORTER_OTLP_HEADERS")

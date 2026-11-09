@@ -31,7 +31,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="PROJECTS" Foreground="{StaticResource Mint}" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,10"/>
-            <Button Content="+ Add project" Click="AddProject"/>
+            <Button Content="+ Add project" Click="AddProject"/><Button Content="Project tools" Click="ShowProjectTools"/><Button Content="Attach project file" Click="AttachProjectFile"/>
           </StackPanel>
           <StackPanel DockPanel.Dock="Bottom">
             <TextBlock Text="AGENT ROSTER" Foreground="{StaticResource Mint}" FontSize="11" FontWeight="SemiBold" Margin="0,10,0,8"/>

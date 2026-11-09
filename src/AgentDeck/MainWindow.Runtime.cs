@@ -202,7 +202,7 @@ public partial class MainWindow
         foreach (var attachment in attachments.Where(x => !x.IsImage))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
-                (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".toml" or ".csv"))
+                (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))
                 throw new InvalidOperationException($"{attachment.Name} is saved as an attachment. Model context requires a supported text file under 20 KB.");
             var text = File.ReadAllText(attachment.Path);
             if (text.Contains('\0') || TextSafety.Clean(text) != text)
