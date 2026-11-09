@@ -1,6 +1,4 @@
-using System.Diagnostics;
 using System.IO;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AgentDeck;
@@ -86,7 +84,7 @@ internal static partial class GitWorkspace
 
     private static async Task<string> RunAsync(string cwd, string[] args, CancellationToken ct)
     {
-        using var process = new ProviderProcess("git", cwd, args);
+        using var process = new ProviderProcess("git", cwd, ["-c", "core.fsmonitor=false", "-c", "gc.auto=0", ..args]);
         var output = await process.ReadAllAsync(ct);
         if (await process.ExitAsync(ct) != 0)
             throw await process.FailureAsync("Git", ct);

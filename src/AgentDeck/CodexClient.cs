@@ -31,25 +31,34 @@ internal sealed class CodexClient : IDisposable
         return account.Str("planType") ?? "ChatGPT";
     }
 
-    public async Task<string?> GetLimitsAsync(CancellationToken ct)
+    public async Task<(bool CanRun, string Display)> GetLimitsAsync(CancellationToken ct)
     {
         var result = await RequestAsync("account/rateLimits/read", new { }, ct);
         var windows = result.Get("rateLimits");
         var percentages = new List<string>();
+        var exhausted = false;
         foreach (var name in new[] { "primary", "secondary" })
         {
             var window = windows.Get(name);
             if (window.Get("usedPercent") is { ValueKind: JsonValueKind.Number } used)
-                percentages.Add($"{used.GetDouble():0.#}% used ({window.Int("windowDurationMins")?.ToString() ?? "?"} min window)");
+            {
+                var percent = used.GetDouble();
+                exhausted |= percent >= 100;
+                percentages.Add($"{percent:0.#}% used ({window.Int("windowDurationMins")?.ToString() ?? "?"} min window)");
+            }
         }
-        if (windows.Get("credits").True("hasCredits"))
-            percentages.Add("account also has usage credits");
-        return percentages.Count == 0 ? null : string.Join(" · ", percentages);
+        var canRun = percentages.Count > 0 && !exhausted && !windows.Get("credits").True("hasCredits");
+        if (!canRun)
+            percentages.Add("Subscription-only runs paused (limits unavailable, exhausted, or paid credits present).");
+        return (canRun, string.Join(" · ", percentages));
     }
 
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
         Action<string> delta, CancellationToken ct)
     {
+        var limits = await GetLimitsAsync(ct);
+        if (!limits.CanRun)
+            throw new InvalidOperationException(limits.Display);
         var started = await RequestAsync("thread/start",
             new { ephemeral = true, approvalPolicy = "never", sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");

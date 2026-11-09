@@ -78,10 +78,8 @@ public partial class MainWindow
         {
             using var codex = new CodexClient(Workspace);
             var plan = await codex.InitializeAsync(timeout.Token);
-            string? limits = null;
-            try { limits = await codex.GetLimitsAsync(timeout.Token); }
-            catch (Exception) { /* Limits are optional. */ }
-            return (true, limits is null ? $"Codex · {plan}" : $"Codex · {plan}\n{limits}");
+            var limits = await codex.GetLimitsAsync(timeout.Token);
+            return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
         }
         catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
     }
@@ -90,6 +88,8 @@ public partial class MainWindow
     {
         if (snapshot.ClaudePaused || ToolPath.Find("claude") is null)
             return (false, HealthText("Claude Code", "claude", snapshot.ClaudePaused));
+        if (!snapshot.ClaudeCreditsOff)
+            return (false, "Claude Code · Confirm usage credits are off in Settings.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {

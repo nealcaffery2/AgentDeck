@@ -104,6 +104,9 @@ public partial class MainWindow : Window
         var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
         body.Children.Add(codex);
         body.Children.Add(claude);
+        var credits = new CheckBox { Content = "I confirmed usage credits are off in Claude Code", IsChecked = settings.ClaudeCreditsOff,
+            ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
+        body.Children.Add(credits);
         body.Children.Add(local);
         var mode = new ComboBox { ItemsSource = Coordinator.Modes, SelectedItem = settings.Mode, Margin = new Thickness(0, 4, 0, 6) };
         var manual = new ComboBox { ItemsSource = Enum.GetValues<Agent>(), SelectedItem = settings.ManualAgent, Margin = new Thickness(0, 4, 0, 6) };
@@ -118,7 +121,7 @@ public partial class MainWindow : Window
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", IsDefault = true };
         save.Click += (_, _) =>
         {
-            settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true,
+            settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };

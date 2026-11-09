@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AgentDeck;
 
@@ -53,9 +54,9 @@ internal static class OllamaClient
         {
             Content = JsonContent.Create(new
             {
-                model = model.Name, stream = true, messages = new[] { new { role = "user", content = prompt, images = encoded } },
+                model = model.Name, stream = true, think = model.Capabilities.Contains("thinking") ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
                 options = new { temperature = 0.2, num_ctx = 8192, num_predict = 1536 }
-            })
+            }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
@@ -76,7 +77,7 @@ internal static class OllamaClient
             if (message.True("done"))
             {
                 if (string.IsNullOrWhiteSpace(text.ToString()))
-                    throw new InvalidOperationException("Ollama returned no answer. Try a different local model.");
+                    throw new InvalidOperationException($"Ollama returned no answer ({message.Str("done_reason") ?? "no reason reported"}). Try a different local model.");
                 return new AgentResult(TextSafety.Clean(text.ToString()), message.Int("prompt_eval_count"), message.Int("eval_count"));
             }
         }

@@ -20,7 +20,7 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }
     }
 
-    private async void ShowProjectTools(object sender, RoutedEventArgs e)
+    private void ShowProjectTools(object sender, RoutedEventArgs e)
     {
         if (activeRun is not null) return;
         if (project is not Project selected) return;
@@ -100,6 +100,6 @@ public partial class MainWindow
         };
         dialog.Loaded += async (_, _) => await RefreshAsync();
         dialog.ShowDialog();
-        await Task.CompletedTask;
+
     }
 }
