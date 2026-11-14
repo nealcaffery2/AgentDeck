@@ -171,37 +171,95 @@ internal static class Coordinator
         return tasks;
     }
 
-    /// <summary>Runs pending tasks in dependency order with a local worker, saving the plan after every transition.</summary>
-    public static async Task<WorkPlan> ExecutePlanAsync(WorkPlan plan, WorkerSandbox box, LocalModel model, Action<WorkPlan> save,
+    private sealed record Revision(string Objective, string Acceptance);
+
+    /// <summary>Asks a senior to rewrite a task a local worker failed twice, using the failure details.</summary>
+    public static async Task<WorkTask> ReviseAsync(string workspace, Agent senior, WorkTask task, string failure,
         Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
-        while (TaskGraph.Next(plan.Tasks) is WorkTask task)
+        var text = new { type = "string" };
+        var schema = new
         {
-            plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, task.Id, "Running"), Updated = DateTimeOffset.Now };
+            type = "object",
+            properties = new { objective = text, acceptance = text },
+            required = new[] { "objective", "acceptance" },
+            additionalProperties = false
+        };
+        var request = $"""
+            A small local coding model failed this task twice inside a Git worktree. Its only tools are list_files, read_file,
+            write_file (whole-file replacement), and run_validation. Rewrite the task so the same model can succeed: make the
+            objective more explicit, name exact files and the exact content or edits, and narrow scope if needed. Keep the same goal.
+            Return JSON with objective and acceptance only. Do not perform the work yourself.
+
+            Task: {task.Title}
+            Objective:
+            {task.Objective}
+            Acceptance:
+            {task.Acceptance}
+
+            Last failure:
+            {failure[..Math.Min(4000, failure.Length)]}
+            """;
+        var reply = await ExecuteAsync(senior, null, $"Senior escalation · {task.Id}", request, [], schema, workspace, notify, record, ct);
+        var revision = JsonSerializer.Deserialize<Revision>(reply.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        var revised = task with { Objective = revision?.Objective ?? "", Acceptance = revision?.Acceptance ?? "" };
+        TaskGraph.Validate([revised with { DependsOn = [] }]);
+        return revised;
+    }
+
+    /// <summary>Runs pending tasks in dependency order with a local worker, saving the plan after every transition.
+    /// A failed task is retried once with the error, then optionally rewritten by a senior chosen at that moment.</summary>
+    public static async Task<WorkPlan> ExecutePlanAsync(WorkPlan plan, WorkerSandbox box, LocalModel model, Action<WorkPlan> save,
+        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct, Func<Agent?>? pickSenior = null, string? workspace = null)
+    {
+        while (TaskGraph.Next(plan.Tasks) is WorkTask next)
+        {
+            plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, next.Id, "Running"), Updated = DateTimeOffset.Now };
             save(plan);
-            var stage = $"Task {task.Id} · {task.Title}";
-            notify(new RunEvent(Agent.Ollama, stage));
-            var log = new StringBuilder();
-            try
+            var task = next;
+            string? failure = null;
+            for (var attempt = 1; attempt <= 3; attempt++)
             {
-                var result = await LocalWorker.RunAsync(model, box, task, plan.Tasks.Where(t => t.Status == "Done"), line =>
+                if (attempt == 2)
+                    task = task with { Objective = $"{next.Objective}\n\nA previous attempt failed with: {failure}\nAvoid that failure." };
+                if (attempt == 3)
                 {
-                    log.AppendLine("· " + line);
-                    notify(new RunEvent(Agent.Ollama, stage, log.ToString()));
-                }, ct);
-                record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, true, result.InputTokens, result.OutputTokens));
-                plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, task.Id, "Done", result.Text), Updated = DateTimeOffset.Now };
-                save(plan);
-                notify(new RunEvent(Agent.Ollama, stage, $"{log}\n{result.Text}".Trim(), true));
+                    if (pickSenior?.Invoke() is not Agent senior || workspace is null) break;
+                    try { task = await ReviseAsync(workspace, senior, next, failure!, notify, record, ct); }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        failure += $"\nEscalation to {senior} failed: {TextSafety.Clean(ex.Message)}";
+                        break;
+                    }
+                }
+                var stage = attempt == 1 ? $"Task {task.Id} · {task.Title}" : $"Task {task.Id} · attempt {attempt}";
+                notify(new RunEvent(Agent.Ollama, stage));
+                var log = new StringBuilder();
+                try
+                {
+                    var result = await LocalWorker.RunAsync(model, box, task, plan.Tasks.Where(t => t.Status == "Done"), line =>
+                    {
+                        log.AppendLine("· " + line);
+                        notify(new RunEvent(Agent.Ollama, stage, log.ToString()));
+                    }, ct);
+                    record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, true, result.InputTokens, result.OutputTokens));
+                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\n{result.Text}".Trim(), true));
+                    failure = null;
+                    plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, next.Id, "Done", result.Text), Updated = DateTimeOffset.Now };
+                    save(plan);
+                    break;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
+                    failure = TextSafety.Clean(ex.Message);
+                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {failure}".Trim(), true));
+                }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
-                plan = plan with { Tasks = TaskGraph.BlockRemaining(TaskGraph.Set(plan.Tasks, task.Id, "Failed", TextSafety.Clean(ex.Message))), Updated = DateTimeOffset.Now };
-                save(plan);
-                notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {TextSafety.Clean(ex.Message)}".Trim(), true));
-                break;
-            }
+            if (failure is null) continue;
+            plan = plan with { Tasks = TaskGraph.BlockRemaining(TaskGraph.Set(plan.Tasks, next.Id, "Failed", failure)), Updated = DateTimeOffset.Now };
+            save(plan);
+            break;
         }
         return plan;
     }

@@ -98,6 +98,13 @@ static async Task<int> RunAsync(string[] args)
             Require(store.Load<List<WorkPlan>>("plans", [])[0].Tasks[2].DependsOn[0] == "b", "Plan persists in SQLite");
         }
 
+        var noTools = new LocalModel("smoke-no-tools", ["completion"]);
+        var starts = new List<string>();
+        var retried = await Coordinator.ExecutePlanAsync(new WorkPlan("retry", "p", worktree, null, [T("a"), T("b", "a"), T("c")], DateTimeOffset.Now),
+            new WorkerSandbox(worktree, storage, null), noTools, _ => { }, e => { if (e.Output is null) starts.Add(e.Stage); }, _ => { }, ct, () => null, directory);
+        Require(starts.Count == 2 && retried.Tasks[0].Status == "Failed" && retried.Tasks.Skip(1).All(t => t.Status == "Blocked"),
+            "Failed worker task retries once, then fails and blocks the rest when no senior is available");
+
         if (args.Contains("--execute"))
         {
             var worker = (await OllamaClient.DiscoverAsync(ct)).First(m => m.Name == "qwen3.5:9b");
@@ -149,6 +156,14 @@ static async Task<int> RunAsync(string[] args)
                 new WorkerSandbox(worktree, storage, null).List(""), _ => { }, _ => { }, ct);
             Console.WriteLine(string.Join("\n", tasks.Select(t => $"  {t.Id} <- [{string.Join(",", t.DependsOn)}] {t.Title}")));
             Require(tasks.Length is > 0 and <= TaskGraph.MaxTasks, $"{senior.Agent} produced a valid task graph");
+        }
+        foreach (var senior in new[] { (Flag: "--escalate-codex", Agent: Agent.Codex), (Flag: "--escalate-claude", Agent: Agent.Claude) }.Where(s => args.Contains(s.Flag)))
+        {
+            var failedTask = new WorkTask("add-usage-doc", "Add usage doc", "Document how to run tests in docs/usage.md.", "docs/usage.md explains how to run tests.", []);
+            var revised = await Coordinator.ReviseAsync(directory, senior.Agent, failedTask,
+                "write_file docs/usage.md denied: content contains credential-like text (the worker pasted 'password=hunter2' as an example).", _ => { }, _ => { }, ct);
+            Console.WriteLine($"  {revised.Objective.ReplaceLineEndings(" ")[..Math.Min(200, revised.Objective.Length)]}");
+            Require(revised.Id == failedTask.Id && revised.Objective != failedTask.Objective, $"{senior.Agent} rewrote a failed worker task");
         }
         if (workflow)
         {

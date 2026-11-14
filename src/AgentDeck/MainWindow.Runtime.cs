@@ -242,7 +242,7 @@ public partial class MainWindow
         var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
-        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct);
+        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, PickSenior, Workspace);
         var complete = plan.Tasks.All(t => t.Status == "Done");
         var summary = new StringBuilder(string.Join("\n", plan.Tasks.Select(t => $"{t.Status} · {t.Id} · {t.Title}")));
         if (complete && box.Validation is not null)
@@ -303,6 +303,17 @@ public partial class MainWindow
         };
         card.Children.Add(build);
         ConversationScroll.ScrollToEnd();
+    }
+
+    /// <summary>Escalations go to whichever senior the balanced router picks now, so neither provider is the default fixer.</summary>
+    private Agent? PickSenior()
+    {
+        try
+        {
+            var senior = Coordinator.Route(settings, roster with { Models = [] }, usage, false, false, false, DateTimeOffset.Now).Agent;
+            return senior == Agent.Ollama ? null : senior;
+        }
+        catch (InvalidOperationException) { return null; }
     }
 
     private void SavePlan(WorkPlan plan)
