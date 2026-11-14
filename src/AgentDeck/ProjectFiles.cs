@@ -72,6 +72,14 @@ internal static partial class GitWorkspace
         return $"Status\n{status}\nLatest commit\n{commit}\nStaged diff\n{staged}\nWorking diff\n{diff}";
     }
 
+    /// <summary>Tracked file names for planning context, without reading contents.</summary>
+    public static async Task<string> ListFilesAsync(string project, CancellationToken ct)
+    {
+        await VerifyRoot(project, ct);
+        var files = (await RunAsync(project, ["ls-files"], ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return string.Join('\n', files.Take(300)) + (files.Length > 300 ? "\n[listing truncated]" : "");
+    }
+
     public static async Task<string> CurrentBranchAsync(string project, CancellationToken ct)
     {
         await VerifyRoot(project, ct);

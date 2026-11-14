@@ -20,7 +20,9 @@ var tools = new JsonArray
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "Send a bounded, self-contained job (summary, extraction, log triage, boilerplate, small code proposal, short review) " +
             "to a local Ollama model instead of spending cloud usage. The model has no tools or history; include everything it needs in task " +
-            "or attach text files. Verify the answer before relying on it.",
+            "or attach text files. Verify the answer before relying on it. Minimum job size: a call costs the caller roughly 15,000-20,000 tokens " +
+            "of tool overhead, so only delegate work bigger than that, such as reading or triaging several files or long logs, or drafting " +
+            "boilerplate. Answer short questions yourself.",
         ["inputSchema"] = JsonNode.Parse("""
             {"type":"object","properties":{
               "task":{"type":"string","description":"Complete instructions and expected output format."},

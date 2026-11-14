@@ -30,6 +30,8 @@ public partial class MainWindow : Window
              new("skyrim", "Skyrim SE / AE", null, "Papyrus / SKSE"), new("stardew", "Stardew Valley", null, "SMAPI / Content Patcher")]);
         InitializeComponent();
         InitializeRuntime();
+        RunMode.ItemsSource = RunModes;
+        RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         ProjectsList.ItemsSource = projects;
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
     }

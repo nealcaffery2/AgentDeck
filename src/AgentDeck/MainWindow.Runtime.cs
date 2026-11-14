@@ -13,6 +13,8 @@ public partial class MainWindow
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
     private List<WorkPlan> plans = [];
+    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full"];
+    private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
     private int healthGeneration;
@@ -109,8 +111,12 @@ public partial class MainWindow
             return;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         var images = draft.Where(x => x.IsImage).ToArray();
-        var worktreeRun = ApplyInWorktree.IsChecked == true;
-        var delegated = DelegateTask.IsChecked == true || worktreeRun;
+        var mode = RunMode.SelectedItem as string ?? "Ask";
+        var planOnly = mode == "Plan";
+        var worktreeRun = mode is "Build" or "Full";
+        var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
+        var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
+        approvedPlan = null;
         string? branch = null;
         (Agent Agent, LocalModel? Model) route;
         string context;
@@ -127,15 +133,20 @@ public partial class MainWindow
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            if ((worktreeRun || planOnly) && project.Root is null)
+                throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
+            if (planOnly)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                branch = await GitWorkspace.CurrentBranchAsync(project.Root!, timeout.Token);
+            }
             if (worktreeRun)
             {
-                if (project.Root is null)
-                    throw new InvalidOperationException("Set a project folder in Project tools before starting a worktree run.");
                 if (route.Model is not LocalModel worker || !LocalWorker.Supports(worker))
                     throw new InvalidOperationException("Worktree runs need a local model with tool support. Choose one in Settings.");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                branch = await GitWorkspace.CurrentBranchAsync(project.Root, timeout.Token);
-                if (MessageBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
+                branch = await GitWorkspace.CurrentBranchAsync(project.Root!, timeout.Token);
+                if (mode == "Build" && MessageBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
                     $"Validation command: {project.Validation ?? "none"}\n\nYour checkout is not changed. You review the diff before anything is kept.",
                     "Approve worktree run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
@@ -158,9 +169,16 @@ public partial class MainWindow
             RefreshSkillsLabel();
             draft.Clear();
             RefreshDraft();
-            if (worktreeRun)
+            if (planOnly)
             {
-                if (!await RunInWorktreeAsync(run, project, branch!, route, context, images, ShowEvent, cancellation.Token))
+                var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
+                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment, cancellation.Token);
+                AddPlanCard(prompt, tasks);
+                status = "Plan ready for review";
+            }
+            else if (worktreeRun)
+            {
+                if (!await RunInWorktreeAsync(run, project, branch!, route, context, images, approved, mode == "Full", ShowEvent, cancellation.Token))
                     status = "Needs review: some tasks failed";
             }
             else
@@ -216,12 +234,12 @@ public partial class MainWindow
     }
 
     private async Task<bool> RunInWorktreeAsync(RunRecord run, Project owner, string branch, (Agent Agent, LocalModel? Model) route,
-        string context, Attachment[] images, Action<RunEvent> show, CancellationToken ct)
+        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
     {
         var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · Worktree {worktree}");
         var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
-        var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
+        var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
         plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct);
@@ -233,10 +251,58 @@ public partial class MainWindow
             complete = exit == 0;
             summary.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
         }
+        // Full mode keeps changes only when every task finished and a configured validation command passed.
+        if (autoKeep && complete && box.Validation is not null && box.Changed.Count > 0)
+        {
+            var commit = await GitWorkspace.CommitAsync(worktree, WorktreeStorage, "agentdeck: " + run.Objective[..Math.Min(60, run.Objective.Length)], box.Changed, ct);
+            AddEntry(new Entry("AgentDeck · Full mode", $"{summary}\n\nValidation passed, so the changes were kept: {commit}\nWorktree branch only. Your checkout is unchanged.\nWorktree: {worktree}", []));
+            return true;
+        }
+        if (autoKeep)
+            summary.Insert(0, box.Validation is null ? "Full mode needs a validation command before it keeps changes automatically. Review them here.\n\n"
+                : "Validation or a task did not pass, so Full mode left the changes for review.\n\n");
         var review = await GitWorkspace.ReviewAsync(worktree, ct);
         summary.Append($"\n\nWorktree: {worktree}\n\n{review[..Math.Min(12000, review.Length)]}");
         AddReview(new Entry("AgentDeck · Review worker changes", summary.ToString(), []), worktree, run.Objective, box.Changed);
         return complete;
+    }
+
+    private void RunModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var mode = RunMode.SelectedItem as string ?? "Ask";
+        RunModeHint.Text = mode switch
+        {
+            "Plan" => "Senior plans tasks for your approval",
+            "Build" => "Workers edit a worktree, you review",
+            "Full" => "Workers edit, kept if validation passes",
+            _ => "Answers only, no edits"
+        };
+        if (settings.PermissionMode == mode) return;
+        settings = settings with { PermissionMode = mode };
+        store.Save("settings", settings);
+    }
+
+    private void AddPlanCard(string prompt, WorkTask[] tasks)
+    {
+        var text = string.Join("\n\n", tasks.Select(t =>
+            $"{t.Id}{(t.DependsOn.Length > 0 ? $" (after {string.Join(", ", t.DependsOn)})" : "")} · {t.Title}\n{t.Objective}\nDone when: {t.Acceptance}"));
+        var entry = new Entry("AgentDeck · Plan for review", text, []);
+        if (project is null) return;
+        entries.Add(entry);
+        store.Save($"entries:{project.Id}", entries);
+        var card = (StackPanel)RenderEntry(entry).Parent;
+        var build = new Button { Content = "Build this plan in a worktree" };
+        build.Click += (_, _) =>
+        {
+            if (activeRun is not null) return;
+            approvedPlan = (prompt, tasks);
+            RunMode.SelectedItem = "Build";
+            Prompt.Text = prompt;
+            build.IsEnabled = false;
+            Submit(build, new RoutedEventArgs());
+        };
+        card.Children.Add(build);
+        ConversationScroll.ScrollToEnd();
     }
 
     private void SavePlan(WorkPlan plan)
