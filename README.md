@@ -28,8 +28,8 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 ```powershell
 dotnet publish src/AgentDeck.Mcp -c Release -r win-x64 --self-contained false -o artifacts/mcp
-claude mcp add -s user agentdeck -- "$PWDrtifacts\mcp\AgentDeck.Mcp.exe"
-codex mcp add agentdeck -- "$PWDrtifacts\mcp\AgentDeck.Mcp.exe"
+claude mcp add -s user agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
+codex mcp add agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
 ```
 
 ## Provider configuration
