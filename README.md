@@ -20,7 +20,7 @@ To republish from a checkout with the .NET 8 SDK, run:
 4. Open **Skills** to search installed capabilities and select up to three portable instruction-only skills. Project and provider-specific capabilities are listed with their compatibility. Plugin and MCP entries are inventory only.
 5. Enter a prompt and select **Run task**. Enable **Ask a senior agent to delegate to Ollama** to ask the selected senior agent for a structured handoff. The worker reports in the same conversation. Exact-response validation is available for literal-answer tasks. General handoffs carry criteria for human review.
 
-**Project tools** can show Git status, the latest commit, and staged and unstaged diffs. Creating a worktree requires approval. The app checks out a new branch from the selected local branch and can open it as a separate project. Model requests use the app's provider workspace and the content explicitly supplied in the conversation. Models return proposals as text. Applying proposed edits, running project tests, and managing commits are currently external workflows.
+**Project tools** can show Git status, the latest commit, and staged and unstaged diffs. Creating a worktree requires approval. The app checks out a new branch from the selected local branch and can open it as a separate project. Model requests use the app's provider workspace and the content explicitly supplied in the conversation. Ordinary runs return proposals as text. To let local workers apply a change, set a project folder at a Git repository root, optionally save a validation command such as `dotnet test` in **Project tools**, and check **Let local workers edit files in a new Git worktree**. The senior agent plans up to eight dependent tasks, a tool-capable Ollama model edits files only inside a new worktree, and a review card shows the diff with **Keep** or **Discard**. Your checkout is never changed. Workers cannot touch hidden folders, credential files, or build definitions.
 
 ## Provider configuration
 
@@ -38,6 +38,7 @@ dotnet run --project tests/AgentDeck.Smoke
 # Optional live checks. These use the installed tools and active ChatGPT subscription.
 dotnet run --project tests/AgentDeck.Smoke -- --local --codex
 dotnet run --project tests/AgentDeck.Smoke -- --workflow
+dotnet run --project tests/AgentDeck.Smoke -- --execute --claude --plan-codex --plan-claude
 ```
 
 The smoke harness uses disposable local directories and exercises the installed skill inventory. See [HANDOFF.md](HANDOFF.md) for the verified machine state and remaining milestones.

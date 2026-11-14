@@ -42,6 +42,21 @@ internal static class OllamaClient
         return result.ToArray();
     }
 
+    /// <summary>One non-streaming chat turn with tool definitions. Returns the assistant message.</summary>
+    public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
+        object[] tools, CancellationToken ct)
+    {
+        using var response = await Http.PostAsJsonAsync("api/chat", new
+        {
+            model = model.Name, stream = false, think = model.Capabilities.Contains("thinking") ? (bool?)false : null, messages, tools,
+            options = new { temperature = 0.1, num_ctx = 16384, num_predict = 4096 }
+        }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (body.Str("error") is not null || !response.IsSuccessStatusCode)
+            throw new InvalidOperationException($"Ollama: {TextSafety.Clean(body.Str("error") ?? response.StatusCode.ToString())}");
+        return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
+    }
+
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
         Action<string> delta, CancellationToken ct)
     {

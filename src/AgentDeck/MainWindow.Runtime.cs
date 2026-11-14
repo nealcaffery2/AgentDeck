@@ -12,6 +12,8 @@ public partial class MainWindow
     private Roster roster = new(false, false, []);
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
+    private List<WorkPlan> plans = [];
+    private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
     private int healthGeneration;
     private string Workspace => Path.Combine(data, "provider-workspace");
@@ -28,6 +30,8 @@ public partial class MainWindow
             Log($"{run.Id[..8]} · Interrupted during a previous session.");
         }
         store.Save("runs", runs);
+        plans = store.Load<List<WorkPlan>>("plans", []).Select(TaskGraph.Recover).ToList();
+        store.Save("plans", plans);
         Closing += OnClosing;
         RefreshUsage();
     }
@@ -105,7 +109,9 @@ public partial class MainWindow
             return;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         var images = draft.Where(x => x.IsImage).ToArray();
-        var delegated = DelegateTask.IsChecked == true;
+        var worktreeRun = ApplyInWorktree.IsChecked == true;
+        var delegated = DelegateTask.IsChecked == true || worktreeRun;
+        string? branch = null;
         (Agent Agent, LocalModel? Model) route;
         string context;
         try
@@ -121,11 +127,24 @@ public partial class MainWindow
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            if (worktreeRun)
+            {
+                if (project.Root is null)
+                    throw new InvalidOperationException("Set a project folder in Project tools before starting a worktree run.");
+                if (route.Model is not LocalModel worker || !LocalWorker.Supports(worker))
+                    throw new InvalidOperationException("Worktree runs need a local model with tool support. Choose one in Settings.");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                branch = await GitWorkspace.CurrentBranchAsync(project.Root, timeout.Token);
+                if (MessageBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
+                    $"Validation command: {project.Validation ?? "none"}\n\nYour checkout is not changed. You review the diff before anything is kept.",
+                    "Approve worktree run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                    return;
+            }
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(8));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         activeRun = cancellation;
         SetBusy(true);
         TextBox? streaming = null;
@@ -139,12 +158,18 @@ public partial class MainWindow
             RefreshSkillsLabel();
             draft.Clear();
             RefreshDraft();
-            await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
+            if (worktreeRun)
+            {
+                if (!await RunInWorktreeAsync(run, project, branch!, route, context, images, ShowEvent, cancellation.Token))
+                    status = "Needs review: some tasks failed";
+            }
+            else
+                await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
         }
         catch (OperationCanceledException)
         {
             status = "Cancelled or timed out";
-            AddEntry(new Entry("AgentDeck", "The run was cancelled or reached its eight-minute time limit.", []));
+            AddEntry(new Entry("AgentDeck", "The run was cancelled or reached its time limit.", []));
         }
         catch (Exception ex)
         {
@@ -188,6 +213,80 @@ public partial class MainWindow
             store.Save($"entries:{run.Project}", entries);
             streaming = null;
         }
+    }
+
+    private async Task<bool> RunInWorktreeAsync(RunRecord run, Project owner, string branch, (Agent Agent, LocalModel? Model) route,
+        string context, Attachment[] images, Action<RunEvent> show, CancellationToken ct)
+    {
+        var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
+        Log($"{run.Id[..8]} · Worktree {worktree}");
+        var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
+        var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
+        var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
+        SavePlan(plan);
+        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct);
+        var complete = plan.Tasks.All(t => t.Status == "Done");
+        var summary = new StringBuilder(string.Join("\n", plan.Tasks.Select(t => $"{t.Status} · {t.Id} · {t.Title}")));
+        if (complete && box.Validation is not null)
+        {
+            var (exit, output) = await box.ValidateAsync(ct);
+            complete = exit == 0;
+            summary.Append($"\n\nValidation `{box.Validation}` exited {exit}\n{output[^Math.Min(1500, output.Length)..]}");
+        }
+        var review = await GitWorkspace.ReviewAsync(worktree, ct);
+        summary.Append($"\n\nWorktree: {worktree}\n\n{review[..Math.Min(12000, review.Length)]}");
+        AddReview(new Entry("AgentDeck · Review worker changes", summary.ToString(), []), worktree, run.Objective, box.Changed);
+        return complete;
+    }
+
+    private void SavePlan(WorkPlan plan)
+    {
+        plans.RemoveAll(x => x.RunId == plan.RunId);
+        plans.Add(plan);
+        if (plans.Count > 50) plans.RemoveRange(0, plans.Count - 50);
+        store.Save("plans", plans);
+    }
+
+    private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed)
+    {
+        if (project is null) return;
+        entries.Add(entry);
+        store.Save($"entries:{project.Id}", entries);
+        var card = (StackPanel)RenderEntry(entry).Parent;
+        var keep = new Button { Content = "Keep changes (commit to worktree branch)" };
+        var discard = new Button { Content = "Discard changes" };
+        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        actions.Children.Add(keep);
+        actions.Children.Add(discard);
+        card.Children.Add(actions);
+        async Task Decide(bool commit)
+        {
+            if (!commit && MessageBox.Show(this, "Discard every uncommitted change in this worktree? Your main checkout is not affected.",
+                "Discard worker changes", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            keep.IsEnabled = discard.IsEnabled = false;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            try
+            {
+                string result;
+                if (commit)
+                    result = "Committed " + await GitWorkspace.CommitAsync(worktree, WorktreeStorage, "agentdeck: " + objective[..Math.Min(60, objective.Length)], changed, timeout.Token);
+                else
+                {
+                    await GitWorkspace.DiscardAsync(worktree, WorktreeStorage, timeout.Token);
+                    result = "Discarded worker changes.";
+                }
+                AddEntry(new Entry("AgentDeck", $"{result}\nWorktree: {worktree}", []));
+                Log(result);
+            }
+            catch (Exception ex)
+            {
+                ComposerStatus.Text = ShortError(ex);
+                keep.IsEnabled = discard.IsEnabled = true;
+            }
+        }
+        keep.Click += async (_, _) => await Decide(true);
+        discard.Click += async (_, _) => await Decide(false);
+        ConversationScroll.ScrollToEnd();
     }
 
     private string BuildContext(string prompt, List<Attachment> attachments)

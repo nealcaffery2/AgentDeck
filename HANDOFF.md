@@ -23,6 +23,21 @@ Windows x64 preview 0.1.1. Repository is `C:\Users\Techn\router\AgentDeck`, sepa
 - An initial handoff failed when Ollama finished without text. The adapter now disables optional thinking on models that advertise it and includes the provider completion reason in that failure message. The live rerun passed.
 - Claude Code 2.1.319 reported an expired login. It remains paused. No Claude inference call was made. Routing to Claude was tested with a ready fixture, and live streaming still needs a new subscription login.
 
+## November 14 increment: worker execution in worktrees
+
+Branch `milestone-2-worker-execution`. Delivers the first complete coding path.
+
+- `Execution.cs` adds `TaskGraph` (validated dependency DAG, max 8 tasks, failure and restart blocking), `WorkerSandbox` (list/read/write confined to an app-managed worktree, one approved validation command), and `LocalWorker` (Ollama tool-calling loop with step, call, validation, and context budgets).
+- `Coordinator.PlanAsync` asks either senior for a structured task graph. Codex uses its native output schema; the Claude CLI adapter carries the schema in the prompt and unwraps the JSON. Both were verified live and are interchangeable. `ExecutePlanAsync` runs tasks in order, saves the plan after every transition under the `plans` state key, and blocks remaining tasks after a failure.
+- The desktop composer has "Let local workers edit files in a new Git worktree". It requires a project at a Git root, a local model with the `tools` capability, and an approval dialog. Project tools has a per-project validation command that also needs approval. After the run, a review card shows task status, validation output, and the diff, with Keep (commits only the files workers wrote, hooks disabled) or Discard.
+- An independent reviewer audited the sandbox. Fixed findings: 8.3 short names (`GIT~1`), trailing dots and spaces, build-definition writes (`*.csproj`, `Directory.Build.*`, `package.json`, `conftest.py`, and similar) that validation would execute, unmanaged roots, ancestor-repo Git operations, `add --all`, validation timeouts, interrupted-task dependents, partial reads followed by whole-file writes, and tool-call floods.
+
+Verified: smoke suite (new sandbox, queue, commit/discard tests), `--execute` live Ollama worker wrote a real file in a worktree and was denied `../escaped.txt`, `--claude` live Claude Pro call, `--plan-codex` and `--plan-claude` task graphs, and the Release build launches with the new option. Not verified: a full desktop click-through of a worktree run (UI automation access was unavailable), and the review card after restart (cards are not restored; use Project tools to open the worktree).
+
+Open risks: validation commands run with the user's token and network access. Workers cannot write build definitions, but source files they write are compiled and test code can execute. A restricted token or job object sandbox is the next hardening step. Validation output is buffered before trimming.
+
+Next: milestone 3 (bounded concurrency, file locks, cancellation, retries and escalation to a senior, restart resume), then ensuring the worker can escalate to either senior with balanced routing.
+
 ## Remaining work
 
 The next slice should implement a persisted dependency queue and bounded worker tools, with an explicit review step for file writes into app-managed worktrees. Add approved test commands, checkpoints, artifact review, and escalation policies around that path. Runs currently execute one at a time, the handoff contains one worker assignment, and complex acceptance criteria need review.

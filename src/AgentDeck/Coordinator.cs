@@ -116,6 +116,96 @@ internal static class Coordinator
         throw new InvalidOperationException("The local response failed exact-output validation twice. Review the worker output or assign the task to a senior agent.");
     }
 
+    internal static string UnwrapJson(string text)
+    {
+        var start = text.IndexOf('{');
+        var end = text.LastIndexOf('}');
+        return start >= 0 && end > start ? text[start..(end + 1)] : text;
+    }
+
+    private sealed record PlanReply(PlanTask[] Tasks);
+    private sealed record PlanTask(string Id, string Title, string Objective, string Acceptance, string[] DependsOn);
+
+    /// <summary>Asks the senior agent to split a coding request into dependent tasks for local workers.</summary>
+    public static async Task<WorkTask[]> PlanAsync(string workspace, Agent senior, string prompt, Attachment[] images, string fileList,
+        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+    {
+        var text = new { type = "string" };
+        var schema = new
+        {
+            type = "object",
+            properties = new
+            {
+                tasks = new
+                {
+                    type = "array",
+                    items = new
+                    {
+                        type = "object",
+                        properties = new { id = text, title = text, objective = text, acceptance = text, dependsOn = new { type = "array", items = text } },
+                        required = new[] { "id", "title", "objective", "acceptance", "dependsOn" },
+                        additionalProperties = false
+                    }
+                }
+            },
+            required = new[] { "tasks" },
+            additionalProperties = false
+        };
+        var request = $"""
+            Plan the user's coding request for small local models that work inside a Git worktree of the project.
+            Each worker has only these tools: list_files, read_file, write_file (whole-file replacement), and run_validation.
+            Workers do not see this conversation, so each objective must be self-contained and name the files to inspect or change.
+            Return 1 to {TaskGraph.MaxTasks} tasks as JSON. Use short lowercase ids with hyphens. dependsOn lists ids that must finish first.
+            Keep each task small enough for a 9B model. Acceptance criteria must be checkable from the files or validation output.
+            Do not perform the work yourself.
+
+            Project files:
+            {fileList}
+            """;
+        var reply = await ExecuteAsync(senior, null, "Senior plan", $"{request}\n\n{prompt}", images, schema, workspace, notify, record, ct);
+        var plan = JsonSerializer.Deserialize<PlanReply>(reply.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? throw new InvalidOperationException("The senior response did not contain a plan.");
+        var tasks = (plan.Tasks ?? []).Select(t => new WorkTask(t.Id?.Trim() ?? "", t.Title?.Trim() ?? "", t.Objective ?? "", t.Acceptance ?? "", t.DependsOn ?? []))
+            .ToArray();
+        TaskGraph.Validate(tasks);
+        return tasks;
+    }
+
+    /// <summary>Runs pending tasks in dependency order with a local worker, saving the plan after every transition.</summary>
+    public static async Task<WorkPlan> ExecutePlanAsync(WorkPlan plan, WorkerSandbox box, LocalModel model, Action<WorkPlan> save,
+        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+    {
+        while (TaskGraph.Next(plan.Tasks) is WorkTask task)
+        {
+            plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, task.Id, "Running"), Updated = DateTimeOffset.Now };
+            save(plan);
+            var stage = $"Task {task.Id} · {task.Title}";
+            notify(new RunEvent(Agent.Ollama, stage));
+            var log = new StringBuilder();
+            try
+            {
+                var result = await LocalWorker.RunAsync(model, box, task, plan.Tasks.Where(t => t.Status == "Done"), line =>
+                {
+                    log.AppendLine("· " + line);
+                    notify(new RunEvent(Agent.Ollama, stage, log.ToString()));
+                }, ct);
+                record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, true, result.InputTokens, result.OutputTokens));
+                plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, task.Id, "Done", result.Text), Updated = DateTimeOffset.Now };
+                save(plan);
+                notify(new RunEvent(Agent.Ollama, stage, $"{log}\n{result.Text}".Trim(), true));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
+                plan = plan with { Tasks = TaskGraph.BlockRemaining(TaskGraph.Set(plan.Tasks, task.Id, "Failed", TextSafety.Clean(ex.Message))), Updated = DateTimeOffset.Now };
+                save(plan);
+                notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {TextSafety.Clean(ex.Message)}".Trim(), true));
+                break;
+            }
+        }
+        return plan;
+    }
+
     private static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
@@ -147,7 +237,12 @@ internal static class Coordinator
                         throw new InvalidOperationException("This Claude Code adapter currently accepts text only.");
                     await ClaudeClient.VerifyAsync(workspace, ct);
                     dispatched = true;
-                    result = await ClaudeClient.RunAsync(workspace, TextSafety.Clean(prompt), Delta, ct);
+                    // The CLI adapter has no native schema option, so the schema travels in the prompt and the reply is unwrapped.
+                    var claudePrompt = schema is null ? prompt :
+                        $"{prompt}\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n{JsonSerializer.Serialize(schema)}";
+                    result = await ClaudeClient.RunAsync(workspace, TextSafety.Clean(claudePrompt), Delta, ct);
+                    if (schema is not null)
+                        result = result with { Text = UnwrapJson(result.Text) };
                     break;
                 default:
                     dispatched = true;

@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile);
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null);
 internal sealed record Attachment(string Name, string Path, long Bytes, int Width, int Height)
 {
     public bool IsImage => Width > 0 && Height > 0;

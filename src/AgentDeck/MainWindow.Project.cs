@@ -37,6 +37,24 @@ public partial class MainWindow
         var branches = new ComboBox { Width = 170, Height = 30, Margin = new Thickness(0, 0, 6, 4) };
         var open = new Button { Content = "Open new worktree as project", IsEnabled = false };
         foreach (var control in new UIElement[] { choose, review, branches, create, open }) controls.Children.Add(control);
+        var validation = new TextBox { Width = 260, Height = 30, Margin = new Thickness(0, 0, 6, 4), Text = selected.Validation ?? "",
+            ToolTip = "Command workers may run inside their worktree, for example: dotnet test. Leave empty for none." };
+        var saveValidation = new Button { Content = "Save validation command" };
+        controls.Children.Add(new TextBlock { Text = "Validation command", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 4) });
+        controls.Children.Add(validation);
+        controls.Children.Add(saveValidation);
+        saveValidation.Click += (_, _) =>
+        {
+            var command = validation.Text.Trim();
+            if (command.Length > 0 && MessageBox.Show(dialog, $"Allow local workers to run \"{command}\" inside their worktrees? Build and test commands can execute project code that workers wrote.",
+                "Approve validation command", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            var current = projects.First(p => p.Id == selected.Id);
+            var next = current with { Validation = command.Length == 0 ? null : command };
+            projects[projects.IndexOf(current)] = next;
+            store.Save("projects", projects);
+            if (project?.Id == next.Id) project = next;
+            Log($"Validation command for {next.Name}: {next.Validation ?? "none"}.");
+        };
         var output = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Text = currentRoot ?? "Choose a folder to enable project and Git tools." };
@@ -48,8 +66,9 @@ public partial class MainWindow
         {
             var picker = new OpenFolderDialog { Title = "Choose the project directory" };
             if (picker.ShowDialog(dialog) != true) return;
-            var next = selected with { Root = picker.FolderName };
-            projects[projects.IndexOf(selected)] = next;
+            var current = projects.First(p => p.Id == selected.Id);
+            var next = current with { Root = picker.FolderName };
+            projects[projects.IndexOf(current)] = next;
             store.Save("projects", projects);
             ProjectsList.Items.Refresh();
             ProjectsList.SelectedItem = next;

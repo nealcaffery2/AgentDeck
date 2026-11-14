@@ -46,6 +46,7 @@ internal sealed class ProviderProcess : IDisposable
         process.StandardInput.Close();
     }
 
+    public Task<string> Errors => error;
     public async Task<string?> ReadLineAsync(CancellationToken ct) => await process.StandardOutput.ReadLineAsync(ct);
     public async Task<string> ReadAllAsync(CancellationToken ct) => await process.StandardOutput.ReadToEndAsync(ct);
 

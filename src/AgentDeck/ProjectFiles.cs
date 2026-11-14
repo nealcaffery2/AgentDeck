@@ -5,7 +5,7 @@ namespace AgentDeck;
 
 internal static class ProjectFiles
 {
-    private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
         { ".txt", ".md", ".log", ".json", ".xml", ".cs", ".cpp", ".h", ".psc", ".ini", ".yaml", ".yml", ".toml", ".csv",
           ".csproj", ".sln", ".xaml", ".py", ".js", ".ts", ".css", ".html" };
 
@@ -70,6 +70,50 @@ internal static partial class GitWorkspace
         var staged = await RunAsync(project, ["--no-pager", "diff", "--cached", "--no-ext-diff", "--no-textconv"], ct);
         var diff = await RunAsync(project, ["--no-pager", "diff", "--no-ext-diff", "--no-textconv"], ct);
         return $"Status\n{status}\nLatest commit\n{commit}\nStaged diff\n{staged}\nWorking diff\n{diff}";
+    }
+
+    public static async Task<string> CurrentBranchAsync(string project, CancellationToken ct)
+    {
+        await VerifyRoot(project, ct);
+        var branch = (await RunAsync(project, ["symbolic-ref", "--quiet", "--short", "HEAD"], ct)).Trim();
+        return branch.Length > 0 ? branch : throw new InvalidOperationException("Check out a local branch before starting a worktree run.");
+    }
+
+    /// <summary>Keeps reviewed worker changes as a commit on the worktree's own agentdeck branch.</summary>
+    public static async Task<string> CommitAsync(string worktree, string storage, string message, IReadOnlyList<string> paths, CancellationToken ct)
+    {
+        var hooks = await Managed(worktree, storage, ct);
+        if (paths.Count == 0) throw new InvalidOperationException("The workers did not change any files.");
+        // Stage only what the sandbox wrote, never build output or files dropped by validation commands.
+        await RunAsync(worktree, ["add", "--", ..paths], ct);
+        await RunAsync(worktree, ["-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck", "-c", "user.email=agentdeck@localhost",
+            "commit", "--no-gpg-sign", "-m", message], ct);
+        return (await RunAsync(worktree, ["log", "-1", "--format=%h %s"], ct)).Trim();
+    }
+
+    /// <summary>Drops uncommitted worker changes. Only valid inside app-managed worktree storage.</summary>
+    public static async Task DiscardAsync(string worktree, string storage, CancellationToken ct)
+    {
+        await Managed(worktree, storage, ct);
+        await RunAsync(worktree, ["reset", "--hard", "--quiet", "HEAD"], ct);
+        await RunAsync(worktree, ["clean", "-fd", "--quiet"], ct);
+    }
+
+    private static async Task<string> Managed(string worktree, string storage, CancellationToken ct)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktree));
+        var hooks = Path.Combine(storage, "disabled-hooks");
+        if (!string.Equals(Path.GetDirectoryName(full), Path.TrimEndingDirectorySeparator(Path.GetFullPath(storage)), StringComparison.OrdinalIgnoreCase) ||
+            Path.GetFileName(full) == "disabled-hooks" || !CapabilityRegistry.SafePath(full) || !Directory.Exists(full))
+            throw new UnauthorizedAccessException("Only AgentDeck-managed worktrees can be committed or discarded here.");
+        // A worktree whose .git file was removed would let Git walk up to an ancestor repository.
+        var top = (await RunAsync(full, ["rev-parse", "--show-toplevel"], ct)).Trim();
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(top)), full, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException("The folder is not the root of its own Git worktree.");
+        Directory.CreateDirectory(hooks);
+        if (!CapabilityRegistry.SafePath(hooks) || Directory.EnumerateFileSystemEntries(hooks).Any())
+            throw new UnauthorizedAccessException("The Git hooks override directory must be empty and use a direct path.");
+        return hooks;
     }
 
     private static async Task VerifyRoot(string project, CancellationToken ct)

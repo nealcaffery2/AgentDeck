@@ -58,7 +58,7 @@
         <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="6" Padding="10" AllowDrop="True" DragOver="DragAttachment" Drop="DropAttachment">
           <StackPanel>
             <TextBlock x:Name="SelectedSkillsText" Foreground="{StaticResource Mint}" TextWrapping="Wrap"/>
-            <CheckBox x:Name="DelegateTask" Content="Ask a senior agent to delegate to Ollama"/><WrapPanel x:Name="DraftAttachments"/>
+            <CheckBox x:Name="DelegateTask" Content="Ask a senior agent to delegate to Ollama"/><CheckBox x:Name="ApplyInWorktree" Content="Let local workers edit files in a new Git worktree (you review before keeping)" ToolTip="Needs a project folder at a Git repository root and a local model with tool support."/><WrapPanel x:Name="DraftAttachments"/>
             <TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="78" MaxHeight="180" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Ctrl+Enter submits. Paste or drop images here."/>
             <DockPanel Margin="0,8,0,0">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
