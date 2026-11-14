@@ -22,6 +22,16 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 **Project tools** can show Git status, the latest commit, and staged and unstaged diffs. Creating a worktree requires approval. The app checks out a new branch from the selected local branch and can open it as a separate project. Model requests use the app's provider workspace and the content explicitly supplied in the conversation. Ordinary runs return proposals as text. To let local workers apply a change, set a project folder at a Git repository root, optionally save a validation command such as `dotnet test` in **Project tools**, and check **Let local workers edit files in a new Git worktree**. The senior agent plans up to eight dependent tasks, a tool-capable Ollama model edits files only inside a new worktree, and a review card shows the diff with **Keep** or **Discard**. Your checkout is never changed. Workers cannot touch hidden folders, credential files, or build definitions.
 
+## Use AgentDeck from Claude Code or Codex
+
+`src/AgentDeck.Mcp` is a stdio MCP server that lets either CLI hand a bounded job to a local Ollama model from any project. It exposes `delegate_local` (task text plus up to six screened text files under a project root) and `list_local_models`. One local job runs at a time, and results are marked unverified.
+
+```powershell
+dotnet publish src/AgentDeck.Mcp -c Release -r win-x64 --self-contained false -o artifacts/mcp
+claude mcp add -s user agentdeck -- "$PWDrtifacts\mcp\AgentDeck.Mcp.exe"
+codex mcp add agentdeck -- "$PWDrtifacts\mcp\AgentDeck.Mcp.exe"
+```
+
 ## Provider configuration
 
 - **Codex** uses the installed app-server over stdio. Sign in with `codex login` using ChatGPT. The app checks reported subscription windows before a turn and keeps work read-only. Official percentages are shown when available.

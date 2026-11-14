@@ -1,0 +1,149 @@
+using System.IO;
+using System.Net.Http;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AgentDeck;
+
+// AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local Ollama model.
+// Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
+Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+var stdout = Console.Out;
+var oneJob = new SemaphoreSlim(1, 1); // The local-worker preference: one local job at a time.
+const string Protocol = "2025-06-18";
+
+var tools = new JsonArray
+{
+    new JsonObject
+    {
+        ["name"] = "delegate_local",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
+        ["description"] = "Send a bounded, self-contained job (summary, extraction, log triage, boilerplate, small code proposal, short review) " +
+            "to a local Ollama model instead of spending cloud usage. The model has no tools or history; include everything it needs in task " +
+            "or attach text files. Verify the answer before relying on it.",
+        ["inputSchema"] = JsonNode.Parse("""
+            {"type":"object","properties":{
+              "task":{"type":"string","description":"Complete instructions and expected output format."},
+              "project_root":{"type":"string","description":"Absolute project directory. Required when files are given."},
+              "files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of text files under project_root (each under 20 KB)."},
+              "model":{"type":"string","description":"Optional Ollama model name. Defaults to qwen3.5:9b."}},
+             "required":["task"]}
+            """)
+    },
+    new JsonObject
+    {
+        ["name"] = "list_local_models",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
+        ["description"] = "List installed local Ollama models and their reported capabilities (completion, vision, tools, thinking).",
+        ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
+    }
+};
+
+while (Console.ReadLine() is string line)
+{
+    if (string.IsNullOrWhiteSpace(line)) continue;
+    JsonNode? request;
+    try { request = JsonNode.Parse(line); }
+    catch (JsonException) { Send(Error(null, -32700, "Parse error")); continue; }
+    var id = request?["id"]?.DeepClone();
+    var method = request?["method"]?.GetValue<string>();
+    if (id is null) continue; // Notifications such as notifications/initialized need no reply.
+    try
+    {
+        switch (method)
+        {
+            case "initialize":
+                Send(Result(id, new JsonObject
+                {
+                    ["protocolVersion"] = request?["params"]?["protocolVersion"]?.GetValue<string>() ?? Protocol,
+                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
+                    ["serverInfo"] = new JsonObject { ["name"] = "agentdeck", ["version"] = "0.1.1" },
+                    ["instructions"] = "Use delegate_local for routine work a small local model can do, then check its output."
+                }));
+                break;
+            case "ping":
+                Send(Result(id, new JsonObject()));
+                break;
+            case "tools/list":
+                Send(Result(id, new JsonObject { ["tools"] = tools.DeepClone() }));
+                break;
+            case "tools/call":
+                Send(Result(id, await CallAsync(request?["params"])));
+                break;
+            default:
+                Send(Error(id, -32601, $"Method not found: {method}"));
+                break;
+        }
+    }
+    catch (Exception ex)
+    {
+        Send(Error(id, -32603, TextSafety.Clean(ex.Message)));
+    }
+}
+return 0;
+
+async Task<JsonObject> CallAsync(JsonNode? call)
+{
+    var name = call?["name"]?.GetValue<string>();
+    var args = call?["arguments"] as JsonObject ?? new JsonObject();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
+    try
+    {
+        var models = await OllamaClient.DiscoverAsync(timeout.Token);
+        if (name == "list_local_models")
+            return Text(models.Length == 0 ? "No local models are available. Start Ollama." : string.Join("\n", models.Select(m => m.ToString())));
+        if (name != "delegate_local")
+            return Text($"Unknown tool '{name}'.", true);
+
+        var task = args["task"]?.GetValue<string>() ?? "";
+        if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
+            return Text("task is required and must be under 12,000 characters.", true);
+        var wanted = args["model"]?.GetValue<string>() ?? "qwen3.5:9b";
+        var model = models.FirstOrDefault(m => m.Name == wanted && m.Completion)
+            ?? throw new InvalidOperationException($"Local model '{wanted}' is not installed or cannot complete text. Call list_local_models.");
+
+        var prompt = new StringBuilder(task);
+        var files = args["files"] as JsonArray ?? [];
+        if (files.Count > 0)
+        {
+            var root = args["project_root"]?.GetValue<string>() ?? throw new InvalidOperationException("project_root is required with files.");
+            if (files.Count > 6) throw new InvalidOperationException("Attach at most six files.");
+            foreach (var file in files)
+            {
+                // Same screening as the desktop app: inside the project, no hidden or credential files, text under 20 KB.
+                var full = ProjectFiles.VerifyTextFile(root, file?.GetValue<string>() ?? "");
+                prompt.Append($"\n\nFile {Path.GetRelativePath(root, full)}:\n{await File.ReadAllTextAsync(full, timeout.Token)}");
+            }
+        }
+        if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
+
+        await oneJob.WaitAsync(timeout.Token);
+        try
+        {
+            var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
+            return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · unverified, review before use]");
+        }
+        finally { oneJob.Release(); }
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
+    {
+        return Text(TextSafety.Clean(ex is OperationCanceledException ? "The local model timed out." : ex.Message), true);
+    }
+}
+
+static JsonObject Text(string text, bool error = false) => new()
+{
+    ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = text } },
+    ["isError"] = error
+};
+
+static JsonObject Result(JsonNode id, JsonNode result) => new() { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+
+static JsonObject Error(JsonNode? id, int code, string message) =>
+    new() { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message } };
+
+void Send(JsonObject message)
+{
+    stdout.WriteLine(message.ToJsonString());
+    stdout.Flush();
+}
