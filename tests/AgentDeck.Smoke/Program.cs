@@ -96,6 +96,9 @@ static async Task<int> RunAsync(string[] args)
         {
             store.Save("plans", new List<WorkPlan> { recovered });
             Require(store.Load<List<WorkPlan>>("plans", [])[0].Tasks[2].DependsOn[0] == "b", "Plan persists in SQLite");
+            for (var i = 0; i < 3; i++) store.Append("mcp-delegation", new Assignment(now.AddMinutes(i), Agent.Ollama, 1, true, i, 7));
+            var journal = store.Journal<Assignment>("mcp-delegation", 2);
+            Require(journal.Count == 2 && journal[0].Input == 1 && journal[1].Input == 2, "Journal returns the latest rows oldest first");
         }
 
         var noTools = new LocalModel("smoke-no-tools", ["completion"]);

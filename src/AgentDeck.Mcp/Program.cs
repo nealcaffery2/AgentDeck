@@ -123,6 +123,7 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         try
         {
             var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
+            Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
             return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · unverified, review before use]");
         }
         finally { oneJob.Release(); }
@@ -131,6 +132,19 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     {
         return Text(TextSafety.Clean(ex is OperationCanceledException ? "The local model timed out." : ex.Message), true);
     }
+}
+
+// Report-back: the desktop app's monitor reads these rows. Failure to record never fails the delegation.
+static void Journal(Assignment item)
+{
+    try
+    {
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
+        Directory.CreateDirectory(data);
+        using var store = new DeckStore(Path.Combine(data, "agentdeck.db"));
+        store.Append("mcp-delegation", item);
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"usage record skipped: {TextSafety.Clean(ex.Message)}"); }
 }
 
 static JsonObject Text(string text, bool error = false) => new()

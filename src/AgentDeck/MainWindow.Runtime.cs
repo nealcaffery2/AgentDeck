@@ -424,7 +424,18 @@ public partial class MainWindow
             var counted = recent.Where(x => x.Input.HasValue && x.Output.HasValue).ToArray();
             var tokens = counted.Length == 0 ? "unreported" : $"{counted.Sum(x => (long)x.Input!.Value):N0} / {counted.Sum(x => (long)x.Output!.Value):N0}";
             return $"{agent} · {recent.Count(x => x.Succeeded)}/{recent.Length} complete · {tokens}";
-        }));
+        })) + McpUsage(cutoff);
+    }
+
+    private string McpUsage(DateTimeOffset cutoff)
+    {
+        try
+        {
+            var calls = store.Journal<Assignment>("mcp-delegation", 2000).Where(x => x.At >= cutoff).ToArray();
+            return calls.Length == 0 ? "\nClaude/Codex → Ollama via MCP · none" :
+                $"\nClaude/Codex → Ollama via MCP · {calls.Length} jobs · {calls.Sum(x => (long)(x.Input ?? 0)):N0} / {calls.Sum(x => (long)(x.Output ?? 0)):N0}";
+        }
+        catch (InvalidOperationException) { return ""; }
     }
 
     private void Log(string message)

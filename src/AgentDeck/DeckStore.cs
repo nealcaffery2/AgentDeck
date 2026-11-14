@@ -21,6 +21,8 @@ internal sealed class DeckStore : IDisposable
             Check(Native.BusyTimeout(db, 5000));
             Run("PRAGMA journal_mode=WAL");
             Run("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+            // Append-only rows written by other processes (the MCP server) while the desktop app holds state in memory.
+            Run("CREATE TABLE IF NOT EXISTS journal (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, value TEXT NOT NULL)");
         }
         catch
         {
@@ -38,6 +40,17 @@ internal sealed class DeckStore : IDisposable
     public void Save<T>(string key, T value) =>
         Run("INSERT INTO state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             key, JsonSerializer.Serialize(value));
+
+    public void Append<T>(string kind, T value) =>
+        Run("INSERT INTO journal (kind, value) VALUES (?1, ?2)", kind, JsonSerializer.Serialize(value));
+
+    /// <summary>Most recent journal rows of one kind, oldest first.</summary>
+    public List<T> Journal<T>(string kind, int limit)
+    {
+        var json = Run("SELECT COALESCE(json_group_array(json(value)), '[]') FROM (SELECT value FROM (SELECT id, value FROM journal WHERE kind = ?1 ORDER BY id DESC LIMIT ?2) ORDER BY id)",
+            kind, limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return JsonSerializer.Deserialize<List<T>>(json ?? "[]") ?? [];
+    }
 
     private string? Run(string sql, params string[] values)
     {
