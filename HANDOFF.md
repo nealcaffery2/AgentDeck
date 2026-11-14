@@ -36,7 +36,11 @@ Verified: smoke suite (new sandbox, queue, commit/discard tests), `--execute` li
 
 Open risks: validation commands run with the user's token and network access. Workers cannot write build definitions, but source files they write are compiled and test code can execute. A restricted token or job object sandbox is the next hardening step. Validation output is buffered before trimming.
 
-Next: milestone 3 (bounded concurrency, file locks, cancellation, retries and escalation to a senior, restart resume), then ensuring the worker can escalate to either senior with balanced routing.
+Next milestone (3):
+
+- AgentDeck as an MCP server so Claude Code and Codex can call the router from any project. This is the product's original goal: a senior agent working elsewhere hands a simple job to a local model instead of spending its own usage. Register it identically for both CLIs and expose the same tools to each (idea borrowed from ReevesAgents' opt-in agent-control MCP server; that project itself needs tmux and has no local-model routing, so it is not a dependency).
+- Bounded concurrency with file ownership or locks, cancellation, and restart resume for persisted plans.
+- Retries, then escalation of failed worker tasks to a senior chosen by the balanced router, so neither Claude nor GPT becomes the default fixer.
 
 ## Remaining work
 
