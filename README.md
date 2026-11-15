@@ -27,7 +27,7 @@ To republish from a checkout with the .NET 8 SDK, run:
 `src/AgentDeck.Mcp` is a stdio MCP server that lets either CLI hand a bounded job to a local Ollama model from any project. It exposes `delegate_local` (task text plus up to six screened text files under a project root) and `list_local_models`. One local job runs at a time, and results are marked unverified.
 
 ```powershell
-dotnet publish src/AgentDeck.Mcp -c Release -r win-x64 --self-contained false -o artifacts/mcp
+./scripts/Publish-Mcp.ps1
 claude mcp add -s user agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
 codex mcp add agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
 ```
