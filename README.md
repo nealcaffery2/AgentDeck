@@ -14,7 +14,7 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 ## Run a task
 
-1. Choose a project, or add one. Flint, Skyrim SE / AE, and Stardew Valley have starter profiles. Set the project directory in **Project tools**.
+1. Choose a project, or add one with **+ Add project**. Set or change its directory in **Project tools**.
 2. Open **Settings** to choose a routing mode or Ollama model. **Automatic balanced** uses a rolling seven-day frontier workload estimate and a 50/50 target. **Favor GPT** and **Favor Claude** shift that target to 75/25. Pause switches remove providers from routing. The monitor shows assignments and reported token counts separately.
 3. Attach a PNG or JPEG for model input. Other supported image types can be previewed. Paste screenshots from Windows Snipping Tool with Ctrl+V. A text attachment can add bounded context. **Attach project file** checks the chosen path against the project root and screens common credential files.
 4. Open **Skills** to search installed capabilities and select up to three portable instruction-only skills. Project and provider-specific capabilities are listed with their compatibility. Plugin and MCP entries are inventory only.

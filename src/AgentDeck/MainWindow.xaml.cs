@@ -24,10 +24,7 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
-        var flint = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Flint");
-        projects = store.Load<List<Project>>("projects",
-            [new("general", "General", null, "General"), new("flint", "Flint", Directory.Exists(flint) ? flint : null, "C# / WinForms"),
-             new("skyrim", "Skyrim SE / AE", null, "Papyrus / SKSE"), new("stardew", "Stardew Valley", null, "SMAPI / Content Patcher")]);
+        projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
