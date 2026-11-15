@@ -2,7 +2,7 @@
 
 ## Delivered milestone
 
-Windows x64 preview 0.1.1. Repository is `C:\Users\Techn\router\AgentDeck`, separate from Flint. Desktop shortcut is `C:\Users\Techn\Desktop\AgentDeck.lnk`. The package is self-contained under `artifacts/desktop/0.1.1-self-contained`; provider tools remain separately installed. Source is on local `main`.
+Windows x64 preview 0.1.1. Repository is `%USERPROFILE%\router\AgentDeck`, separate from Flint. Desktop shortcut is `%USERPROFILE%\Desktop\AgentDeck.lnk`. The package is self-contained under `artifacts/desktop/0.1.1-self-contained`; provider tools remain separately installed. Source is on local `main`.
 
 - `App.xaml`, `MainWindow*.cs`, and `Media.cs` implement the WPF workspace, setup, settings, attachment history, previews, skills, and project controls.
 - `DeckStore.cs` uses Windows SQLite for settings, per-project histories, assignments, and run states. Interrupted runs are marked for review on the next launch.
