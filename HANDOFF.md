@@ -1,5 +1,14 @@
 # AgentDeck development handoff
 
+## December 1, 2026: workspace visual refinement
+
+- Preserved all seven original palette resources. Refined project rows, shared controls, typography, composer spacing, execution hierarchy, and the empty conversation state. Existing project selection, routing, permissions and storage remain in their existing owners.
+- Scoped the dark noneditable ComboBox template to the permission picker. Shared button and checkbox templates preserve the WPF control types. See `DESIGN.md` for the brief and constraints.
+- Added isolated WPF checks to `tests/AgentDeck.Smoke/WorkspaceUiChecks.cs`; the complete smoke run passed 65 assertions. Release build completed without warnings. The mechanical design detector reported no findings on the changed XAML.
+- Native inspection verified rendering and permission menu selection. Actual keyboard navigation and screen-reader/High Contrast testing were not fully established by that inspection; the smoke test verifies focusability, not complete assistive-technology behavior.
+- Two locally reviewed design skills were installed separately: `dotnet-wpf-modern` and `dotnet-accessibility`. Corrections address WPF trimming, Binding, Dispatcher context, and framework-specific access keys. They do not add application dependencies.
+- Local Qwen reviewer profiles were evaluated outside this repository. They use instructions and examples, not trained weights. The first scored 12/12 on a small structured suite but 7/8 on fresh validation; a second scored 8/10 on another set. Both remain experimental and no application model default was changed. Source review rejected unsupported model complaints about standard nonfocusable ComboBox chrome and a supposedly missing binding that was present in the supplied source.
+
 ## Delivered milestone
 
 Windows x64 preview 0.1.1. Repository is `%USERPROFILE%\router\AgentDeck`. Desktop shortcut is `%USERPROFILE%\Desktop\AgentDeck.lnk`. The package is self-contained under `artifacts/desktop/0.1.1-self-contained`; provider tools remain separately installed. Source is on local `main`.

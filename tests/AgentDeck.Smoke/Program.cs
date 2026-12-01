@@ -7,6 +7,7 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        WorkspaceUiChecks.Run();
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
         var ct = timeout.Token;
         var directory = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", Guid.NewGuid().ToString("N"));

@@ -50,6 +50,7 @@ public partial class MainWindow : Window
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
         Conversation.Children.Clear();
+        WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in entries)
             RenderEntry(entry);
         ConversationScroll.ScrollToEnd();
@@ -78,7 +79,7 @@ public partial class MainWindow : Window
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 285);
+    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 265);
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -254,17 +255,18 @@ public partial class MainWindow : Window
 
     private TextBox RenderEntry(Entry entry)
     {
-        var card = new StackPanel { Margin = new Thickness(10) };
+        WelcomePanel.Visibility = Visibility.Collapsed;
+        var card = new StackPanel { Margin = new Thickness(16) };
         card.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Mint"), FontWeight = FontWeights.SemiBold });
         var content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-            BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0, 4, 0, 0) };
+            BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0, 8, 0, 0) };
         card.Children.Add(content);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
         Conversation.Children.Add(new Border { Background = (Brush)FindResource("Panel"), Child = card,
-            CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 0, 8) });
+            CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 12) });
         return content;
     }
 
