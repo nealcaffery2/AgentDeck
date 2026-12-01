@@ -1,5 +1,14 @@
 # AgentDeck development handoff
 
+## December 1, 2026: shared skills for local workers
+
+- Added `LocalSkills.cs`: automatic, bounded selection of up to three compact instruction-only skills from the fixed LocalAI library. Text-only Ollama, MCP delegation and worktree workers use it. The capability inventory includes the local library; execution logs and MCP footers report skill names.
+- Installed 25 locally adapted, source-attributed skills in `LocalAI/skills`, `.codex-local/skills`, and `.claude-local/skills`. No provider account settings, plugins or connected tools were copied. The bounded skill-aware Python runner is `LocalAI/qwen-skills/run.py`; the original runner remains intact.
+- Hashes cover actual file bytes before newline normalization. A live check caught and corrected a Windows line-ending mismatch; both C# and Python now have a regression fixture. The full smoke suite passed 75 checks, and the Python helper passed 12 checks.
+- Qwen 9B with retrieved skills passed 12/12 fresh synthetic checks versus 11/12 without guidance. Both used constrained JSON output. This is a small behavior check, not a general ranking or weight-training result. The user chose to keep 9B and evaluate skills before weight training; no training stack or new 4B weights were installed.
+- Added and scanned the requested public HF quantizations: Qwen 3.6 35B-A3B Q3_K_S, Qwen 3.8 27B IQ3_XXS, and Gemma 4 12B Q6_K. Each produced a valid requested tool call; no test filesystem action was executed. Gemma required an explicit thinking-off retry for the short arithmetic check; imported Gemma 4 family metadata now enables that control even without a thinking capability flag.
+- Qwen's existing 9B weights also back `qwen9b-agent`, a tested 64K-context profile for isolated local agent launchers. A small preflight reported about 7.7 GB VRAM; that is not a bound for all workloads. Existing larger models and the main account configurations remain intact.
+
 ## December 1, 2026: workspace visual refinement
 
 - Preserved all seven original palette resources. Refined project rows, shared controls, typography, composer spacing, execution hierarchy, and the empty conversation state. Existing project selection, routing, permissions and storage remain in their existing owners.

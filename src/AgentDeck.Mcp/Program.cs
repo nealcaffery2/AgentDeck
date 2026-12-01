@@ -124,7 +124,8 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         {
             var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
             Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
-            return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · unverified, review before use]");
+            var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
+            return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
         }
         finally { oneJob.Release(); }
     }

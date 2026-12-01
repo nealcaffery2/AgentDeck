@@ -27,6 +27,7 @@ internal static partial class CapabilityRegistry
         ScanSkills(Path.Combine(codex, "skills"), "Codex user", found, true);
         ScanSkills(Path.Combine(user, ".agents", "skills"), "Shared user", found);
         ScanSkills(Path.Combine(claude, "skills"), "Claude user", found);
+        ScanSkills(LocalSkills.LibraryRoot, "Local shared", found);
         ScanAgents(Path.Combine(claude, "agents"), "*.md", "Claude user", found);
         ScanAgents(Path.Combine(codex, "agents"), "*.toml", "Codex user", found);
         ScanPlugins(Path.Combine(claude, "plugins", "installed_plugins.json"), "Claude Code", found);

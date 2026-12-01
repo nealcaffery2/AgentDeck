@@ -7,10 +7,12 @@ using System.Text.Json.Serialization;
 
 namespace AgentDeck;
 
-internal sealed record LocalModel(string Name, string[] Capabilities)
+internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null)
 {
     public bool Vision => Capabilities.Contains("vision");
     public bool Completion => Capabilities.Contains("completion");
+    // Imported Gemma 4 GGUFs can accept think=false without advertising thinking.
+    public bool CanDisableThinking => Capabilities.Contains("thinking") || Family == "gemma4";
     public override string ToString() => $"{Name}  ·  {string.Join(", ", Capabilities)}";
 }
 
@@ -37,7 +39,7 @@ internal static class OllamaClient
             if (metadata.Str("remote_model") is { Length: > 0 } || metadata.Str("remote_host") is { Length: > 0 })
                 continue;
             var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>().ToArray();
-            result.Add(new LocalModel(name, capabilities));
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family")));
         }
         return result.ToArray();
     }
@@ -48,7 +50,7 @@ internal static class OllamaClient
     {
         using var response = await Http.PostAsJsonAsync("api/chat", new
         {
-            model = model.Name, stream = false, think = model.Capabilities.Contains("thinking") ? (bool?)false : null, messages, tools,
+            model = model.Name, stream = false, think = model.CanDisableThinking ? (bool?)false : null, messages, tools,
             options = new { temperature = 0.1, num_ctx = 16384, num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
@@ -62,6 +64,7 @@ internal static class OllamaClient
     {
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
+        prompt = LocalSkills.Augment(prompt);
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));
@@ -69,7 +72,7 @@ internal static class OllamaClient
         {
             Content = JsonContent.Create(new
             {
-                model = model.Name, stream = true, think = model.Capabilities.Contains("thinking") ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
+                model = model.Name, stream = true, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
                 options = new { temperature = 0.2, num_ctx = 8192, num_predict = 1536 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };

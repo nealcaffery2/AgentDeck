@@ -267,6 +267,11 @@ internal static class Coordinator
     private static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
+        if (agent == Agent.Ollama && prompt.Length <= 20000)
+        {
+            var skills = LocalSkills.Select(prompt);
+            if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
+        }
         notify(new RunEvent(agent, stage));
         var partial = new StringBuilder();
         void Delta(string chunk)

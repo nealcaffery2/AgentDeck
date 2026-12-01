@@ -230,6 +230,8 @@ internal static class LocalWorker
     {
         if (!Supports(model))
             throw new InvalidOperationException($"{model.Name} does not report tool support. Choose a local model with the tools capability.");
+        var skillNames = LocalSkills.Select($"{task.Title}\n{task.Objective}\n{task.Acceptance}").Select(x => x.Name).ToArray();
+        if (skillNames.Length > 0) log("Local skills: " + string.Join(", ", skillNames));
         var earlier = string.Join("\n", finished.Select(t => $"- {t.Title}: {Short(t.Result ?? "", 400)}"));
         var messages = new List<object>
         {
@@ -238,7 +240,7 @@ internal static class LocalWorker
                 write_file replaces the whole file, so always send complete content. Make only the changes the task needs.
                 When the acceptance criteria are met, stop calling tools and reply with a short summary of what you changed.
                 """ },
-            new { role = "user", content = $"Task: {task.Title}\n\nObjective:\n{task.Objective}\n\nAcceptance criteria:\n{task.Acceptance}" +
+            new { role = "user", content = LocalSkills.Augment($"Task: {task.Title}\n\nObjective:\n{task.Objective}\n\nAcceptance criteria:\n{task.Acceptance}") +
                 (earlier.Length > 0 ? $"\n\nCompleted earlier tasks:\n{earlier}" : "") +
                 (box.Validation is null ? "\n\nNo validation command is configured." : $"\n\nrun_validation runs: {box.Validation}") }
         };
