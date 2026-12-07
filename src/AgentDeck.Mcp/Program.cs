@@ -1,5 +1,6 @@
 using System.IO;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,6 +10,8 @@ using AgentDeck;
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 var stdout = Console.Out;
+var versionLabel = Assembly.GetExecutingAssembly()
+    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
 const string Protocol = "2025-06-18";
 
 var tools = new JsonArray
@@ -69,7 +72,7 @@ while (Console.ReadLine() is string line)
                 {
                     ["protocolVersion"] = request?["params"]?["protocolVersion"]?.GetValue<string>() ?? Protocol,
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-                    ["serverInfo"] = new JsonObject { ["name"] = "agentdeck", ["version"] = "0.1.1" },
+                    ["serverInfo"] = new JsonObject { ["name"] = "agentdeck", ["version"] = versionLabel },
                     ["instructions"] = "Use delegate_local for routine work a small local model can do, then check its output."
                 }));
                 break;

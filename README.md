@@ -1,10 +1,10 @@
 # AgentDeck
 
-AgentDeck 0.1.1 is a Windows 11 x64 preview of a unified development workspace. It connects the installed Codex app-server and Ollama service to a WPF conversation and supports a bounded senior-to-local handoff. Claude Code is a second senior adapter and starts paused.
+AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It supports resumable multi-provider text objectives and Qwen-powered edits in isolated Git worktrees.
 
 ## Open the app
 
-Double-click **AgentDeck** on the Windows desktop. The shortcut points to the self-contained executable under `artifacts/desktop/0.1.1-self-contained`. Keep the published folder together. AgentDeck uses the Windows SQLite library and stores its database, attachment copies, and activity logs under the current user's local application data directory. Codex, Claude Code, Ollama, and Git are separate installations.
+Download the Windows x64 desktop ZIP from [GitHub Releases](https://github.com/ToolerPrime/AgentDeck/releases), extract it, and open `AgentDeck.exe`. Keep the extracted folder together. If you installed from source, use the **AgentDeck** desktop shortcut. AgentDeck uses the Windows SQLite library and stores its database, attachment copies, and activity logs under the current user's local application data directory. Codex, Claude Code, Ollama, and Git are separate installations.
 
 To republish from a checkout with the .NET 8 SDK, run:
 

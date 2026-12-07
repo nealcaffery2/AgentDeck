@@ -5,8 +5,12 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $mode = if ($FrameworkDependent) { 'false' } else { 'true' }
 $flavor = if ($FrameworkDependent) { 'framework-dependent' } else { 'self-contained' }
-$install = Join-Path $repo "artifacts/desktop/0.1.1-$flavor"
 $project = Join-Path $repo 'src/AgentDeck/AgentDeck.csproj'
+$version = dotnet msbuild $project -nologo -getProperty:Version
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+([-.][\w.-]+)?$') {
+    throw 'Unable to read the AgentDeck project version.'
+}
+$install = Join-Path $repo "artifacts/desktop/$version-$flavor"
 
 dotnet publish $project -c Release -r win-x64 --self-contained $mode -o $install
 if ($LASTEXITCODE -ne 0) { throw "AgentDeck publish failed with exit code $LASTEXITCODE." }
