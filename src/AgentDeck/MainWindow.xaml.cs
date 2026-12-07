@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         if (ProjectsList.SelectedItem is not Project selected)
             return;
         project = selected;
+        ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
@@ -118,11 +119,16 @@ public partial class MainWindow : Window
         body.Children.Add(manual);
         body.Children.Add(new TextBlock { Text = "Ollama model" });
         body.Children.Add(model);
+        var concurrency = new ComboBox { ItemsSource = new[] { 1, 2, 3 },
+            SelectedItem = Math.Clamp(settings.ObjectiveConcurrency, 1, 3), Margin = new Thickness(0, 4, 0, 10) };
+        body.Children.Add(new TextBlock { Text = "Orchestrate parallel tasks" });
+        body.Children.Add(concurrency);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", IsDefault = true };
         save.Click += (_, _) =>
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);

@@ -14,7 +14,7 @@ internal sealed record Handoff(string Objective, string Acceptance, string? Exac
 internal static class Coordinator
 {
     public static readonly string[] Modes =
-        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "GPT only", "Claude only", "Manual assignment"];
+        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "Quality-first", "Subscription-saving", "GPT only", "Claude only", "Manual assignment"];
 
     public static (Agent Agent, LocalModel? Model) Route(Settings settings, Roster roster, IReadOnlyList<Assignment> usage,
         bool vision, bool simple, bool delegateLocally, DateTimeOffset now)
@@ -50,7 +50,7 @@ internal static class Coordinator
                 throw new InvalidOperationException("Delegation needs an available senior agent and a compatible local model. Check routing and provider settings.");
             return (frontier.Value, local);
         }
-        if (localAllowed && (frontier is null || simple || settings.Mode == "Local-first"))
+        if (localAllowed && (frontier is null || simple || settings.Mode is "Local-first" or "Subscription-saving"))
             return (Agent.Ollama, local);
         if (frontier is not null)
             return (frontier.Value, null);
@@ -254,6 +254,7 @@ internal static class Coordinator
                     record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
                     failure = TextSafety.Clean(ex.Message);
                     notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {failure}".Trim(), true));
+                    if (ex is UnauthorizedAccessException) break;
                 }
             }
             if (failure is null) continue;
@@ -264,7 +265,7 @@ internal static class Coordinator
         return plan;
     }
 
-    private static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
+    internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
         if (agent == Agent.Ollama && prompt.Length <= 20000)
@@ -298,7 +299,6 @@ internal static class Coordinator
                 case Agent.Claude:
                     if (images.Length > 0)
                         throw new InvalidOperationException("This Claude Code adapter currently accepts text only.");
-                    await ClaudeClient.VerifyAsync(workspace, ct);
                     dispatched = true;
                     // The CLI adapter has no native schema option, so the schema travels in the prompt and the reply is unwrapped.
                     var claudePrompt = schema is null ? prompt :
@@ -310,7 +310,7 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     result = await OllamaClient.RunAsync(model ?? throw new InvalidOperationException("No local model was selected."),
-                        TextSafety.Clean(prompt), images, Delta, ct);
+                        TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));

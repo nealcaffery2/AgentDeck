@@ -13,7 +13,7 @@ public partial class MainWindow
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
     private List<WorkPlan> plans = [];
-    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full"];
+    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full", "Orchestrate"];
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
@@ -55,12 +55,14 @@ public partial class MainWindow
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : "Ollama · Checking local service";
         var results = await Task.WhenAll(CheckCodex(snapshot), CheckClaude(snapshot));
         LocalModel[] models = [];
+        string? resident = null;
         try
         {
             if (!snapshot.LocalPaused)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
                 models = await OllamaClient.DiscoverAsync(timeout.Token);
+                resident = await OllamaClient.ResidentStatusAsync(timeout.Token);
             }
         }
         catch (Exception) { /* Health display reports unavailability. */ }
@@ -70,7 +72,8 @@ public partial class MainWindow
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
-            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)";
+            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
+                (resident is null ? "" : $"\n{resident}");
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
@@ -112,6 +115,7 @@ public partial class MainWindow
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         var images = draft.Where(x => x.IsImage).ToArray();
         var mode = RunMode.SelectedItem as string ?? "Ask";
+        var orchestrate = mode == "Orchestrate";
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
@@ -132,6 +136,13 @@ public partial class MainWindow
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
+            if (orchestrate)
+            {
+                if (images.Length > 0 || context.Length > 20000)
+                    throw new InvalidOperationException("Orchestrate uses text only and supports up to 20,000 context characters.");
+                await RunObjectiveAsync(project, context);
+                return;
+            }
             route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
@@ -272,6 +283,7 @@ public partial class MainWindow
         var mode = RunMode.SelectedItem as string ?? "Ask";
         RunModeHint.Text = mode switch
         {
+            "Orchestrate" => "Agents plan, delegate and review a text objective",
             "Plan" => "Senior plans tasks for your approval",
             "Build" => "Workers edit a worktree, you review",
             "Full" => "Workers edit, kept if validation passes",
@@ -395,6 +407,7 @@ public partial class MainWindow
         ProjectsList.IsEnabled = !busy;
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
+        ResumeButton.IsEnabled = !busy;
     }
 
     private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();

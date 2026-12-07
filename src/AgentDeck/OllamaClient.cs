@@ -13,7 +13,7 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public bool Completion => Capabilities.Contains("completion");
     // Imported Gemma 4 GGUFs can accept think=false without advertising thinking.
     public bool CanDisableThinking => Capabilities.Contains("thinking") || Family == "gemma4";
-    public override string ToString() => $"{Name}  ·  {string.Join(", ", Capabilities)}";
+    public override string ToString() => $"{Name}  Â·  {string.Join(", ", Capabilities)}";
 }
 
 internal static class OllamaClient
@@ -22,6 +22,26 @@ internal static class OllamaClient
     {
         BaseAddress = new Uri("http://127.0.0.1:11434/"), Timeout = Timeout.InfiniteTimeSpan
     };
+
+    // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
+    private static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
+        Directory.CreateDirectory(folder);
+        return await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
+    }
+
+    public static async Task<string> ResidentStatusAsync(CancellationToken ct)
+    {
+        var state = await Http.GetFromJsonAsync<JsonElement>("api/ps", ct);
+        var loaded = state.Get("models").Items().Take(4).Select(model =>
+        {
+            var vram = model.Get("size_vram");
+            var memory = vram.ValueKind == JsonValueKind.Number && vram.TryGetInt64(out var bytes) ? $" / {bytes / 1073741824.0:0.0} GiB VRAM" : "";
+            return $"{model.Str("name") ?? "Unnamed model"}{memory}";
+        }).ToArray();
+        return loaded.Length == 0 ? "No model loaded" : "Loaded: " + string.Join(", ", loaded);
+    }
 
     public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
     {
@@ -48,6 +68,7 @@ internal static class OllamaClient
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
     {
+        using var slot = await AcquireInferenceSlotAsync(ct);
         using var response = await Http.PostAsJsonAsync("api/chat", new
         {
             model = model.Name, stream = false, think = model.CanDisableThinking ? (bool?)false : null, messages, tools,
@@ -60,7 +81,7 @@ internal static class OllamaClient
     }
 
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
-        Action<string> delta, CancellationToken ct)
+        Action<string> delta, CancellationToken ct, object? schema = null)
     {
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
@@ -72,10 +93,11 @@ internal static class OllamaClient
         {
             Content = JsonContent.Create(new
             {
-                model = model.Name, stream = true, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
+                model = model.Name, stream = true, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
                 options = new { temperature = 0.2, num_ctx = 8192, num_predict = 1536 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
+        using var slot = await AcquireInferenceSlotAsync(ct);
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));

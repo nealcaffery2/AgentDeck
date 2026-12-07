@@ -72,7 +72,7 @@
         <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="16" Margin="0,16,0,0" AllowDrop="True" DragOver="DragAttachment" Drop="DropAttachment">
           <StackPanel>
             <TextBlock x:Name="SelectedSkillsText" Foreground="{StaticResource Mint}" TextWrapping="Wrap"/>
-            <CheckBox x:Name="DelegateTask" Content="Delegate to Ollama" ToolTip="Ask a senior agent to delegate to Ollama" FontSize="12"/><StackPanel Orientation="Horizontal" Margin="0,4"><TextBlock Text="Mode" VerticalAlignment="Center" Margin="0,0,8,0"/><ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="110" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: a senior agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes."/><TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/></StackPanel><WrapPanel x:Name="DraftAttachments"/>
+            <CheckBox x:Name="DelegateTask" Content="Delegate to Ollama" ToolTip="Ask a senior agent to delegate to Ollama" FontSize="12"/><StackPanel Orientation="Horizontal" Margin="0,4"><TextBlock Text="Mode" VerticalAlignment="Center" Margin="0,0,8,0"/><ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="110" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: a senior agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes. Orchestrate: plan and review text objectives."/><TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/></StackPanel><WrapPanel x:Name="DraftAttachments"/>
             <Grid Margin="0,8,0,0"><TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="78" MaxHeight="180" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Ctrl+Enter submits. Paste or drop images here." Background="Transparent" BorderThickness="0"/>
               <TextBlock Text="Describe a task…" Foreground="{StaticResource Muted}" Margin="8,5" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
             </Grid>
@@ -98,10 +98,10 @@
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Text="Execution" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,20"/>
             <TextBlock x:Name="ExecutionStatus" Text="Ready" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
-            <TextBlock Text="Follow agent assignments and task progress here." Foreground="{StaticResource Muted}" FontSize="12" LineHeight="18" TextWrapping="Wrap" Margin="0,0,0,24"/>
+            <Button x:Name="ResumeButton" Content="Resume objective" Click="ResumeObjective" Margin="0,0,0,12"/>
           </StackPanel>
           <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,16,0,0"><TextBlock x:Name="UsageText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" LineHeight="20"/></Border>
-          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="Activity"/></ScrollViewer>
+          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><TextBlock x:Name="ObjectiveTasks" TextWrapping="Wrap" Margin="0,0,0,12"/><StackPanel x:Name="Activity"/></StackPanel></ScrollViewer>
         </DockPanel>
       </Border>
     </Grid>
