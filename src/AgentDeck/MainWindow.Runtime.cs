@@ -143,7 +143,9 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
-            route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            route = worktreeRun || planOnly
+                ? Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now)
+                : Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
             if (planOnly)
@@ -183,7 +185,8 @@ public partial class MainWindow
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
-                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment, cancellation.Token);
+                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment,
+                    cancellation.Token, route.Agent == Agent.Ollama ? route.Model : null);
                 AddPlanCard(prompt, tasks);
                 status = "Plan ready for review";
             }
@@ -250,7 +253,8 @@ public partial class MainWindow
         var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · Worktree {worktree}");
         var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
-        var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
+        var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show,
+            RecordAssignment, ct, route.Agent == Agent.Ollama ? route.Model : null);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
         plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, PickSenior, Workspace);
@@ -284,7 +288,7 @@ public partial class MainWindow
         RunModeHint.Text = mode switch
         {
             "Orchestrate" => "Agents plan, delegate and review a text objective",
-            "Plan" => "Senior plans tasks for your approval",
+            "Plan" => "Plan tasks for your approval",
             "Build" => "Workers edit a worktree, you review",
             "Full" => "Workers edit, kept if validation passes",
             _ => "Answers only, no edits"

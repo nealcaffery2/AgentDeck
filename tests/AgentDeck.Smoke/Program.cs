@@ -44,7 +44,7 @@ static async Task<int> RunAsync(string[] args)
         Console.WriteLine($"Discovered {skills.Length} capabilities ({skills.Count(s => s.Kind == "Plugin")} plugin entries).");
 
         var available = new Roster(true, true, [new LocalModel("smoke-local", ["completion"])]);
-        var both = new Settings(ClaudePaused: false);
+        var both = new Settings(ClaudePaused: false, ClaudeCreditsOff: true);
         var now = DateTimeOffset.Now;
         Require(Coordinator.Route(both, available, [], false, true, false, now).Agent == Agent.Ollama, "Simple request routes locally");
         Require(Coordinator.Route(both, available, [new Assignment(now, Agent.Codex, 2, true, null, null)], false, false, false, now).Agent
@@ -55,6 +55,13 @@ static async Task<int> RunAsync(string[] args)
         await Git(repo, ct, "add", "test.txt");
         await Git(repo, ct, "-c", "user.name=AgentDeck Smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgSign=false",
             "commit", "-m", "fixture");
+        Require(Coordinator.Route(both with { ClaudeCreditsOff = false }, available,
+                [new Assignment(now, Agent.Codex, 2, true, null, null)], false, false, false, now).Agent == Agent.Codex,
+            "Credits gate applies even when a stale roster reports Claude ready");
+        var localOnly = new Roster(false, false, [new LocalModel("qwen3.5:9b", ["completion", "tools"])]);
+        Require(Coordinator.RouteWorktree(new Settings(), localOnly, [], false, now).Agent == Agent.Ollama,
+            "Build routes to a tool-capable local planner when cloud providers are unavailable");
+
         var worktree = await GitWorkspace.CreateAsync(repo, "main", Path.Combine(directory, "worktrees"), ct);
         await File.WriteAllTextAsync(Path.Combine(worktree, "test.txt"), "isolated", ct);
         Require(await File.ReadAllTextAsync(file, ct) == "tracked", "Worktree changes leave main checkout untouched");
@@ -147,14 +154,20 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--execute"))
         {
             var worker = (await OllamaClient.DiscoverAsync(ct)).First(m => m.Name == "qwen3.5:9b");
-            var plan = new WorkPlan("live", "smoke", worktree, "git status --short --untracked-files=all", [new WorkTask("greeting", "Add greeting",
-                "Create the file docs/hello.md containing exactly one line: Hello from AgentDeck. Then call run_validation.",
-                "docs/hello.md exists with the line 'Hello from AgentDeck'.", [])], DateTimeOffset.Now);
+            var planned = await Coordinator.PlanAsync(directory, Agent.Ollama,
+                "Create a single task to write docs/hello.md containing exactly one line with the literal token QWEN_LOCAL_672 and no other content. Run the configured validation and make no other edits.",
+                [], box.List(""), _ => { }, _ => { }, ct, worker);
+            Require(planned.Length == 1, "Live Qwen generated the worktree edit plan");
+            var plan = new WorkPlan("live", "smoke", worktree, "git status --short --untracked-files=all", planned, DateTimeOffset.Now);
             var saved = 0;
-            plan = await Coordinator.ExecutePlanAsync(plan, new WorkerSandbox(worktree, storage, plan.Validation), worker, _ => saved++,
+            var plannedBox = new WorkerSandbox(worktree, storage, plan.Validation);
+            plan = await Coordinator.ExecutePlanAsync(plan, plannedBox, worker, _ => saved++,
                 e => { if (e.Final) Console.WriteLine($"  [{e.Stage}] {new string((e.Output ?? "").ReplaceLineEndings(" ").Take(300).ToArray())}"); }, _ => { }, ct);
-            Require(plan.Tasks[0].Status == "Done" && File.ReadAllText(Path.Combine(worktree, "docs", "hello.md")).Contains("Hello from AgentDeck"),
+            Require(plan.Tasks[0].Status == "Done" && File.ReadAllText(Path.Combine(worktree, "docs", "hello.md")).TrimEnd('\r', '\n') == "QWEN_LOCAL_672",
                 "Local worker edited a real file in the worktree");
+            var (exit, evidence) = await plannedBox.ValidateAsync(ct);
+            Require(exit == 0 && evidence.Contains("docs/hello.md") && plannedBox.Changed.SequenceEqual(["docs/hello.md"]),
+                "Host validation verified the planned worktree edit and its file scope");
             Require(!File.Exists(Path.Combine(repo, "docs", "hello.md")), "Live worker did not modify the base checkout");
             Require(saved == 2, "Live worker task transitions were saved");
         }

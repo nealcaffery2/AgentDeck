@@ -23,7 +23,7 @@ internal static class Coordinator
         var local = settings.LocalPaused ? null : models.FirstOrDefault(m => m.Name == settings.LocalModel) ??
             models.FirstOrDefault(m => m.Name == "qwen3.5:9b") ?? models.FirstOrDefault();
         var codex = !settings.CodexPaused && roster.Codex;
-        var claude = !settings.ClaudePaused && roster.Claude && !vision;
+        var claude = !settings.ClaudePaused && settings.ClaudeCreditsOff && roster.Claude && !vision;
 
         Agent[] candidates = settings.Mode switch
         {
@@ -57,6 +57,18 @@ internal static class Coordinator
         throw new InvalidOperationException(vision
             ? "No available agent in the selected mode supports these images. Enable Codex or a local vision model."
             : "No available agent in the selected mode. Refresh health or change routing in Settings.");
+    }
+
+    public static (Agent Agent, LocalModel? Model) RouteWorktree(Settings settings, Roster roster,
+        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now)
+    {
+        var name = settings.LocalModel ?? "qwen3.5:9b";
+        var worker = roster.Models.FirstOrDefault(m => m.Name == name && LocalWorker.Supports(m) && (!vision || m.Vision));
+        if (settings.LocalPaused || worker is null)
+            throw new InvalidOperationException("Select an available Ollama model with the capabilities required by the worktree run.");
+        var capable = roster with { Models = [worker] };
+        var permitted = Route(settings, capable, usage, vision, false, false, now);
+        return permitted.Agent == Agent.Ollama ? permitted : Route(settings, capable, usage, vision, false, true, now);
     }
 
     public static bool IsSimple(string prompt) =>
@@ -128,7 +140,7 @@ internal static class Coordinator
 
     /// <summary>Asks the senior agent to split a coding request into dependent tasks for local workers.</summary>
     public static async Task<WorkTask[]> PlanAsync(string workspace, Agent senior, string prompt, Attachment[] images, string fileList,
-        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct, LocalModel? plannerModel = null)
     {
         var text = new { type = "string" };
         var schema = new
@@ -162,7 +174,7 @@ internal static class Coordinator
             Project files:
             {fileList}
             """;
-        var reply = await ExecuteAsync(senior, null, "Senior plan", $"{request}\n\n{prompt}", images, schema, workspace, notify, record, ct);
+        var reply = await ExecuteAsync(senior, plannerModel, "Worktree plan", $"{request}\n\n{prompt}", images, schema, workspace, notify, record, ct);
         var plan = JsonSerializer.Deserialize<PlanReply>(reply.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidOperationException("The senior response did not contain a plan.");
         var tasks = (plan.Tasks ?? []).Select(t => new WorkTask(t.Id?.Trim() ?? "", t.Title?.Trim() ?? "", t.Objective ?? "", t.Acceptance ?? "", t.DependsOn ?? []))
