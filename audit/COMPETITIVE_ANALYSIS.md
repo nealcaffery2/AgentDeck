@@ -30,7 +30,7 @@ Research date 2026-12-07. GitHub repository existence, default-branch commits, a
 | User experience | 5 | 6 | 8 | 7 | 8 | 5 | 5 | 7 |
 | Extensibility | 5 | 6 | 6 | 9 | 8 | 8 | 7 | 8 |
 | Resource efficiency | 5 | 7 | 6 | 6 | 6 | 7 | 7 | 7 |
-| Autonomous task completion | 4 | 6 | 5 | 8 | 8 | 7 | 5 | 9 |
+| Autonomous task completion | 4 | 7 | 5 | 8 | 8 | 7 | 5 | 9 |
 
 ### Implementation choices
 

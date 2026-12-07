@@ -4,7 +4,7 @@
 
 - Scope was a verified baseline, competitor source audit, incremental orchestration and execution improvements, and evidence-backed acceptance testing. Work is on `codex/orchestration-maturity` under `artifacts/orchestration-maturity` from `9d78131`. The original checkout and its untracked handoff were preserved.
 - `ObjectiveWorkflow.cs`, the WPF runtime/settings files, and `OllamaClient.cs` implement resumable text objectives, dependency-aware dispatch, provider fallback, and review. `ProjectFiles.cs`, `Execution.cs` and the MCP program protect reviewed paths, abort denied writes, and handle malformed input. Smoke fixtures and the eight deliverables are in `tests/` and `audit/`.
-- Verified zero-warning builds, 97 live-enabled smoke assertions, and the genuine stdio MCP check. Cloud routing and review were simulated. The installed cloud providers were paused and Claude usage credits were unconfirmed. The configured QMD module was missing.
+- Verified zero-warning builds, the live-enabled smoke suite, and the genuine stdio MCP check. Qwen planned and executed an isolated worktree edit using the same planning and worker adapters as the desktop. Cloud routing and review were simulated. The installed cloud providers were paused and Claude usage credits were unconfirmed. The configured QMD module was missing.
 - Next milestone is a permission-bounded edit scheduler with per-task worktrees, verified artifacts and integration commits. See [Remaining issues](audit/REMAINING_ISSUES.md) and [Getting started](audit/GETTING_STARTED.md).
 
 
