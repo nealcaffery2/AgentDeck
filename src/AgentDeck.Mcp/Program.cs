@@ -9,7 +9,6 @@ using AgentDeck;
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 var stdout = Console.Out;
-var oneJob = new SemaphoreSlim(1, 1); // The local-worker preference: one local job at a time.
 const string Protocol = "2025-06-18";
 
 var tools = new JsonArray
@@ -20,9 +19,7 @@ var tools = new JsonArray
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "Send a bounded, self-contained job (summary, extraction, log triage, boilerplate, small code proposal, short review) " +
             "to a local Ollama model instead of spending cloud usage. The model has no tools or history; include everything it needs in task " +
-            "or attach text files. Verify the answer before relying on it. Minimum job size: a call costs the caller roughly 15,000-20,000 tokens " +
-            "of tool overhead, so only delegate work bigger than that, such as reading or triaging several files or long logs, or drafting " +
-            "boilerplate. Answer short questions yourself.",
+            "or attach text files. Check the result against the source before relying on it.",
         ["inputSchema"] = JsonNode.Parse("""
             {"type":"object","properties":{
               "task":{"type":"string","description":"Complete instructions and expected output format."},
@@ -47,9 +44,22 @@ while (Console.ReadLine() is string line)
     JsonNode? request;
     try { request = JsonNode.Parse(line); }
     catch (JsonException) { Send(Error(null, -32700, "Parse error")); continue; }
-    var id = request?["id"]?.DeepClone();
-    var method = request?["method"]?.GetValue<string>();
-    if (id is null) continue; // Notifications such as notifications/initialized need no reply.
+    if (request is not JsonObject envelope || envelope["method"] is not JsonValue methodValue ||
+        !methodValue.TryGetValue<string>(out var method) || envelope["jsonrpc"] is not JsonValue version ||
+        !version.TryGetValue<string>(out var protocol) || protocol != "2.0")
+    {
+        Send(Error(null, -32600, "Invalid Request"));
+        continue;
+    }
+    if (!envelope.TryGetPropertyValue("id", out var requestId))
+        continue; // Notifications such as notifications/initialized need no reply.
+    if (requestId is not JsonValue value ||
+        (!value.TryGetValue<string>(out _) && !value.TryGetValue<long>(out _)))
+    {
+        Send(Error(null, -32600, "Invalid request ID"));
+        continue;
+    }
+    var id = requestId.DeepClone();
     try
     {
         switch (method)
@@ -91,9 +101,11 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(6));
     try
     {
-        var models = await OllamaClient.DiscoverAsync(timeout.Token);
         if (name == "list_local_models")
-            return Text(models.Length == 0 ? "No local models are available. Start Ollama." : string.Join("\n", models.Select(m => m.ToString())));
+        {
+            var installed = await OllamaClient.DiscoverAsync(timeout.Token);
+            return Text(installed.Length == 0 ? "No local models are available. Start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
+        }
         if (name != "delegate_local")
             return Text($"Unknown tool '{name}'.", true);
 
@@ -101,9 +113,6 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
         var wanted = args["model"]?.GetValue<string>() ?? "qwen3.5:9b";
-        var model = models.FirstOrDefault(m => m.Name == wanted && m.Completion)
-            ?? throw new InvalidOperationException($"Local model '{wanted}' is not installed or cannot complete text. Call list_local_models.");
-
         var prompt = new StringBuilder(task);
         var files = args["files"] as JsonArray ?? [];
         if (files.Count > 0)
@@ -119,15 +128,13 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         }
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
-        await oneJob.WaitAsync(timeout.Token);
-        try
-        {
-            var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
-            Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
-            var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
-            return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
-        }
-        finally { oneJob.Release(); }
+        var models = await OllamaClient.DiscoverAsync(timeout.Token);
+        var model = models.FirstOrDefault(m => m.Name == wanted && m.Completion)
+            ?? throw new InvalidOperationException($"Local model '{wanted}' is not installed or cannot complete text. Call list_local_models.");
+        var result = await OllamaClient.RunAsync(model, TextSafety.Clean(prompt.ToString()), [], _ => { }, timeout.Token);
+        Journal(new Assignment(DateTimeOffset.Now, Agent.Ollama, 1, true, result.InputTokens, result.OutputTokens));
+        var skillNames = prompt.Length <= 20000 ? string.Join(", ", LocalSkills.Select(task).Select(x => x.Name)) : "";
+        return Text($"{result.Text}\n\n[local model {model.Name} · {result.InputTokens}/{result.OutputTokens} tokens · skills: {(skillNames.Length == 0 ? "none" : skillNames)} · unverified, review before use]");
     }
     catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
     {

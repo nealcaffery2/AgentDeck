@@ -226,8 +226,10 @@ internal static class LocalWorker
     public static bool Supports(LocalModel model) => model.Completion && model.Capabilities.Contains("tools");
 
     public static async Task<AgentResult> RunAsync(LocalModel model, WorkerSandbox box, WorkTask task, IEnumerable<WorkTask> finished,
-        Action<string> log, CancellationToken ct)
+        Action<string> log, CancellationToken ct,
+        Func<LocalModel, IEnumerable<object>, object[], CancellationToken, Task<(JsonElement, int?, int?)>>? chat = null)
     {
+        chat ??= OllamaClient.ChatAsync;
         if (!Supports(model))
             throw new InvalidOperationException($"{model.Name} does not report tool support. Choose a local model with the tools capability.");
         var skillNames = LocalSkills.Select($"{task.Title}\n{task.Objective}\n{task.Acceptance}").Select(x => x.Name).ToArray();
@@ -247,7 +249,7 @@ internal static class LocalWorker
         int input = 0, output = 0, validations = 0, size = 0;
         for (var step = 0; step < MaxSteps; step++)
         {
-            var (message, inTokens, outTokens) = await OllamaClient.ChatAsync(model, messages, Tools, ct);
+            var (message, inTokens, outTokens) = await chat(model, messages, Tools, ct);
             input += inTokens ?? 0;
             output += outTokens ?? 0;
             var calls = message.Get("tool_calls").Items().ToArray();
@@ -280,6 +282,11 @@ internal static class LocalWorker
                         _ => throw new InvalidOperationException($"Unknown tool '{name}'.")
                     };
                     log($"{name} {args.Str("path")}".Trim());
+                }
+                catch (UnauthorizedAccessException ex) when (name == "write_file")
+                {
+                    log($"write_file {args.Str("path")} denied: {Short(ex.Message, 160)}".Trim());
+                    throw;
                 }
                 catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException or IOException or JsonException)
                 {

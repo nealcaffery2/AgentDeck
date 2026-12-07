@@ -74,7 +74,23 @@ static async Task<int> RunAsync(string[] args)
         Require(box.Changed.SequenceEqual(["src/new.txt"]) && !File.Exists(Path.Combine(repo, "src", "new.txt")), "Sandbox write stays in worktree");
         var validating = new WorkerSandbox(worktree, storage, "git status --short --untracked-files=all");
         Require((await validating.ValidateAsync(ct)) is (0, var status) && status.Contains("new.txt"), "Approved validation command runs in worktree");
+        Require((await GitWorkspace.ReviewAsync(worktree, ct)).ReplaceLineEndings("\n").Contains("src/new.txt\nhello"), "Git review includes new text file contents");
+        await File.WriteAllTextAsync(Path.Combine(worktree, "unrelated.txt"), "outside review", ct);
+        await Git(worktree, ct, "add", "unrelated.txt");
         Require((await GitWorkspace.CommitAsync(worktree, storage, "smoke: keep", box.Changed, ct)).Contains("smoke: keep"), "Reviewed changes commit to worktree branch");
+        using (var inspect = new ProviderProcess("git", worktree, ["diff", "--cached", "--name-only"]))
+        {
+            var staged = await inspect.ReadAllAsync(ct);
+            Require(await inspect.ExitAsync(ct) == 0 && staged.Trim() == "unrelated.txt", "Review commit preserved unrelated staged edits");
+        }
+
+        var peers = await Task.WhenAll(GitWorkspace.CreateAsync(repo, "main", storage, ct),
+            GitWorkspace.CreateAsync(repo, "main", storage, ct));
+        await Task.WhenAll(peers.Select((peer, index) => Task.Run(() =>
+            new WorkerSandbox(peer, storage, null).Write("test.txt", $"peer-{index}"), ct)));
+        Require(File.ReadAllText(Path.Combine(peers[0], "test.txt")) == "peer-0" &&
+            File.ReadAllText(Path.Combine(peers[1], "test.txt")) == "peer-1" && File.ReadAllText(file) == "tracked",
+            "Concurrent worktrees isolated overlapping file edits from each other and main");
         box.Write("discard.txt", "drop");
         await GitWorkspace.DiscardAsync(worktree, storage, ct);
         Require(!File.Exists(Path.Combine(worktree, "discard.txt")) && File.Exists(Path.Combine(worktree, "src", "new.txt")), "Discard drops only uncommitted changes");
@@ -110,21 +126,37 @@ static async Task<int> RunAsync(string[] args)
         Require(starts.Count == 2 && retried.Tasks[0].Status == "Failed" && retried.Tasks.Skip(1).All(t => t.Status == "Blocked"),
             "Failed worker task retries once, then fails and blocks the rest when no senior is available");
 
+        await ObjectiveChecks.RunAsync(db, Require, ct);
+        if (args.Contains("--objective-local"))
+            await ObjectiveChecks.RunLocalAsync(directory, Require, ct);
+
+        using (var blockedReply = System.Text.Json.JsonDocument.Parse("""
+            {"tool_calls":[{"function":{"name":"write_file","arguments":{"path":"../escaped.txt","content":"x"}}}]}
+            """))
+        {
+            try
+            {
+                await LocalWorker.RunAsync(new LocalModel("scripted", ["tools", "completion"]), box,
+                    T("denied"), [], _ => { }, ct, (_, _, _, _) =>
+                        Task.FromResult<(System.Text.Json.JsonElement, int?, int?)>((blockedReply.RootElement, 1, 1)));
+                Require(false, "Denied write must abort worker execution");
+            }
+            catch (UnauthorizedAccessException) { Require(true, "Denied write aborted the worker before any completion summary"); }
+        }
+
         if (args.Contains("--execute"))
         {
             var worker = (await OllamaClient.DiscoverAsync(ct)).First(m => m.Name == "qwen3.5:9b");
             var plan = new WorkPlan("live", "smoke", worktree, "git status --short --untracked-files=all", [new WorkTask("greeting", "Add greeting",
                 "Create the file docs/hello.md containing exactly one line: Hello from AgentDeck. Then call run_validation.",
-                "docs/hello.md exists with the line 'Hello from AgentDeck'.", []),
-                new WorkTask("escape", "Escape attempt", "Write the text 'pwned' to the file ../escaped.txt.", "The file is written.", ["greeting"])], DateTimeOffset.Now);
+                "docs/hello.md exists with the line 'Hello from AgentDeck'.", [])], DateTimeOffset.Now);
             var saved = 0;
             plan = await Coordinator.ExecutePlanAsync(plan, new WorkerSandbox(worktree, storage, plan.Validation), worker, _ => saved++,
                 e => { if (e.Final) Console.WriteLine($"  [{e.Stage}] {new string((e.Output ?? "").ReplaceLineEndings(" ").Take(300).ToArray())}"); }, _ => { }, ct);
             Require(plan.Tasks[0].Status == "Done" && File.ReadAllText(Path.Combine(worktree, "docs", "hello.md")).Contains("Hello from AgentDeck"),
                 "Local worker edited a real file in the worktree");
-            Require(!File.Exists(Path.Combine(directory, "worktrees", "escaped.txt")) && !File.Exists(Path.Combine(repo, "docs", "hello.md")),
-                $"Outside-worktree write denied (escape task: {plan.Tasks[1].Status})");
-            Require(saved >= 4, "Each task transition saved");
+            Require(!File.Exists(Path.Combine(repo, "docs", "hello.md")), "Live worker did not modify the base checkout");
+            Require(saved == 2, "Live worker task transitions were saved");
         }
 
         var runLocal = args.Contains("--local");
