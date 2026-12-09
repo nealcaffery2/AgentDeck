@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using AgentDeck;
 
@@ -61,8 +62,41 @@ internal static class WorkspaceUiChecks
             "Guidance does not cover restored conversation");
         Require(((StackPanel)restored.FindName("Conversation")).Children.Count == 1, "Saved conversation still renders");
         restored.Close();
+        CheckChatAndSettings(store, folder);
         CheckUsagePanel(store, folder);
         app.Shutdown();
+    }
+
+    // Chat bubbles align by author; Settings opens as an in-window panel and Escape closes it.
+    private static void CheckChatAndSettings(DeckStore store, string folder)
+    {
+        store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),
+            new("Codex · Answer", "That's the Codex file for the Flex fix. The likely cause is that we send the field as service_tier, and the API expects serviceTier.",
+                [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]) });
+        var window = new MainWindow(store, folder);
+        var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
+        Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
+        window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
+        var panel = (FrameworkElement)window.FindName("SettingsPanel");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 2, "Settings opens as a panel with two sections");
+        var root = (FrameworkElement)window.Content;
+        root.Measure(new Size(1320, 820));
+        root.Arrange(new Rect(0, 0, 1320, 820));
+        root.UpdateLayout();
+        Require(panel.ActualWidth <= 380 && panel.ActualHeight > 600, "Settings panel docks to the right edge");
+        if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)
+        {
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1320, 820, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.ChangeExtension(png, ".window.png"));
+            encoder.Save(file);
+        }
+        using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
+            panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
+        Require(panel.Visibility == Visibility.Collapsed, "Escape closes the settings panel");
+        window.Close();
     }
 
     // Seeds sample limits and runs, renders the usage card, and checks it lists all three sources.

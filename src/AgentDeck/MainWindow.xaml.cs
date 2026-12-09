@@ -95,35 +95,27 @@ public partial class MainWindow : Window
 
     private void EditSettings(bool setup)
     {
-        var dialog = new Window { Owner = this, Title = setup ? "Set up AgentDeck" : "AgentDeck settings",
-            Width = 475, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
-        var body = new StackPanel { Margin = new Thickness(20) };
-        body.Children.Add(new TextBlock { Text = setup ? "Choose available agents" : "Provider controls", FontSize = 22, Margin = new Thickness(0, 0, 0, 10) });
-        body.Children.Add(new TextBlock { Text = "Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.", TextWrapping = TextWrapping.Wrap });
+        SettingsTitle.Text = setup ? "Set up AgentDeck" : "Settings";
+        var body = SettingsBody;
+        body.Children.Clear();
+        body.Children.Add(new TextBlock { Text = "Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.",
+            TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, LineHeight = 18, Margin = new Thickness(0, 0, 0, 8) });
         var codex = new CheckBox { Content = "Pause Codex", IsChecked = settings.CodexPaused };
         var claude = new CheckBox { Content = "Pause Claude Code", IsChecked = settings.ClaudePaused };
         var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
-        body.Children.Add(codex);
-        body.Children.Add(claude);
-        var credits = new CheckBox { Content = "I confirmed usage credits are off in Claude Code", IsChecked = settings.ClaudeCreditsOff,
+        var credits = new CheckBox { Content = new TextBlock { Text = "I confirmed usage credits are off in Claude Code", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.ClaudeCreditsOff,
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
-        body.Children.Add(credits);
-        body.Children.Add(local);
-        var mode = new ComboBox { ItemsSource = Coordinator.Modes, SelectedItem = settings.Mode, Margin = new Thickness(0, 4, 0, 6) };
-        var manual = new ComboBox { ItemsSource = Enum.GetValues<Agent>(), SelectedItem = settings.ManualAgent, Margin = new Thickness(0, 4, 0, 6) };
-        var models = roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray();
-        var model = new ComboBox { ItemsSource = models, SelectedItem = settings.LocalModel ?? "Automatic", Margin = new Thickness(0, 4, 0, 10) };
-        body.Children.Add(new TextBlock { Text = "Routing mode" });
-        body.Children.Add(mode);
-        body.Children.Add(new TextBlock { Text = "Agent for manual assignment" });
-        body.Children.Add(manual);
-        body.Children.Add(new TextBlock { Text = "Ollama model" });
-        body.Children.Add(model);
-        var concurrency = new ComboBox { ItemsSource = new[] { 1, 2, 3 },
-            SelectedItem = Math.Clamp(settings.ObjectiveConcurrency, 1, 3), Margin = new Thickness(0, 4, 0, 10) };
-        body.Children.Add(new TextBlock { Text = "Orchestrate parallel tasks" });
-        body.Children.Add(concurrency);
-        var save = new Button { Content = setup ? "Finish setup" : "Save settings", IsDefault = true };
+        Section(body, "Agents", codex, claude, credits, local);
+        ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
+            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var mode = Pick(Coordinator.Modes, settings.Mode);
+        var manual = Pick(Enum.GetValues<Agent>(), settings.ManualAgent);
+        var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
+        var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
+        Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
+            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
+        var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
+            Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
@@ -132,12 +124,32 @@ public partial class MainWindow : Window
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
-            dialog.DialogResult = true;
+            CloseSettings(this, new RoutedEventArgs());
+            UpdateHealth();
         };
         body.Children.Add(save);
-        dialog.Content = body;
-        dialog.ShowDialog();
-        UpdateHealth();
+        SettingsPanel.Visibility = Visibility.Visible;
+        codex.Focus();
+    }
+
+    private void Section(Panel body, string title, params UIElement[] items)
+    {
+        body.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("Muted"), FontSize = 13, Margin = new Thickness(4, 12, 0, 8) });
+        var stack = new StackPanel();
+        foreach (var item in items)
+            stack.Children.Add(item);
+        body.Children.Add(new Border { Child = stack, Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 16, 8) });
+    }
+
+    private void CloseSettings(object sender, RoutedEventArgs e) => SettingsPanel.Visibility = Visibility.Collapsed;
+
+    private void SettingsKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return;
+        CloseSettings(sender, e);
+        e.Handled = true;
     }
 
     private void RefreshHealth(object sender, RoutedEventArgs e) => UpdateHealth();
@@ -154,14 +166,17 @@ public partial class MainWindow : Window
 
     private void DragAttachment(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+            return;
+        e.Effects = DragDropEffects.Copy;
         e.Handled = true;
     }
 
     private void DropAttachment(object sender, DragEventArgs e)
     {
-        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths)
-            ImportFiles(paths);
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
+            return;
+        ImportFiles(paths);
         e.Handled = true;
     }
 
@@ -197,14 +212,12 @@ public partial class MainWindow : Window
 
     private void PromptKeyDown(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.Control)
-            return;
-        if (e.Key == Key.V && Clipboard.ContainsImage())
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && Clipboard.ContainsImage())
         {
             e.Handled = true;
             PasteImage(sender, e);
         }
-        if (e.Key == Key.Enter)
+        if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
         {
             e.Handled = true;
             Submit(sender, e);
@@ -225,11 +238,25 @@ public partial class MainWindow : Window
 
     private Button AttachmentButton(Attachment attachment)
     {
-        var button = new Button { Content = $"{attachment.Name}  ·  {attachment.Detail}", ToolTip = attachment.Path, MaxWidth = 300 };
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(6), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
+            Child = new TextBlock { Text = attachment.IsImage ? "IMG" : "FILE", FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 });
+        name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0) });
+        label.Children.Add(name);
+        var button = new Button { Content = label, ToolTip = attachment.Path, MaxWidth = 300, Padding = new Thickness(10, 8, 14, 8), Margin = new Thickness(0, 8, 8, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Left };
+        System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
         if (attachment.IsImage)
             button.Click += (_, _) => ShowImages([attachment]);
         else
-            button.IsEnabled = false;
+            button.Click += (_, _) =>
+            {
+                try { Process.Start("explorer.exe", $"/select,\"{attachment.Path}\""); }
+                catch (Exception ex) { ComposerStatus.Text = ex.Message; }
+            };
         return button;
     }
 
@@ -262,17 +289,23 @@ public partial class MainWindow : Window
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
-        var card = new StackPanel { Margin = new Thickness(16) };
-        card.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Mint"), FontWeight = FontWeights.SemiBold });
-        var content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-            BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0, 8, 0, 0) };
+        var mine = entry.Author == "You";
+        var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
+        if (!mine)
+            row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
+        var card = new StackPanel();
+        var content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
+            BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
+        TextBlock.SetLineHeight(content, 24);
         card.Children.Add(content);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        Conversation.Children.Add(new Border { Background = (Brush)FindResource("Panel"), Child = card,
-            CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 0, 12) });
+        row.Children.Add(new Border { Child = card, MaxWidth = 680, Padding = new Thickness(16, 12, 16, 12),
+            Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
+            CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
+        Conversation.Children.Add(row);
         return content;
     }
 

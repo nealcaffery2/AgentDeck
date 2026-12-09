@@ -89,7 +89,7 @@ public partial class MainWindow
                     $"{s.Task.Id} Â· {s.Task.Status} Â· {s.Provider}\n{s.Task.Result}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
-                AddEntry(new Entry("AgentDeck Â· Orchestrate", summary, []));
+                AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));
                 ComposerStatus.Text = status;
             }
             finally

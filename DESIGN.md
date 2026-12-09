@@ -10,7 +10,7 @@ Use the existing application resources: Canvas `#141719`, Panel `#1B2022`, Contr
 
 Keep the three resizable, collapsible areas: project navigation and agent availability, conversation and composer, execution and usage. Project names take precedence over their profiles. Use Segoe UI with 24–26 DIP workspace headings, 14–16 DIP section headings, and 12–14 DIP supporting text. Use spacing and weight to establish hierarchy rather than additional panels or decorative animation.
 
-The empty conversation explains how to start and disappears when saved or new messages render. The task composer retains permission mode, local delegation, attachments, cancellation and the existing Ctrl+Enter shortcut. Execution status takes precedence over usage details.
+The empty conversation explains how to start and disappears when saved or new messages render. The task composer retains permission mode, local delegation, attachments, cancellation Enter to send (Shift+Enter for a new line), and file drops anywhere in the window. Execution status takes precedence over usage details.
 
 ## Native controls
 
