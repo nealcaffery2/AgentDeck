@@ -194,7 +194,7 @@ internal static class WorkspaceUiChecks
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 2, "Settings opens as a panel with two sections");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 3, "Settings opens as a panel with three sections (agents, routing, saved logins)");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

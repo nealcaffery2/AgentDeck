@@ -6,6 +6,8 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentDeck;
 
+if (args.Contains("--browser-proxy")) return await BrowserProxy.RunAsync();
+
 // AgentDeck MCP server: lets Claude Code and Codex hand simple jobs to a local Ollama model.
 // Speaks newline-delimited JSON-RPC 2.0 over stdio. Diagnostics go to stderr only.
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);

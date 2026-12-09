@@ -1,0 +1,140 @@
+using System.Collections.Concurrent;
+using System.IO;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using AgentDeck;
+
+// Sits between Claude Code or Codex and chrome-devtools-mcp. Same tools, same names. Two additions:
+// {{vault:label.password}} in a tool call is replaced with the saved value if the selected Chrome page belongs to that login's site,
+// and every reply has saved passwords scrubbed out, so the model never sees one.
+internal static class BrowserProxy
+{
+    const string Package = "chrome-devtools-mcp@1.15.0";
+    static readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> Waiting = new();
+    static int counter;
+
+    public static async Task<int> RunAsync()
+    {
+        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} --autoConnect")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+            StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false)
+        }) ?? throw new InvalidOperationException("Could not start chrome-devtools-mcp.");
+        var childIn = child.StandardInput;
+        var stdout = Console.Out;
+        var writeLock = new object();
+        void ToChild(string line) { lock (childIn) { childIn.WriteLine(line); childIn.Flush(); } }
+        void ToClient(string line) { lock (writeLock) { stdout.WriteLine(line); stdout.Flush(); } }
+
+        // Child to client: route our own page lookups to their waiters, scrub everything else.
+        var pump = Task.Run(async () =>
+        {
+            while (await child.StandardOutput.ReadLineAsync() is string line)
+            {
+                JsonNode? node = null;
+                try { node = JsonNode.Parse(line); } catch (System.Text.Json.JsonException) { }
+                if (node?["id"]?.GetValue<object>()?.ToString() is string id && Waiting.TryRemove(id, out var waiter)) { waiter.TrySetResult(node); continue; }
+                ToClient(node is null ? line : Scrub(node).ToJsonString());
+            }
+        });
+
+        while (Console.ReadLine() is string input)
+        {
+            if (string.IsNullOrWhiteSpace(input)) continue;
+            JsonNode? request = null;
+            try { request = JsonNode.Parse(input); } catch (System.Text.Json.JsonException) { }
+            if (request?["method"]?.GetValue<string>() != "tools/call" || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
+            try
+            {
+                var host = await SelectedHostAsync(ToChild);
+                using var store = OpenStore();
+                var entries = Vault.Load(store);
+                void Audit(VaultAudit a) { try { store.Append("vault-audit", a); } catch (Exception) { } }
+                Rewrite(request["params"]?["arguments"], text => Vault.Resolve(text, entries, host, Audit));
+                ToChild(request.ToJsonString());
+            }
+            catch (InvalidOperationException ex)
+            {
+                // Refuse without touching the browser. The model sees why, never a secret.
+                ToClient(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["id"] = request?["id"]?.DeepClone(),
+                    ["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = ex.Message } } }
+                }.ToJsonString());
+            }
+        }
+        try { childIn.Close(); child.WaitForExit(3000); } catch (Exception) { }
+        await Task.WhenAny(pump, Task.Delay(1000));
+        return 0;
+    }
+
+    static DeckStore OpenStore()
+    {
+        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
+        Directory.CreateDirectory(data);
+        return new DeckStore(Path.Combine(data, "agentdeck.db"));
+    }
+
+    // The proxy asks Chrome itself which page is selected, so the model cannot claim a site it is not on. Null when unsure: the caller then refuses.
+    static async Task<string?> SelectedHostAsync(Action<string> toChild)
+    {
+        var id = "av-" + Interlocked.Increment(ref counter);
+        var waiter = Waiting[id] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        toChild(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = "tools/call",
+            ["params"] = new JsonObject { ["name"] = "list_pages", ["arguments"] = new JsonObject() } }.ToJsonString());
+        var done = await Task.WhenAny(waiter.Task, Task.Delay(8000));
+        Waiting.TryRemove(id, out _);
+        if (done != waiter.Task) return null;
+        var text = string.Join("\n", (waiter.Task.Result?["result"]?["content"] as JsonArray ?? []).Select(c => c?["text"]?.GetValue<string>() ?? ""));
+        return SelectedHost(text);
+    }
+
+    // ponytail: assumes list_pages marks the active page with "selected" on its line. If that format changes this returns null and every fill is refused (fails closed).
+    internal static string? SelectedHost(string listPages)
+    {
+        var line = listPages.Split('\n').FirstOrDefault(l => l.Contains("selected", StringComparison.OrdinalIgnoreCase));
+        var url = line is null ? null : Regex.Match(line, @"https?://[^\s\]\)]+").Value;
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
+    }
+
+    static void Rewrite(JsonNode? node, Func<string, string> replace)
+    {
+        if (node is JsonObject o) foreach (var key in o.Select(p => p.Key).ToList()) o[key] = Walk(o[key], replace);
+        else if (node is JsonArray a) for (var i = 0; i < a.Count; i++) a[i] = Walk(a[i], replace);
+    }
+
+    static JsonNode? Walk(JsonNode? node, Func<string, string> replace)
+    {
+        if (node is JsonValue v && v.TryGetValue<string>(out var s)) return JsonValue.Create(Vault.HasPlaceholder(s) ? replace(s) : s);
+        Rewrite(node, replace);
+        return node;
+    }
+
+    static JsonNode Scrub(JsonNode node)
+    {
+        string[] secrets;
+        try
+        {
+            using var store = OpenStore();
+            secrets = Vault.Load(store).Select(e => Vault.Unprotect(e.Secret)).ToArray();
+        }
+        catch (Exception) { return node; }
+        if (secrets.Length == 0) return node;
+        void Go(JsonNode? n)
+        {
+            if (n is JsonObject o) foreach (var key in o.Select(p => p.Key).ToList())
+            {
+                if (o[key] is JsonValue v && v.TryGetValue<string>(out var s)) o[key] = Vault.Scrub(s, secrets); else Go(o[key]);
+            }
+            else if (n is JsonArray a) for (var i = 0; i < a.Count; i++)
+            {
+                if (a[i] is JsonValue v && v.TryGetValue<string>(out var s)) a[i] = Vault.Scrub(s, secrets); else Go(a[i]);
+            }
+        }
+        Go(node);
+        return node;
+    }
+}

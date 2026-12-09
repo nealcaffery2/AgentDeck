@@ -137,6 +137,8 @@ public partial class MainWindow
             var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
             context = BuildContext(prompt, draft);
             freshContext = false;
+            if (BrowserTool.Enabled && BrowserTool.VaultEntries > 0)
+                context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
             if (context.Length > 30000)

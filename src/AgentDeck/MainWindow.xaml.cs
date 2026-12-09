@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         this.data = data;
         settings = store.Load("settings", new Settings());
         BrowserTool.Enabled = settings.BrowserAccess;
+        BrowserTool.VaultEntries = Vault.Load(store).Count;
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitWorkspace();
@@ -125,6 +126,47 @@ public partial class MainWindow : Window
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
             new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev);
+        // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
+        var vaultList = new StackPanel();
+        var vaultLabel = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
+        var vaultSite = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Site the login is for, e.g. github.com. Passwords are only filled on this site." };
+        var vaultUser = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
+        var vaultPass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var vaultNote = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        void RefreshVault()
+        {
+            vaultList.Children.Clear();
+            var entries = Vault.Load(store);
+            BrowserTool.VaultEntries = entries.Count;
+            foreach (var entry in entries)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var remove = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) => { Vault.Remove(store, entry.Label); RefreshVault(); };
+                row.Children.Add(remove);
+                row.Children.Add(new TextBlock { Text = $"{entry.Label} · {entry.Site} · {entry.Username}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                vaultList.Children.Add(row);
+            }
+            if (entries.Count == 0) vaultList.Children.Add(new TextBlock { Text = "No saved logins.", Foreground = (Brush)FindResource("Muted") });
+        }
+        var vaultAdd = new Button { Content = "Save login" };
+        vaultAdd.Click += (_, _) =>
+        {
+            try
+            {
+                Vault.Add(store, vaultLabel.Text, vaultSite.Text, vaultUser.Text, vaultPass.Password);
+                vaultLabel.Clear(); vaultSite.Clear(); vaultUser.Clear(); vaultPass.Clear();
+                vaultNote.Text = "Saved. Agents sign in with placeholders and never see the password.";
+                RefreshVault();
+            }
+            catch (InvalidOperationException ex) { vaultNote.Text = ex.Message; }
+        };
+        RefreshVault();
+        Section(body, "Saved logins", new TextBlock { Text = "Agents using Chrome sign in with a placeholder; AgentDeck fills the password only on the saved site and removes it from anything the model reads.",
+            TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12 }, vaultList,
+            new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite, new TextBlock { Text = "Username or email" }, vaultUser,
+            new TextBlock { Text = "Password" }, vaultPass, vaultAdd, vaultNote);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>
