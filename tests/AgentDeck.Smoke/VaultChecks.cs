@@ -47,3 +47,34 @@ internal static class VaultChecks
         Console.WriteLine("PASS: " + message);
     }
 }
+
+internal static class KeyChecks
+{
+    public static void Run()
+    {
+        var db = Path.Combine(Path.GetTempPath(), "AgentDeck-vault", Guid.NewGuid().ToString("N") + ".db");
+        using var store = new DeckStore(db);
+        var parsed = Vault.ParseEnv("# comment\nexport TYPESAFE_API_KEY=\"ts_abc123456789\"\nOPENAI_API_KEY='sk-test'\nPLAIN=value # trailing\nbad line\n1BAD=x");
+        Require(parsed.Count == 5 && parsed[0] == ("TYPESAFE_API_KEY", "ts_abc123456789") && parsed[1].Item2 == "sk-test" && parsed[2].Item2 == "value", ".env text parses with export, quotes and comments");
+        Require(Vault.ParseEnv("{\"A_KEY\":\"one\",\"N\":5}").Count == 1, "JSON object imports string values only");
+        var (saved, skipped) = Vault.ImportEnv(store, "TYPESAFE_API_KEY=ts_abc123456789\nOPENAI_API_KEY=sk-test-1234\n1BAD=x");
+        Require(saved == 2 && skipped == 1, "Bulk import saves valid names and skips invalid ones");
+        Require(Vault.Key("typesafe_api_key") == "ts_abc123456789", "Saved key is readable by name, case-insensitively");
+        var file = string.Concat(new[] { db, db + "-wal" }.Where(File.Exists).Select(f =>
+        {
+            using var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return new StreamReader(s, System.Text.Encoding.Latin1).ReadToEnd();
+        }));
+        Require(file.Contains("TYPESAFE_API_KEY") && !file.Contains("ts_abc123456789"), "Database holds key names, never key values");
+        Require(Vault.Mask("ts_abc123456789") == "••••6789", "Keys are shown masked");
+        Vault.RemoveKey(store, "OPENAI_API_KEY");
+        Require(Vault.LoadKeys(store).Count == 1 && Vault.Key("OPENAI_API_KEY") is null, "Key can be removed");
+        Vault.RemoveKey(store, "TYPESAFE_API_KEY");
+    }
+
+    static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        Console.WriteLine("PASS: " + message);
+    }
+}

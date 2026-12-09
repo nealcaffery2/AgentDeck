@@ -29,7 +29,8 @@ internal static class Smart
 
     static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "design", "across the", "multi-file", "end to end", "performance"];
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
-    static string? Key => Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
+    // Jev is called on TypeSafe's own API (api.typesafe.ai). The key comes from Settings > API keys, or the TYPESAFE_API_KEY environment variable.
+    static string? Key => Vault.Key("TYPESAFE_API_KEY");
     public static bool JevReady => !string.IsNullOrWhiteSpace(Key);
 
     public static bool Active(Settings s) => s.Mode is SmartMode or TokenMax;
@@ -76,11 +77,11 @@ internal static class Smart
 
     static async Task<(Tier, bool)> JevAsync(string prompt, Tier fallback, CancellationToken ct)
     {
-        // Privacy: only the start of the prompt leaves the PC, and only when the user turned Jev routing on.
+        // Privacy: only the start of the prompt goes to TypeSafe, and only when the user turned Jev routing on.
         var state = prompt.Length > 4000 ? prompt[..4000] : prompt;
         var body = new
         {
-            model = "~typesafe/jev-latest",
+            model = "jev-latest",
             state = new { task = state },
             questions = new
             {
@@ -103,7 +104,7 @@ internal static class Smart
                 }
             }
         };
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/alpha/decisions")
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://api.typesafe.ai/v1/systemone")
         { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
         using var response = await Http.SendAsync(request, ct);

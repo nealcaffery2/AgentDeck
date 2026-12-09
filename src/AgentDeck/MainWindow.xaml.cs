@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         settings = store.Load("settings", new Settings());
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
+        Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitWorkspace();
@@ -120,8 +121,8 @@ public partial class MainWindow : Window
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var style = Pick(Smart.OutputStyles, settings.OutputStyle);
-        var jev = new CheckBox { Content = new TextBlock { Text = Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to OpenRouter)"
-            : "Let Jev judge task difficulty (set the OPENROUTER_API_KEY environment variable first)", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.JevRouting,
+        var jev = new CheckBox { Content = new TextBlock { Text = Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to TypeSafe)"
+            : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.JevRouting,
             ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
@@ -167,6 +168,52 @@ public partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12 }, vaultList,
             new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite, new TextBlock { Text = "Username or email" }, vaultUser,
             new TextBlock { Text = "Password" }, vaultPass, vaultAdd, vaultNote);
+        // API keys: add one, or paste a whole .env file. Encrypted for this Windows user; Jev reads TYPESAFE_API_KEY from here.
+        var keyList = new StackPanel();
+        var keyName = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example TYPESAFE_API_KEY" };
+        var keyValue = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var keyBulk = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 90, MaxHeight = 160, Margin = new Thickness(0, 4, 0, 8),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12,
+            ToolTip = "Paste lines like NAME=value, export NAME=value, or a JSON object. Existing names are replaced." };
+        var keyNote = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        void RefreshKeys()
+        {
+            keyList.Children.Clear();
+            foreach (var key in Vault.LoadKeys(store))
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var remove = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) => { Vault.RemoveKey(store, key.Name); RefreshKeys(); };
+                row.Children.Add(remove);
+                row.Children.Add(new TextBlock { Text = $"{key.Name} · {Vault.Mask(Vault.Key(key.Name) ?? "")}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                keyList.Children.Add(row);
+            }
+            if (keyList.Children.Count == 0) keyList.Children.Add(new TextBlock { Text = "No saved keys.", Foreground = (Brush)FindResource("Muted") });
+        }
+        var keyAdd = new Button { Content = "Save key" };
+        keyAdd.Click += (_, _) =>
+        {
+            try { Vault.SaveKey(store, keyName.Text, keyValue.Password); keyName.Clear(); keyValue.Clear(); keyNote.Text = "Saved."; RefreshKeys(); }
+            catch (InvalidOperationException ex) { keyNote.Text = ex.Message; }
+        };
+        var keyImport = new Button { Content = "Import pasted keys", Margin = new Thickness(0, 0, 0, 0) };
+        keyImport.Click += (_, _) =>
+        {
+            try
+            {
+                var (saved, skipped) = Vault.ImportEnv(store, keyBulk.Text);
+                keyBulk.Clear();
+                keyNote.Text = $"Imported {saved} key{(saved == 1 ? "" : "s")}{(skipped > 0 ? $", skipped {skipped} invalid" : "")}.";
+                RefreshKeys();
+            }
+            catch (System.Text.Json.JsonException) { keyNote.Text = "That is not valid JSON or .env text."; }
+        };
+        RefreshKeys();
+        Section(body, "API keys", new TextBlock { Text = "Stored encrypted for this Windows account. Jev uses TYPESAFE_API_KEY. Environment variables of the same name still work if no key is saved.",
+            TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12 }, keyList,
+            new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd,
+            new TextBlock { Text = "Bulk import (paste a .env file)", Margin = new Thickness(0, 12, 0, 0) }, keyBulk, keyImport, keyNote);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>

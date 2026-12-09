@@ -15,10 +15,14 @@ internal static class BrowserProxy
     static readonly ConcurrentDictionary<string, TaskCompletionSource<JsonNode?>> Waiting = new();
     static int counter;
 
+    // Default attaches to the user's own Chrome. AGENTDECK_BROWSER_URL points it at any Chrome started with a debugging port instead (the in-app browser, or a test profile).
+    static string Connect => Environment.GetEnvironmentVariable("AGENTDECK_BROWSER_URL") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.IsLoopback
+        ? "--browserUrl " + u.GetLeftPart(UriPartial.Authority) : "--autoConnect";
+
     public static async Task<int> RunAsync()
     {
         Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-        var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} --autoConnect")
+        var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} " + Connect)
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false)
@@ -73,7 +77,8 @@ internal static class BrowserProxy
 
     static DeckStore OpenStore()
     {
-        var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
+        var data = Environment.GetEnvironmentVariable("AGENTDECK_DATA") is { Length: > 0 } custom ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
         Directory.CreateDirectory(data);
         return new DeckStore(Path.Combine(data, "agentdeck.db"));
     }
@@ -119,7 +124,7 @@ internal static class BrowserProxy
         try
         {
             using var store = OpenStore();
-            secrets = Vault.Load(store).Select(e => Vault.Unprotect(e.Secret)).ToArray();
+            secrets = [.. Vault.Load(store).Select(e => Vault.Unprotect(e.Secret)), .. Vault.LoadKeys(store).Select(k => Vault.Unprotect(k.Secret))];
         }
         catch (Exception) { return node; }
         if (secrets.Length == 0) return node;
