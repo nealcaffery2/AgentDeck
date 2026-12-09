@@ -49,7 +49,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(local, "Use installed Ollama model for Hermes"); local.SelectionChanged += (_, _) => { if (local.SelectedItem is string name) { model.Text = name; endpoint.Text = "http://127.0.0.1:11434/v1"; } };
         Section(body, "Installation", install, cancel, choose, Note("Source folder"), source, Note("Prepared Python interpreter"), python, browsePython);
         Section(body, "Model and routing", enabled, auto, Note("Choose an installed local model"), local, Note("Model name"), model, Note("OpenAI-compatible model endpoint"), endpoint, Note("Model API key (optional for Ollama; leave blank to keep saved key)"), secret);
-        body.Children.Add(Note("This Hermes version requires at least 64K context. For supported Ollama models, AgentDeck requests a 64K window per task without changing your model's saved settings. This needs more RAM/VRAM than a normal short chat."));
+        body.Children.Add(Note("This Hermes version requires at least 64K context. AgentDeck prepares a separate 64K Ollama alias using your existing weights, preserves the original model, and checks the live served context. This needs more RAM/VRAM than a normal short chat."));
         var save = new Button { Content = "Save and check runtime", HorizontalAlignment = HorizontalAlignment.Left, Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
         save.Click += async (_, _) =>
         {

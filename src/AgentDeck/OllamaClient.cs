@@ -52,12 +52,24 @@ internal static class OllamaClient
         }
         throw new InvalidOperationException("Ollama's download stream ended without confirming success. Retry to resume cached layers.");
     }
-    internal static async Task RequireHermesContextAsync(string model, CancellationToken ct)
+    internal static async Task<string> PrepareHermesModelAsync(string model, CancellationToken ct)
     {
         using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
         if (context < 64000) throw new InvalidOperationException("This model does not advertise Hermes' required 64K context capacity. Choose a compatible model.");
+        var alias = "agentdeck-hermes-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + ":64k";
+        using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters = new { num_ctx = 64000 }, stream = false }, ct);
+        created.EnsureSuccessStatusCode();
+        var result = await created.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (result.Str("status") != "success") throw new InvalidOperationException("Ollama did not confirm the isolated Hermes model configuration: " + TextSafety.Clean(result.Str("error") ?? "unknown result"));
+        return alias;
+    }
+    internal static async Task VerifyHermesContextAsync(string model, CancellationToken ct)
+    {
+        var state = await Http.GetFromJsonAsync<JsonElement>("api/ps", ct);
+        var served = state.Get("models").Items().FirstOrDefault(m => m.Str("name") == model || m.Str("model") == model).Int("context_length");
+        if (served is null or < 64000) throw new InvalidOperationException("Ollama did not report the required live 64K Hermes context. The response was not accepted as verified execution.");
     }
 
     public static async Task<string> ResidentStatusAsync(CancellationToken ct)
@@ -81,7 +93,7 @@ internal static class OllamaClient
         var result = new List<LocalModel>();
         foreach (var model in list.Get("models").Items())
         {
-            if (model.Str("name") is not string name || name.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) ||
+            if (model.Str("name") is not string name || name.StartsWith("agentdeck-hermes-", StringComparison.Ordinal) || name.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase) || model.Str("remote_model") is { Length: > 0 })
                 continue;
             using var response = await Http.PostAsJsonAsync("api/show", new { model = name }, ct);

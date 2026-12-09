@@ -14,7 +14,7 @@ Hermes receives only the current task's AgentDeck MCP bridge. Tool discovery is 
 
 Choose **Hermes** as a saved agent's thinker for explicit Hermes execution. Auto agents can use Hermes when the smart router selects an eligible local model with at least 64K advertised context. Provider pauses, strict routing modes and tool permissions remain binding. Image tasks, personal Chrome requests and hosted connectors such as personal Gmail retain a compatible existing adapter. Code editing continues through the established worktree flow; Hermes is not an unrestricted hidden shell.
 
-This pinned Hermes version requires 64K context. For local Ollama, the architecture's advertised capacity is checked first, then Hermes requests a 64K window for that task. AgentDeck does not rewrite the original model's saved parameters. More RAM/VRAM is needed than for an ordinary short chat. The app does not promise that a memory-fit estimate proves a particular model's reasoning or tool quality.
+This pinned Hermes version requires 64K context. For local Ollama, architectural capacity is checked first. AgentDeck prepares a reserved `agentdeck-hermes-…:64k` alias from the existing weights with a saved 64K window, then verifies the actual served context through `/api/ps`. These internal aliases are excluded from ordinary model discovery. The original model's parameters are preserved; no weight download is needed. More RAM/VRAM is needed than for an ordinary short chat. The app does not promise that a memory-fit estimate proves a particular model's reasoning or tool quality.
 
 ## Email and phone
 

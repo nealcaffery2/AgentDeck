@@ -31,14 +31,14 @@ internal static class HermesClient
         using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);
         var localOllama = new Uri(options.BaseUrl).IsLoopback && new Uri(options.BaseUrl).Port == 11434;
         using var inference = localOllama ? await OllamaClient.AcquireInferenceSlotAsync(ct) : null;
-        if (localOllama) await OllamaClient.RequireHermesContextAsync(options.Model, ct);
+        var runtimeModel = localOllama ? await OllamaClient.PrepareHermesModelAsync(options.Model, ct) : options.Model;
         // JSON is a YAML subset. The profile contains only this task's expiring AgentDeck bridge.
         await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), Config(localOllama).ToJsonString(), ct);
         var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
         foreach (var key in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_") || k is "AGENTMAIL_API_KEY" or "AGENTPHONE_API_KEY")) env[key] = "";
         var root = session.Root ?? home;
         using var process = new ProviderProcess(options.Python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
-        await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = options.Model, base_url = options.BaseUrl,
+        await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = runtimeModel, base_url = options.BaseUrl,
             api_key = options.Secret is null ? null : Connectors.Unprotect(options.Secret), required_tools = session.Allowed.Length > 0,
             memory_scope = "agentdeck:" + (session.AgentId ?? "chat-" + session.ProjectId) }), ct);
         string? final = null; string? error = null; int? input = null, output = null; var code = -1;
@@ -66,6 +66,7 @@ internal static class HermesClient
             throw new InvalidOperationException("Hermes: " + Redact(details, options));
         }
         if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !final.TrimEnd().EndsWith('?')) throw new UnexecutedToolTaskException("Hermes returned an action claim without executing an AgentDeck tool. No success was recorded.");
+        if (localOllama) await OllamaClient.VerifyHermesContextAsync(runtimeModel, ct);
         return new AgentResult(Redact(final, options), input, output);
     }
     private static string Redact(string text, HermesOptions options) => TextSafety.Clean(options.Secret is null ? text : text.Replace(Connectors.Unprotect(options.Secret), "[redacted]"));
