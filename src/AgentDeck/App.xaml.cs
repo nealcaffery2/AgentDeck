@@ -15,6 +15,13 @@ public partial class App : Application
             Shutdown(DeckTools.RunMcp());
             return;
         }
+        if (e.Args is ["--transcribe", var wav, var output]) // voice self-test for the installed single-file build
+        {
+            try { System.IO.File.WriteAllText(output, Task.Run(() => AgentDeck.MainWindow.Transcribe(System.IO.File.ReadAllBytes(wav)[44..])).GetAwaiter().GetResult()); }
+            catch (Exception ex) { System.IO.File.WriteAllText(output, "ERROR " + ex); }
+            Shutdown(0);
+            return;
+        }
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         try
         {
