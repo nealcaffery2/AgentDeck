@@ -128,6 +128,13 @@ internal static class WorkspaceUiChecks
         var guide = File.ReadAllLines(Path.Combine(window.Library, "FIELD_GUIDE.md"));
         Require(guide.Length == 61 && guide[0] == "# Field guide" && guide[^1] == "- lesson 64" && window.MainContext().Contains("- lesson 64") && !window.MainContext().Contains("- lesson 4\n"),
             "Agents add lessons to a shared FIELD_GUIDE.md capped at 60 lines, and every run reads it");
+        Connectors.Apply([new ConnectorState("agentmail", true, Connectors.Protect("am_test_key")), new ConnectorState("agentphone", false, Connectors.Protect("ap_x"))]);
+        Require(Environment.GetEnvironmentVariable("AGENTDECK_MCP_AGENTMAIL_0") == "am_test_key" && !BrowserTool.CodexConfig.Contains("am_test_key")
+            && BrowserTool.CodexConfig.Contains("agentmail = { url = \"https://mcp.agentmail.to/mcp\", env_http_headers = { \"x-api-key\" = \"AGENTDECK_MCP_AGENTMAIL_0\" }")
+            && BrowserTool.ClaudeConfig.Contains("\"agentmail\":{\"type\":\"http\"") && BrowserTool.ClaudeConfig.Contains("${AGENTDECK_MCP_AGENTMAIL_0}")
+            && BrowserTool.ClaudeAllowed.Contains("mcp__agentmail") && !BrowserTool.ClaudeAllowed.Contains("agentphone") && System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig) is not null,
+            "Turned-on connectors reach Codex and Claude as MCP servers, with keys only in environment variables");
+        Connectors.Apply([]);
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");

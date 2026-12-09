@@ -28,6 +28,7 @@
               </StackPanel>
             </Border>
           </Popup>
+          <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ShowConnectors"/>
           <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

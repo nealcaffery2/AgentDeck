@@ -430,6 +430,7 @@ public partial class MainWindow
         context.AppendLine(TasksFormat);
         context.AppendLine(DeckToolsHint);
         context.Append(MainContext());
+        context.Append(ConnectorHint());
         foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;

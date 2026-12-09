@@ -40,7 +40,7 @@ internal sealed class CodexClient : IDisposable
         if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
-        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != DeckTools.Server).ToArray();
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != DeckTools.Server && Connectors.All.All(c => c.Id != x)).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)
