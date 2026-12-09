@@ -5,7 +5,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $env:LOCALAPPDATA 'Programs\AgentDeck'
 dotnet publish (Join-Path $root 'src\AgentDeck') -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o (Join-Path $root 'publish')
-Get-Process AgentDeck -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process AgentDeck -ErrorAction SilentlyContinue | ForEach-Object { $_.Kill(); $_.WaitForExit(10000) }
 New-Item -ItemType Directory -Force $target | Out-Null
 Copy-Item (Join-Path $root 'publish\AgentDeck.exe') $target -Force
 $exe = Join-Path $target 'AgentDeck.exe'
