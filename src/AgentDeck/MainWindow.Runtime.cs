@@ -118,6 +118,7 @@ public partial class MainWindow
             return;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         if (RunCommand(prompt)) return;
+        if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
         var mode = RunMode.SelectedItem as string ?? "Ask";
         var orchestrate = mode == "Orchestrate";

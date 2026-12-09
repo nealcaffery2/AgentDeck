@@ -67,6 +67,7 @@ public partial class MainWindow : Window
             AgentPick.SelectedItem = member.Name;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
+        RefreshChips();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
@@ -99,6 +100,19 @@ public partial class MainWindow : Window
             ProjectsList.Items.Refresh();
         }
         ProjectsList.SelectedItem = added;
+    }
+
+    private void MinimizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void MaximizeWindow(object sender, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    private void CloseWindow(object sender, RoutedEventArgs e) => Close();
+
+    // A borderless window maximizes past the screen edge by its resize border; pad it back in.
+    protected override void OnStateChanged(EventArgs e)
+    {
+        base.OnStateChanged(e);
+        var max = WindowState == WindowState.Maximized;
+        BorderThickness = max ? new Thickness(7) : new Thickness(0);
+        MaxGlyph.Text = max ? "" : "";
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);

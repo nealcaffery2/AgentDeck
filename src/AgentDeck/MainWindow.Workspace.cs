@@ -285,6 +285,13 @@ public partial class MainWindow
 
     private FrameworkElement ChangesView()
     {
+        if (project?.Root is null)
+        {
+            var choose = new Button { Content = "Choose a folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
+            choose.Click += (_, _) => { if (ChooseFolder()) ShowTool("Changes"); };
+            return new StackPanel { Margin = new Thickness(16), Children = { new TextBlock { Text = "No folder yet", FontWeight = FontWeights.SemiBold, FontSize = 15 },
+                new TextBlock { Text = "Choose the folder this chat works in to see what the agent changed.", Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }, choose } };
+        }
         changeList = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
         changeList.SelectionChanged += async (_, _) =>
         {

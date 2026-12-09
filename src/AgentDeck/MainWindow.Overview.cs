@@ -166,7 +166,7 @@ public partial class MainWindow
 
         body.Children.Add(Head("Changes"));
         body.Children.Add(Card(Line("", changesLine.Length > 0 ? changesLine : "No uncommitted changes", project?.Root is null ? "Set a project folder to track changes" : "Open the diff",
-            () => ShowTool("Changes"))));
+            () => { if (project?.Root is null) { if (ChooseFolder()) ShowTool("Changes"); } else ShowTool("Changes"); })));
     }
 
     private FrameworkElement ContextSection()

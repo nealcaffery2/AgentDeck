@@ -174,8 +174,8 @@ public partial class MainWindow
         body.Children.Clear();
         TextBox Field(string text, bool tall = false) => new()
         {
-            Text = text, Margin = new Thickness(0, 4, 0, 12), TextWrapping = TextWrapping.Wrap, AcceptsReturn = tall, MinHeight = tall ? 150 : 32,
-            MaxHeight = tall ? 320 : 32, VerticalScrollBarVisibility = tall ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+            Text = text, Margin = new Thickness(0, 4, 0, 12), TextWrapping = TextWrapping.Wrap, AcceptsReturn = tall, MinHeight = tall ? 150 : 36,
+            MaxHeight = tall ? 320 : double.PositiveInfinity, VerticalContentAlignment = tall ? VerticalAlignment.Top : VerticalAlignment.Center, VerticalScrollBarVisibility = tall ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
             FontFamily = tall ? new FontFamily("Cascadia Mono, Consolas") : FontFamily, FontSize = tall ? 12 : 14,
         };
         ComboBox Pick(string[] items, string selected) => new() { ItemsSource = items, SelectedItem = selected, Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };

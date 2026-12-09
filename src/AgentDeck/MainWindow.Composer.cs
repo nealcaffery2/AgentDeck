@@ -34,6 +34,7 @@ public partial class MainWindow
     {
         AgentChip.Content = Chip(AgentPick.SelectedItem as string ?? "Smart routing");
         ModeChip.Content = Chip(RunMode.SelectedItem as string ?? "Ask");
+        FolderChip.Content = Chip(project?.Root is { } root ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)).Length > 0 ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)) : root : "No folder");
     }
 
     private FrameworkElement Chip(string text)

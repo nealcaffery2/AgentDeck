@@ -3,10 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Style="{StaticResource {x:Type Window}}" Title="AgentDeck" Icon="AgentDeck.ico" Width="1320" Height="820" MinWidth="960" MinHeight="680"
         WindowStartupLocation="CenterScreen" Loaded="OnLoaded" AllowDrop="True" PreviewDragOver="DragAttachment" PreviewDragLeave="DragLeft" PreviewDrop="DropAttachment">
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="58" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,12">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,0,0,0" Height="58">
       <DockPanel LastChildFill="True">
-        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
           <StackPanel x:Name="MenuHeads" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
             <Button Style="{StaticResource MenuHead}" Tag="File" Content="_File" Click="OpenMenu"/>
             <Button Style="{StaticResource MenuHead}" Tag="Edit" Content="_Edit" Click="OpenMenu"/>
@@ -37,6 +38,10 @@
           </Popup>
           <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ShowConnectors"/>
           <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
+          <Border Width="1" Margin="8,16,4,16" Background="{DynamicResource Line}"/>
+          <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
+          <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MaximizeWindow" AutomationProperties.Name="Maximize"><TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
+          <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="CloseWindow" AutomationProperties.Name="Close"><TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="24" Height="24"><Path Data="M 12,2 L 22,12 12,22 2,12 Z M 12,7 L 17,12 12,17 7,12 Z" Stroke="{DynamicResource Mint}" StrokeThickness="1.5"/></Canvas></Viewbox>
@@ -86,14 +91,11 @@
           <ListBox x:Name="ProjectsList" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,4,0,16" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemTemplate><DataTemplate>
-              <DockPanel Margin="0,3" ToolTip="{Binding AgentList}">
+              <DockPanel Margin="4,5" ToolTip="{Binding Preview}">
                 <Ellipse DockPanel.Dock="Right" Width="9" Height="9" Fill="{DynamicResource Blue}" Visibility="{Binding Dot}" VerticalAlignment="Center" Margin="8,0,2,0"/>
-                <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource Line}" Margin="0,0,12,0" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Initial}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Border>
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding Preview}" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                  
                 </StackPanel>
               </DockPanel>
             </DataTemplate></ListBox.ItemTemplate>
@@ -151,6 +153,7 @@
                 <StackPanel Orientation="Horizontal">
                   <Button x:Name="AgentChip" Style="{StaticResource QuietButton}" Click="PickAgent" Padding="8,3" MinHeight="28" Margin="0,0,2,0" Foreground="{DynamicResource Text}" AutomationProperties.Name="Agent" ToolTip="Smart routing picks the best model per task. Pick an agent to use its own models."/>
                   <Button x:Name="ModeChip" Style="{StaticResource QuietButton}" Click="PickMode" Padding="8,3" MinHeight="28" Margin="0,0,2,0" Foreground="{DynamicResource Muted}" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only. Plan: a task plan to approve. Build: workers edit a worktree. Full: edits kept if validation passes."/>
+                  <Button x:Name="FolderChip" Style="{StaticResource QuietButton}" Click="PickFolder" Padding="8,3" MinHeight="28" Margin="0,0,2,0" Foreground="{DynamicResource Muted}" AutomationProperties.Name="Project folder" ToolTip="The folder this chat works in. Click to choose one."/>
                   <Button x:Name="MoreChip" Content="···" Style="{StaticResource QuietButton}" Click="MoreOptions" Padding="8,3" MinHeight="28" Margin="0" Foreground="{DynamicResource Muted}" AutomationProperties.Name="More options" ToolTip="Delegate to Ollama, paste image, compare images"/>
                 </StackPanel>
               </DockPanel>

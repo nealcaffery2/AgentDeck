@@ -67,6 +67,16 @@
         </ControlTemplate>
       </Setter.Value></Setter>
     </Style>
+    <Style x:Key="CaptionButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Fill" Background="Transparent"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+          <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Fill" Property="Background" Value="{DynamicResource Control}"/></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
     <Style x:Key="RoundIcon" TargetType="Button">
       <Setter Property="Width" Value="34"/>
       <Setter Property="Height" Value="34"/>
@@ -159,7 +169,12 @@
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value></Setter>
-      <Style.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger></Style.Triggers>
+      <Style.Triggers>
+        <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger>
+        <!-- Editable single-line boxes never clip their text: enough height for the font plus padding, text centered. -->
+        <MultiTrigger><MultiTrigger.Conditions><Condition Property="AcceptsReturn" Value="False"/><Condition Property="IsReadOnly" Value="False"/></MultiTrigger.Conditions>
+          <Setter Property="MinHeight" Value="34"/><Setter Property="VerticalContentAlignment" Value="Center"/></MultiTrigger>
+      </Style.Triggers>
     </Style>
     <Style TargetType="ListBox">
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
