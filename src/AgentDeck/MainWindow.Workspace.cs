@@ -15,7 +15,9 @@ public partial class MainWindow
 {
     private static readonly HashSet<string> SkipFolders = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", "bin", "obj", ".vs", ".next", "dist" };
     private readonly Dictionary<string, FrameworkElement> tools = [];
-    private readonly Dictionary<TextBox, (string Target, int Shown)> typing = [];
+    private sealed class Reveal { public string Target = ""; public double Shown; public int Drawn = -1; public long Painted; }
+    private readonly Dictionary<TextBox, Reveal> typing = [];
+    private long lastTick;
     private string tool = "Activity";
     private TextBox? lastText;
     private TreeView? fileTree;
@@ -516,7 +518,8 @@ public partial class MainWindow
         Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
     }
 
-    // Agent replies arrive in bursts; reveal them at an even pace that speeds up when far behind.
+    // Agent replies arrive in bursts. They are revealed at a steady pace that eases toward the newest text (never in jumps), snaps to word ends,
+    // and repaints at most about 30 times a second so long answers stay smooth.
     private void Type(TextBox box, string text)
     {
         if (!Motion.On)
@@ -526,22 +529,41 @@ public partial class MainWindow
             FollowEnd();
             return;
         }
-        var shown = typing.TryGetValue(box, out var current) ? Math.Min(current.Shown, text.Length) : 0;
-        if (typing.Count == 0) CompositionTarget.Rendering += TypeTick;
-        typing[box] = (text, shown);
+        if (!typing.TryGetValue(box, out var reveal)) typing[box] = reveal = new Reveal();
+        reveal.Target = text;
+        reveal.Shown = Math.Min(reveal.Shown, text.Length);
+        if (typing.Count == 1 && !tickOn) { tickOn = true; lastTick = System.Diagnostics.Stopwatch.GetTimestamp(); CompositionTarget.Rendering += TypeTick; }
     }
+
+    private bool tickOn;
 
     private void TypeTick(object? sender, EventArgs e)
     {
-        foreach (var (box, (target, shown)) in typing.ToArray())
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var dt = Math.Clamp((now - lastTick) / (double)System.Diagnostics.Stopwatch.Frequency, 0, 0.1);
+        lastTick = now;
+        var painted = false;
+        foreach (var (box, reveal) in typing.ToArray())
         {
-            var next = Math.Min(target.Length, shown + Math.Max(3, (target.Length - shown) / 12));
-            ShowAnswer(box, target[..next]);
-            ShowWhenText(box);
-            if (next >= target.Length) typing.Remove(box); else typing[box] = (target, next);
+            var gap = reveal.Target.Length - reveal.Shown;
+            reveal.Shown = Math.Min(reveal.Target.Length, reveal.Shown + Math.Max(70, gap * 5) * dt);
+            var whole = (int)reveal.Shown;
+            var finished = whole >= reveal.Target.Length;
+            if (!finished)
+                while (whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
+            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 33;
+            if (whole != reveal.Drawn && (due || finished))
+            {
+                ShowAnswer(box, reveal.Target[..Math.Min(whole, reveal.Target.Length)]);
+                ShowWhenText(box);
+                reveal.Drawn = whole;
+                reveal.Painted = now;
+                painted = true;
+            }
+            if (finished) typing.Remove(box);
         }
-        FollowEnd();
-        if (typing.Count == 0) CompositionTarget.Rendering -= TypeTick;
+        if (painted) FollowEnd();
+        if (typing.Count == 0) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
     }
 
     // Keep following new output only while the reader is already at the bottom.

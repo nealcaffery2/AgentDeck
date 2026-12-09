@@ -206,6 +206,15 @@ internal static class WorkspaceUiChecks
         Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
             && heads.Children.OfType<Button>().Select(b => (string)b.Content).SequenceEqual(["_File", "_Edit", "_View", "_Help"]),
             "File, Edit, View and Help live in the right cluster next to Projects and Monitor, with Alt keys");
+        // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
+        var at = new DateTimeOffset(2026, 12, 9, 8, 32, 0, TimeSpan.Zero).ToLocalTime();
+        Require(MainWindow.Header(new Entry("You", "hi", [], at, Sender: "Trevor Rice")).EndsWith("Trevor Rice · Dec 9, " + at.ToString("h:mm tt")) || at.Date == DateTime.Today, "Message header reads name and time");
+        var theme = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"];
+        var before = theme.Color;
+        Appearance.Apply(window, "Claude", null);
+        Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
+        Appearance.Apply(window, "AgentDeck", null);
+        Require(Appearance.Parse("#2F6FEB") is not null && Appearance.Parse("nonsense") is null && Appearance.ReadableOn(System.Windows.Media.Colors.White) == System.Windows.Media.Brushes.Black, "Bubble colors parse and pick readable text");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];
@@ -213,7 +222,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4, "Settings opens as a panel with four sections (agents, routing, saved logins, API keys)");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 5, "Settings opens as a panel with five sections (agents, you and appearance, routing, saved logins, API keys)");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

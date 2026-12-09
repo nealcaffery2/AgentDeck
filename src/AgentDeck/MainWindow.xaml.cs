@@ -32,6 +32,7 @@ public partial class MainWindow : Window
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitWorkspace();
+        StartTeam();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
@@ -42,6 +43,7 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ApplyAppearance();
         UpdateHealth();
         StartSync();
         if (!settings.SetupComplete)
@@ -58,11 +60,9 @@ public partial class MainWindow : Window
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
-        Conversation.Children.Clear();
-        WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        foreach (var entry in entries)
-            RenderEntry(entry);
-        ConversationScroll.ScrollToEnd();
+        if (selected.Team is { Length: > 0 } shared) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+        ApplyAppearance();
+        RenderAll();
         selectedSkills = [];
         RefreshSkillsLabel();
         draft.Clear();
@@ -119,6 +119,14 @@ public partial class MainWindow : Window
         var control = new CheckBox { Content = new TextBlock { Text = "Let agents control the browser (click, type, navigate in the Browser tab)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
         Section(body, "Agents", codex, claude, credits, local, browser, control);
+        var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 12), ToolTip = "Shown above every message you send, in personal and team projects." };
+        var theme = new ComboBox { ItemsSource = Appearance.Themes, SelectedItem = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck",
+            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var userBubble = new TextBox { Text = settings.UserBubble, Margin = new Thickness(0, 4, 0, 12), ToolTip = "A color like #2F6FEB. Leave empty for the default blue." };
+        var agentBubble = new TextBox { Text = settings.AgentBubble, Margin = new Thickness(0, 4, 0, 12), ToolTip = "A color like #3A3F45. Leave empty to follow the theme." };
+        Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (AgentDeck, Codex, Claude)" }, theme,
+            new TextBlock { Text = "My message color (hex)" }, userBubble, new TextBlock { Text = "Agent message color (hex)" }, agentBubble,
+            new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
@@ -230,10 +238,15 @@ public partial class MainWindow : Window
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
+                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
+                UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
+                AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+            ApplyAppearance();
+            RenderAll();
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };
@@ -401,9 +414,9 @@ public partial class MainWindow : Window
     {
         if (project is null)
             return;
-        entry = entry with { At = entry.At ?? DateTimeOffset.Now };
+        entry = Stamp(entry);
         entries.Add(entry);
-        store.Save($"entries:{project.Id}", entries);
+        SaveEntries();
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
         ConversationScroll.ScrollToEnd();
@@ -747,21 +760,28 @@ public partial class MainWindow : Window
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
-        var mine = entry.Author == "You";
+        var human = entry.Author == "You";
+        var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
-        if (!mine)
+        if (human)
+            row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
+                HorizontalAlignment = row.HorizontalAlignment });
+        else
             row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, 24);
+        // iPhone-style contrast: my messages are a solid color with readable text, everyone else's sit on the neutral panel color.
+        var bubble = mine ? new SolidColorBrush(Appearance.UserBubble(settings)) : Appearance.Parse(settings.AgentBubble) is { } own ? new SolidColorBrush(own) : (Brush)FindResource("Control");
+        if (bubble is SolidColorBrush solid) content.Foreground = mine || Appearance.Parse(settings.AgentBubble) is not null ? Appearance.ReadableOn(solid.Color) : (Brush)FindResource("Text");
         card.Children.Add(content);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
         row.Children.Add(new Border { Child = card, MaxWidth = 680, Padding = new Thickness(16, 12, 16, 12),
-            Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
+            Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
         if (!mine)
             row.Children.Add(EntryToolbar(row, entry, content));
@@ -769,6 +789,15 @@ public partial class MainWindow : Window
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);
         return content;
+    }
+
+    // "Trevor Rice · 8:32 AM", with the day added when it was not today.
+    internal static string Header(Entry entry)
+    {
+        var name = entry.Sender ?? "You";
+        if (entry.At is not { } at) return name;
+        var local = at.ToLocalTime();
+        return $"{name} · {(local.Date == DateTime.Today ? "" : local.ToString("MMM d") + ", ")}{local:h:mm tt}";
     }
 
     private System.Speech.Synthesis.SpeechSynthesizer? speech;
@@ -808,7 +837,7 @@ public partial class MainWindow : Window
             if (index < 0 || project is null) return;
             current = current with { Pinned = !current.Pinned };
             entries[index] = current;
-            store.Save($"entries:{project.Id}", entries);
+            SaveEntries();
             PinIcon();
         }, current.Pinned);
         bar.Children.Add(pin);

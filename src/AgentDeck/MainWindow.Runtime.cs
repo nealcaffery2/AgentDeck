@@ -289,9 +289,9 @@ public partial class MainWindow
             if (streaming is null) return;
             Type(streaming, item.Output);
             if (!item.Final) return;
-            entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
+            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [])));
             if (agent is not null) Remember(agent, item.Output);
-            store.Save($"entries:{run.Project}", entries);
+            SaveEntries(run.Project);
             streaming = null;
         }
     }
@@ -353,8 +353,8 @@ public partial class MainWindow
             $"{t.Id}{(t.DependsOn.Length > 0 ? $" (after {string.Join(", ", t.DependsOn)})" : "")} · {t.Title}\n{t.Objective}\nDone when: {t.Acceptance}"));
         var entry = new Entry("AgentDeck · Plan for review", text, []);
         if (project is null) return;
-        entries.Add(entry);
-        store.Save($"entries:{project.Id}", entries);
+        entries.Add(entry = Stamp(entry));
+        SaveEntries();
         var card = (StackPanel)RenderEntry(entry).Parent;
         var build = new Button { Content = "Build this plan in a worktree" };
         build.Click += (_, _) =>
@@ -392,8 +392,8 @@ public partial class MainWindow
     private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed)
     {
         if (project is null) return;
-        entries.Add(entry);
-        store.Save($"entries:{project.Id}", entries);
+        entries.Add(entry = Stamp(entry));
+        SaveEntries();
         var card = (StackPanel)RenderEntry(entry).Parent;
         var keep = new Button { Content = "Keep changes (commit to worktree branch)" };
         var discard = new Button { Content = "Discard changes" };

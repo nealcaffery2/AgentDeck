@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace AgentDeck;
@@ -30,13 +31,13 @@ public partial class MainWindow
     private void ShowSync(object sender, RoutedEventArgs e)
     {
         var body = new StackPanel { Margin = new Thickness(16) };
-        var dialog = new Window { Owner = this, Title = "Codex and Claude Code on this PC", Width = 640, Height = 520, Background = (System.Windows.Media.Brush)FindResource("Canvas"),
-            Foreground = (System.Windows.Media.Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new ScrollViewer { Content = body } };
+        var dialog = new Window { Owner = this, Title = "Codex and Claude Code on this PC", Width = 640, Height = 520, Background = (Brush)FindResource("Canvas"),
+            Foreground = (Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new ScrollViewer { Content = body } };
         foreach (var cli in cliStates)
         {
             body.Children.Add(new TextBlock { Text = cli.Status, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 6) });
             body.Children.Add(new TextBlock { Text = "Sign-in and history stay in their own folders. AgentDeck uses the same installed program and login and never copies credentials.",
-                Foreground = (System.Windows.Media.Brush)FindResource("Muted"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+                Foreground = (Brush)FindResource("Muted"), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
             foreach (var session in cli.Recent)
             {
                 var row = new Button { Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 2),
@@ -44,7 +45,7 @@ public partial class MainWindow
                 row.Click += (_, _) => { FollowFolder(session.Folder); dialog.Close(); };
                 body.Children.Add(row);
             }
-            if (cli.Recent.Length == 0) body.Children.Add(new TextBlock { Text = "No sessions found.", Foreground = (System.Windows.Media.Brush)FindResource("Muted") });
+            if (cli.Recent.Length == 0) body.Children.Add(new TextBlock { Text = "No sessions found.", Foreground = (Brush)FindResource("Muted") });
         }
         dialog.ShowDialog();
     }
@@ -61,5 +62,122 @@ public partial class MainWindow
             ProjectsList.Items.Refresh();
         }
         ProjectsList.SelectedItem = project;
+    }
+}
+
+// Team projects, who sent what, and per-project settings.
+public partial class MainWindow
+{
+    private string machine = "";
+    private DispatcherTimer? teamTimer;
+
+    private void StartTeam()
+    {
+        machine = store.Load("machine-id", "");
+        if (machine.Length == 0) store.Save("machine-id", machine = Guid.NewGuid().ToString("N")[..8]);
+        teamTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => PollTeam(), Dispatcher);
+    }
+
+    internal bool IsTeam => project?.Team is { Length: > 0 };
+
+    // Adds who sent it, when, and which PC it came from. Messages typed here always carry the name set in Settings.
+    private Entry Stamp(Entry entry)
+    {
+        if (machine.Length == 0) machine = store.Load("machine-id", "") is { Length: > 0 } id ? id : "local";
+        return entry with
+        {
+            At = entry.At ?? DateTimeOffset.Now, Id = entry.Id ?? Guid.NewGuid().ToString("N"), Origin = entry.Origin ?? machine,
+            Sender = entry.Sender ?? (entry.Author == "You" ? settings.UserName : null)
+        };
+    }
+
+    private void SaveEntries(string? projectId = null)
+    {
+        var id = projectId ?? project?.Id;
+        if (id is null) return;
+        store.Save($"entries:{id}", entries);
+        if (project is { Team: { Length: > 0 } folder } && project.Id == id)
+        {
+            try { TeamChat.Write(folder, machine, entries); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Team folder is not writable: " + ex.Message); }
+        }
+    }
+
+    private void PollTeam()
+    {
+        if (project is not { Team: { Length: > 0 } folder } || activeRun is not null) return;
+        if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine))) return;
+        store.Save($"entries:{project.Id}", entries);
+        RenderAll();
+        Log("Team chat updated from the shared folder.");
+    }
+
+    private void RenderAll()
+    {
+        Conversation.Children.Clear();
+        WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var entry in entries) RenderEntry(entry);
+        ConversationScroll.ScrollToEnd();
+    }
+
+    internal void ApplyAppearance() => Appearance.Apply(this, settings.Theme, project?.Background);
+
+    private void ShowProjectSettings(object sender, RoutedEventArgs e)
+    {
+        if (project is not { } current || activeRun is not null) return;
+        var name = new TextBox { Text = current.Name, Margin = new Thickness(0, 4, 0, 12) };
+        var team = new CheckBox { Content = "Team project (shared with other computers)", IsChecked = current.Team is { Length: > 0 } };
+        var folder = new TextBox { Text = current.Team ?? current.Root ?? "", Margin = new Thickness(0, 4, 0, 6), IsEnabled = team.IsChecked == true };
+        var pickFolder = new Button { Content = "Choose shared folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, IsEnabled = team.IsChecked == true };
+        team.Click += (_, _) => folder.IsEnabled = pickFolder.IsEnabled = team.IsChecked == true;
+        pickFolder.Click += (_, _) =>
+        {
+            var pick = new Microsoft.Win32.OpenFolderDialog { Title = "Folder that Syncthing shares between your computers" };
+            if (pick.ShowDialog(this) == true) folder.Text = pick.FolderName;
+        };
+        var background = new TextBox { Text = current.Background ?? "", Margin = new Thickness(0, 4, 0, 6) };
+        var pickImage = new Button { Content = "Choose picture", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        pickImage.Click += (_, _) =>
+        {
+            var pick = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*" };
+            if (pick.ShowDialog(this) == true) background.Text = pick.FileName;
+        };
+        var save = new Button { Content = "Save project settings", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 0) };
+        var body = new StackPanel { Margin = new Thickness(20) };
+        void Note(string text) => body.Children.Add(new TextBlock { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+        body.Children.Add(new TextBlock { Text = "Project name" });
+        body.Children.Add(name);
+        body.Children.Add(team);
+        Note("Private projects stay on this PC. A team project keeps its chat in agentdeck-chat inside the shared folder, one file per computer, so Syncthing never hits a conflict.");
+        body.Children.Add(folder);
+        body.Children.Add(pickFolder);
+        body.Children.Add(new TextBlock { Text = "Background picture for this project's window", Margin = new Thickness(0, 14, 0, 0) });
+        body.Children.Add(background);
+        body.Children.Add(pickImage);
+        body.Children.Add(save);
+        var dialog = new Window { Owner = this, Title = "Project settings", Width = 520, SizeToContent = SizeToContent.Height, Background = (Brush)FindResource("Canvas"),
+            Foreground = (Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = body, ResizeMode = ResizeMode.NoResize };
+        save.Click += (_, _) =>
+        {
+            var shared = team.IsChecked == true && Directory.Exists(folder.Text.Trim()) ? folder.Text.Trim() : null;
+            if (team.IsChecked == true && shared is null) { MessageBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
+            var image = background.Text.Trim().Length > 0 && File.Exists(background.Text.Trim()) ? background.Text.Trim() : null;
+            var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = shared, Background = image };
+            projects[projects.FindIndex(p => p.Id == current.Id)] = updated;
+            store.Save("projects", projects);
+            project = updated;
+            ProjectTitle.Text = updated.Name;
+            ProjectsList.Items.Refresh();
+            ApplyAppearance();
+            if (shared is not null)
+            {
+                entries = entries.Select(x => Stamp(x)).ToList();
+                TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
+                SaveEntries();
+                RenderAll();
+            }
+            dialog.Close();
+        };
+        dialog.ShowDialog();
     }
 }

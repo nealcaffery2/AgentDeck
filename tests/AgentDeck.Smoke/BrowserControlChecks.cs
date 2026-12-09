@@ -52,6 +52,16 @@ internal static class BrowserControlChecks
         catch (InvalidOperationException ex) when (ex.Message.Contains("browser steps")) { Require(script.Count == 3, "Browser loop stops at the step cap"); }
         BrowserDriver.Control = false; BrowserDriver.Open = null;
 
+        // Team projects: two PCs each write their own file in the shared folder and merge the other's by time, without duplicates.
+        var shared = Path.Combine(Path.GetTempPath(), "deck-team-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(shared);
+        var t0 = DateTimeOffset.Now;
+        var mine = new List<Entry> { new("You", "from A", [], t0, Id: "a1", Origin: "pcA", Sender: "Trevor Rice") };
+        TeamChat.Write(shared, "pcA", mine);
+        TeamChat.Write(shared, "pcB", [new Entry("You", "from B", [], t0.AddSeconds(5), Id: "b1", Origin: "pcB", Sender: "Sam"), new Entry("Codex", "reply", [], t0.AddSeconds(9), Id: "b2", Origin: "pcB")]);
+        Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
+        Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
+
         // Codex and Claude Code detection reads state folders without starting anything.
         var found = ExternalCli.Scan();
         Console.WriteLine("SCAN: " + string.Join(" | ", found.Select(f => f.Status)));
