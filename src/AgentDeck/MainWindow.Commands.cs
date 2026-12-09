@@ -21,6 +21,7 @@ public partial class MainWindow
         ("/finish", "Wrap up this task, compact and archive the chat"),
         ("/goal", "Set or change this chat's end goal"),
         ("/routine", "Add a routine with Smart routing or the selected agent"),
+        ("/workers", "Open the shared mesh job queue"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
     ];
@@ -146,6 +147,9 @@ public partial class MainWindow
                 break;
             case "/routine":
                 AddRoutine(ActiveAgent is { Id: not "model" } saved ? saved : null);
+                break;
+            case "/workers":
+                _ = Dispatcher.InvokeAsync(ShowTeamWorkers);
                 break;
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;

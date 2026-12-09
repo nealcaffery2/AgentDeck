@@ -50,6 +50,18 @@ For a multi-step text objective, choose **Orchestrate**. AgentDeck plans a depen
 
 **Project tools** shows Git status and diffs and lets you configure a validation command. **Build** asks for approval before local workers edit an isolated worktree and presents the diff for review. An eligible tool-capable Ollama model can plan and execute the edit when cloud providers are paused. **Full** can keep changes on the worktree branch after the configured validation passes. Use an approved validation command for trusted projects because it can execute project code.
 
+## Browser tabs and shared project jobs
+
+Use **+** and the close buttons in the Browser tool to manage separate tabs. Your browser permission and task settings also apply to these tabs.
+
+**Project file sync** lets you select a working folder provided by Drive for desktop, Dropbox, another sync client, or an existing Windows share. You can use it as the team folder too. For repository accounts and commits, use the existing **GitHub** panel.
+
+The **Mesh job queue** in Overview (or `/workers`) exchanges asynchronous jobs through the team folder. It works alongside the Compute settings for direct paired inference. To participate, both people open their team projects using the same synced folder, and the worker chooses **Offer this PC**. Leave the worker ID blank for automatic assignment to an available peer.
+
+- **Text answer** uses the chosen on-device Ollama model. Incoming prompts require approval.
+- **Git coding job** requires separate local Git checkouts on the same commit and a tool-capable local model. The worker proposes changes in an isolated worktree and may run their locally configured validation. The requester can open the result in a review worktree, commit it, and explicitly fast-forward a clean checkout at the original base.
+- **Cloud review** is optional. A worker with Codex or Claude enabled can offer review capacity and approves the exact review prompt before it is sent. Browser, terminal, and connector tools are disabled for that review.
+
 ## Use AgentDeck from Claude Code or Codex
 
 Local runs automatically retrieve up to three relevant compact skills from `%USERPROFILE%/LocalAI/skills`. The 25-skill library is shared with the isolated local Claude and Codex homes. The loader checks approved file hashes, bounds the added context, ignores attached source when choosing skills, and leaves ordinary runs available if the catalog is missing or invalid. The execution monitor and MCP result footer report the selected skill names. This adds instructions at inference time; it does not train model weights or grant tools and permissions.

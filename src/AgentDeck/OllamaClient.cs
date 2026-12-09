@@ -130,11 +130,11 @@ internal static class OllamaClient
     }
 
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
-        Action<string> delta, CancellationToken ct, object? schema = null)
+        Action<string> delta, CancellationToken ct, object? schema = null, bool includeLocalSkills = true)
     {
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        prompt = LocalSkills.Augment(prompt);
+        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt);
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));

@@ -40,7 +40,7 @@ public partial class MainWindow
     private bool routineRunning;
     internal async void RunDueRoutine()
     {
-        if (routineRunning || preparing || activeRun is not null || project is null) return;
+        if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
         var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && (r.AgentId.Length == 0 || r.AgentId == "smart" || agentProfiles.Any(a => a.Id == r.AgentId)));
         if (routine is not null) await RunRoutineAsync(routine);
     }
@@ -169,6 +169,7 @@ public partial class MainWindow
             env.Children.Add(Line("", project.Name, project.Root ?? "No folder yet", project.Root is { } root ? () => Process.Start("explorer.exe", $"\"{root}\"") : null));
         if (environmentLine.Length > 0) env.Children.Add(Line("", environmentLine));
         env.Children.Add(Line("", "Library", Library, OpenLibrary));
+        if (IsTeam) env.Children.Add(Line("", "Mesh job queue", "Assign, run, and review shared project jobs", ShowTeamWorkers));
         body.Children.Add(Card(env));
 
         // Context: what this chat sends to the model, by part.

@@ -18,16 +18,18 @@ internal sealed class CodexClient : IDisposable
     // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
     private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
 
-    public CodexClient(string workspace, (string Id, string Url)? connector = null)
+    public CodexClient(string workspace, (string Id, string Url)? connector = null, bool useTools = true)
     {
         Directory.CreateDirectory(workspace);
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector),
+            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
     }
 
-    internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null)
+    internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null, bool useTools = true)
     {
+        if (!useTools)
+            return "mcp_servers={ " + string.Join(", ", names.Select(name => $"{JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
         var managed = (BrowserTool.IncludeConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
         var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
         if (connector is { } candidate) managed.Add(candidate.Id);
