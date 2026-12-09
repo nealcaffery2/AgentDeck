@@ -19,11 +19,10 @@ public partial class MainWindow
     private string tool = "Activity";
     private TextBox? lastText;
     private TreeView? fileTree;
-    private TextBox? fileView, changeView, terminalOut;
+    private TextBox? fileView, changeView;
     private TextBlock? fileTitle, changeTitle;
     private ListBox? changeList;
     private FileSystemWatcher? fileWatch;
-    private Process? terminal;
     private string? terminalRoot;
 
     private void InitWorkspace()
@@ -45,7 +44,7 @@ public partial class MainWindow
         switch (e.Key)
         {
             case Key.B: ToggleProjects(this, new RoutedEventArgs()); break;
-            case Key.Oem3: ShowTool("Terminal", false); terminalInput?.Focus(); break;
+            case Key.Oem3: ShowTool("Terminal", false); terminalWeb?.Focus(); break;
             case Key.OemComma: ShowSettings(this, new RoutedEventArgs()); break;
             default: return;
         }
@@ -152,12 +151,10 @@ public partial class MainWindow
     {
         if (tool == "Files" && fileTree is not null) LoadTree();
         if (tool == "Changes" && changeList is not null) _ = LoadChanges();
-        if (terminal is { HasExited: false } && terminalRoot != Root)
+        if (pty is not null && terminalRoot != Root)
         {
             terminalRoot = Root;
-            terminal.StandardInput.WriteLine($"Set-Location -LiteralPath '{Root.Replace("'", "''")}'");
-            terminal.StandardInput.WriteLine();
-            TerminalWrite($"\n— now in {Root}");
+            pty.Write($"Set-Location -LiteralPath '{Root.Replace("'", "''")}'\r");
         }
     }
 
@@ -377,35 +374,18 @@ public partial class MainWindow
         return view;
     }
 
-    private TextBox? terminalInput;
+    private Microsoft.Web.WebView2.Wpf.WebView2? terminalWeb;
+    private Pty? pty;
+    private bool terminalReady;
+    private readonly List<byte[]> terminalPending = [];
+    private short termCols = 100, termRows = 28;
+    private readonly System.Text.Decoder terminalDecoder = new UTF8Encoding(false).GetDecoder();
 
+    // A real terminal: xterm.js in WebView2 drawing a Windows pseudo console. Click in and type; colors, history, Tab completion and full-screen programs work.
     private FrameworkElement TerminalView()
     {
-        terminalOut = CodeBox();
-        terminalOut.TextWrapping = TextWrapping.Wrap;
-        terminalInput = new TextBox { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-        var history = new List<string>();
-        var back = 0;
-        terminalInput.PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                var command = terminalInput.Text;
-                terminalInput.Clear();
-                if (command.Trim().Length > 0) history.Add(command);
-                back = 0;
-                RunTerminal(command);
-                e.Handled = true;
-            }
-            else if (e.Key is Key.Up or Key.Down && history.Count > 0)
-            {
-                back = Math.Clamp(back + (e.Key == Key.Up ? 1 : -1), 0, history.Count);
-                terminalInput.Text = back == 0 ? "" : history[^back];
-                terminalInput.CaretIndex = terminalInput.Text.Length;
-                e.Handled = true;
-            }
-        };
-        var admin = new Button { Content = Glyph("", "Admin terminal"), Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), ToolTip = "Open an elevated PowerShell in this project (Windows asks first)" };
+        terminalWeb = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
+        var admin = new Button { Content = Glyph("", "Admin terminal"), Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), ToolTip = "Open an elevated PowerShell in this project (Windows asks first)" };
         admin.Click += (_, _) =>
         {
             try
@@ -415,78 +395,110 @@ public partial class MainWindow
             catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { TerminalWrite("Admin terminal cancelled at the Windows prompt."); }
         };
         var restart = new Button { Content = "Restart", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4) };
-        restart.Click += (_, _) => StartTerminal();
+        restart.Click += (_, _) => { StartTerminal(); terminalWeb?.Focus(); };
         var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 8) };
         bar.Children.Add(restart);
         bar.Children.Add(admin);
         var view = new DockPanel();
         DockPanel.SetDock(bar, Dock.Top);
-        DockPanel.SetDock(terminalInput, Dock.Bottom);
         view.Children.Add(bar);
-        view.Children.Add(terminalInput);
-        view.Children.Add(terminalOut);
+        view.Children.Add(new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = terminalWeb });
+        view.Loaded += async (_, _) => await InitTerminalPageAsync(view);
         StartTerminal();
         return view;
     }
 
+    private async Task InitTerminalPageAsync(DockPanel view)
+    {
+        if (terminalWeb is null || terminalWeb.CoreWebView2 is not null) return;
+        try
+        {
+            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
+            await terminalWeb.EnsureCoreWebView2Async(environment);
+            var core = terminalWeb.CoreWebView2!;
+            core.SetVirtualHostNameToFolderMapping("agentdeck.terminal", Path.Combine(AppContext.BaseDirectory, "Terminal"), CoreWebView2HostResourceAccessKind.Allow);
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.WebMessageReceived += (_, e) =>
+            {
+                using var message = System.Text.Json.JsonDocument.Parse(e.WebMessageAsJson);
+                var root = message.RootElement;
+                switch (root.Str("t"))
+                {
+                    case "data": if (root.Str("d") is string typed) pty?.Write(typed); break;
+                    case "resize":
+                        termCols = (short)Math.Clamp(root.Int("c") ?? 100, 2, 500);
+                        termRows = (short)Math.Clamp(root.Int("r") ?? 28, 2, 200);
+                        pty?.Resize(termCols, termRows);
+                        break;
+                    case "ready":
+                        terminalReady = true;
+                        foreach (var chunk in terminalPending) PostToTerminal(chunk);
+                        terminalPending.Clear();
+                        break;
+                }
+            };
+            core.Navigate("https://agentdeck.terminal/index.html");
+        }
+        catch (Exception ex) { view.Children.Add(Caption("The terminal needs the Microsoft WebView2 runtime: " + ex.Message)); }
+    }
+
+    private void PostToTerminal(byte[] bytes)
+    {
+        if (terminalWeb?.CoreWebView2 is { } core) core.PostWebMessageAsJson("\"" + Convert.ToBase64String(bytes) + "\"");
+    }
+
+    /// <summary>Types a command into the terminal and presses Enter.</summary>
     internal void RunTerminal(string command)
     {
-        if (terminal is not { HasExited: false }) StartTerminal();
-        TerminalWrite($"PS> {command}");
-        // Hosted PowerShell reads stdin in blocks: a blank line runs what came before it.
-        terminal!.StandardInput.WriteLine(command);
-        terminal.StandardInput.WriteLine();
+        if (pty is null) StartTerminal();
+        pty!.Write(command + "\r");
     }
 
     private readonly StringBuilder terminalLog = new();
     internal string TerminalText { get { lock (terminalLog) return terminalLog.ToString(); } }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\)|[()][0-9A-B]|[=>])")]
+    private static partial System.Text.RegularExpressions.Regex Escapes();
+
     private void StartTerminal()
     {
         StopTerminal();
         terminalRoot = Root;
-        var start = new ProcessStartInfo("powershell.exe")
+        Directory.CreateDirectory(terminalRoot);
+        var started = Pty.Start("powershell.exe -NoLogo", terminalRoot, termCols, termRows);
+        started.Output += bytes =>
         {
-            WorkingDirectory = terminalRoot, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false),
-            ArgumentList = { "-NoLogo", "-NoProfile", "-Command", "-" },
+            var chars = new char[terminalDecoder.GetCharCount(bytes, 0, bytes.Length)];
+            terminalDecoder.GetChars(bytes, 0, bytes.Length, chars, 0);
+            var text = new string(chars);
+            // Windows asks the terminal where the cursor is before it shows anything. With no screen attached yet (or in tests) nobody would answer, so answer for it.
+            if (!terminalReady && text.Contains("[6n")) started.Write("[1;1R");
+            lock (terminalLog)
+            {
+                terminalLog.Append(Escapes().Replace(text, ""));
+                if (terminalLog.Length > 200_000) terminalLog.Remove(0, 50_000);
+            }
+            Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
         };
-        terminal = Process.Start(start)!;
-        terminal.OutputDataReceived += (_, e) => { if (e.Data is not null) TerminalWrite(e.Data); };
-        terminal.ErrorDataReceived += (_, e) => { if (e.Data is not null) TerminalWrite(e.Data); };
-        terminal.BeginOutputReadLine();
-        terminal.BeginErrorReadLine();
-        terminal.StandardInput.WriteLine(); // absorbs a byte-order mark on the first line
-        terminal.StandardInput.WriteLine("[Console]::OutputEncoding = [Text.Encoding]::UTF8");
-        terminal.StandardInput.WriteLine();
+        started.Exited += () => { if (ReferenceEquals(pty, started)) TerminalWrite("[shell exited. Click Restart to open a new one.]"); };
+        pty = started;
         TerminalWrite($"PowerShell in {terminalRoot}");
     }
 
     private void StopTerminal()
-
     {
-        try { if (terminal is { HasExited: false }) terminal.Kill(true); } catch (InvalidOperationException) { }
-        terminal?.Dispose();
-        terminal = null;
+        var old = pty;
+        pty = null;
+        old?.Dispose();
     }
 
+    // Host notes drawn in the terminal and kept in the log.
     private void TerminalWrite(string line)
     {
-        lock (terminalLog)
-        {
-            terminalLog.AppendLine(line);
-            if (terminalLog.Length > 200_000) terminalLog.Remove(0, 50_000);
-        }
-        Dispatcher.InvokeAsync(() => ShowTerminalLine(line));
-    }
-
-    private void ShowTerminalLine(string line)
-    {
-        if (terminalOut is null) return;
-        terminalOut.AppendText(line + "\n");
-        if (terminalOut.Text.Length > 200_000) terminalOut.Text = terminalOut.Text[^150_000..];
-        terminalOut.ScrollToEnd();
+        lock (terminalLog) terminalLog.AppendLine(line);
+        var bytes = Encoding.UTF8.GetBytes("\r\n\u001b[2m" + line + "\u001b[0m\r\n");
+        Dispatcher.InvokeAsync(() => { if (terminalReady) PostToTerminal(bytes); else terminalPending.Add(bytes); });
     }
 
     // Agent replies arrive in bursts; reveal them at an even pace that speeds up when far behind.
