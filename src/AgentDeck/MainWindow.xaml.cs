@@ -116,7 +116,7 @@ public partial class MainWindow : Window
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    internal void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
+    internal void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -838,7 +838,8 @@ public partial class MainWindow : Window
         var text = new FormattedText(plain, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface(rich.FontFamily, rich.FontStyle, FontWeights.SemiBold, rich.FontStretch), rich.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
         rich.Document.PageWidth = double.NaN;
-        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 24);
+        rich.Document.PagePadding = new Thickness(0);
+        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
         rich.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -848,7 +849,7 @@ public partial class MainWindow : Window
         if (content.Text.Length == 0) return;
         var text = new FormattedText(content.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
             new Typeface(content.FontFamily, content.FontStyle, content.FontWeight, content.FontStretch), content.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
-        content.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 8);
+        content.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 

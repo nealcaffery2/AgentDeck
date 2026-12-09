@@ -62,7 +62,7 @@
         <ColumnDefinition Width="5"/>
         <ColumnDefinition Width="*" MinWidth="330"/>
         <ColumnDefinition Width="5"/>
-        <ColumnDefinition x:Name="MonitorColumn" Width="330"/>
+        <ColumnDefinition x:Name="MonitorColumn" Width="380"/>
       </Grid.ColumnDefinitions>
       <Border x:Name="ProjectsPanel" Background="{DynamicResource Panel}" Padding="16,24,12,16">
         <DockPanel>

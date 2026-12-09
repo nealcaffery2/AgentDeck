@@ -114,8 +114,9 @@
     </Style>
     <Style x:Key="ToolTab" TargetType="Button" BasedOn="{StaticResource MenuHead}">
       <Setter Property="MinHeight" Value="32"/>
-      <Setter Property="FontSize" Value="12.5"/>
-      <Setter Property="Margin" Value="0,0,2,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Padding" Value="7,4"/>
+      <Setter Property="Margin" Value="0,0,0,0"/>
     </Style>
     <Style TargetType="ContextMenu">
       <Setter Property="HasDropShadow" Value="False"/>
