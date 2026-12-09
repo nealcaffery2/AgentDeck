@@ -1,0 +1,255 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace AgentDeck;
+
+public partial class MainWindow
+{
+    private sealed class BrowserTab
+    {
+        public WebView2 Web { get; } = new() { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
+        public string Title { get; set; } = "New tab";
+        public string? Error { get; set; }
+        public Task<bool>? Initialization { get; set; }
+    }
+
+    private readonly List<BrowserTab> browserTabs = [];
+    private BrowserTab? selectedBrowserTab;
+    private Grid? browserPages;
+    private StackPanel? browserTabStrip;
+    private TextBox? browserAddress;
+    private TextBlock? browserNotice;
+    internal WebView2? BrowserWeb => selectedBrowserTab?.Web;
+    internal int BrowserTabCount => browserTabs.Count;
+
+    private FrameworkElement BrowserView()
+    {
+        var tabs = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var add = BrowserButton("", "New browser tab", () => AddBrowserTab(focusAddress: true));
+        DockPanel.SetDock(add, Dock.Right);
+        tabs.Children.Add(add);
+        browserTabStrip = new StackPanel { Orientation = Orientation.Horizontal };
+        tabs.Children.Add(new ScrollViewer { Content = browserTabStrip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+
+        browserAddress = new TextBox { VerticalContentAlignment = VerticalAlignment.Center,
+            MinHeight = 32, Margin = new Thickness(6, 0, 6, 0) };
+        AutomationProperties.SetName(browserAddress, "Browser address");
+        browserAddress.KeyDown += async (_, e) =>
+        {
+            if (e.Key != Key.Enter) return;
+            e.Handled = true;
+            var text = browserAddress.Text.Trim();
+            if (text.Length == 0) return;
+            var tab = selectedBrowserTab ?? AddBrowserTab();
+            if (await StartBrowserTabAsync(tab))
+                tab.Web.CoreWebView2.Navigate(BrowserAddress(text).AbsoluteUri);
+        };
+        browserAddress.GotKeyboardFocus += (_, _) => browserAddress.SelectAll();
+
+        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var button in new[]
+        {
+            BrowserButton("", "Back", () => { if (BrowserWeb is { CanGoBack: true } web) web.GoBack(); }),
+            BrowserButton("", "Forward", () => { if (BrowserWeb is { CanGoForward: true } web) web.GoForward(); }),
+            BrowserButton("", "Reload", () => BrowserWeb?.CoreWebView2?.Reload())
+        })
+        {
+            DockPanel.SetDock(button, Dock.Left);
+            bar.Children.Add(button);
+        }
+        var outside = BrowserButton("", "Open in your browser", () =>
+        {
+            if (BrowserWeb?.Source is { Scheme: "http" or "https" } url)
+                Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+        });
+        DockPanel.SetDock(outside, Dock.Right);
+        bar.Children.Add(outside);
+        bar.Children.Add(browserAddress);
+
+        browserPages = new Grid();
+        browserNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12),
+            Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        browserPages.Children.Add(browserNotice);
+        var view = new DockPanel();
+        DockPanel.SetDock(tabs, Dock.Top);
+        DockPanel.SetDock(bar, Dock.Top);
+        view.Children.Add(tabs);
+        view.Children.Add(bar);
+        view.Children.Add(browserPages);
+        AddBrowserTab();
+        Closed += (_, _) =>
+        {
+            var tabsToClose = browserTabs.ToArray();
+            browserTabs.Clear();
+            selectedBrowserTab = null;
+            foreach (var tab in tabsToClose) tab.Web.Dispose();
+        };
+        return view;
+    }
+
+    private Button BrowserButton(string glyph, string name, Action click, double size = 30)
+    {
+        var button = new Button { Style = (Style)FindResource("RoundIcon"), Width = size, Height = size, ToolTip = name,
+            Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => click();
+        return button;
+    }
+
+    internal void NewBrowserTab()
+    {
+        if (browserPages is null)
+        {
+            ShowTool("Browser", false);
+            browserAddress!.Focus();
+            return;
+        }
+        AddBrowserTab(focusAddress: true);
+    }
+
+    private BrowserTab AddBrowserTab(bool focusAddress = false, bool popup = false)
+    {
+        var tab = new BrowserTab();
+        if (!popup) tab.Web.Loaded += async (_, _) => await StartBrowserTabAsync(tab);
+        browserTabs.Add(tab);
+        browserPages!.Children.Add(tab.Web);
+        SelectBrowserTab(tab);
+        if (focusAddress) browserAddress!.Focus();
+        return tab;
+    }
+
+    internal bool SwitchBrowserTab(int index)
+    {
+        if (index < 0 || index >= browserTabs.Count) return false;
+        SelectBrowserTab(browserTabs[index]);
+        return true;
+    }
+
+    internal void CloseBrowserTab(int index)
+    {
+        if (index < 0 || index >= browserTabs.Count) return;
+        var tab = browserTabs[index];
+        browserTabs.RemoveAt(index);
+        browserPages!.Children.Remove(tab.Web);
+        tab.Web.Dispose();
+        if (selectedBrowserTab == tab)
+            SelectBrowserTab(browserTabs.Count == 0 ? null : browserTabs[Math.Min(index, browserTabs.Count - 1)]);
+        else RefreshBrowserTabs();
+    }
+
+    private void SelectBrowserTab(BrowserTab? selected)
+    {
+        selectedBrowserTab = selected;
+        foreach (var tab in browserTabs)
+            tab.Web.Visibility = tab == selected && tab.Error is null ? Visibility.Visible : Visibility.Collapsed;
+        RefreshBrowserTabs();
+        UpdateBrowserAddress(true);
+    }
+
+    private void RefreshBrowserTabs()
+    {
+        if (browserTabStrip is null) return;
+        browserTabStrip.Children.Clear();
+        foreach (var tab in browserTabs)
+        {
+            var index = browserTabs.IndexOf(tab);
+            var title = new TextBlock { Text = tab.Title, MaxWidth = 128, TextTrimming = TextTrimming.CharacterEllipsis };
+            var select = new Button { Content = title, ToolTip = tab.Title, Padding = new Thickness(8, 3, 3, 3),
+                Style = (Style)FindResource("QuietButton") };
+            AutomationProperties.SetName(select, $"Browser tab {index + 1}: {tab.Title}");
+            AutomationProperties.SetItemStatus(select, tab == selectedBrowserTab ? "Active" : "Inactive");
+            select.Click += (_, _) => SelectBrowserTab(tab);
+            var close = BrowserButton("", $"Close browser tab {index + 1}: {tab.Title}", () => CloseBrowserTab(browserTabs.IndexOf(tab)), 24);
+            var header = new StackPanel { Orientation = Orientation.Horizontal, Children = { select, close } };
+            browserTabStrip.Children.Add(new Border { Child = header, CornerRadius = new CornerRadius(8),
+                Background = (Brush)FindResource(tab == selectedBrowserTab ? "Control" : "Panel"), Margin = new Thickness(0, 0, 4, 0) });
+        }
+    }
+
+    private void UpdateBrowserAddress(bool replaceDraft)
+    {
+        if (browserAddress is null || browserNotice is null) return;
+        if (replaceDraft || !browserAddress.IsKeyboardFocused)
+            browserAddress.Text = selectedBrowserTab?.Web.Source is { Scheme: "http" or "https" } url ? url.AbsoluteUri : "";
+        browserNotice.Text = selectedBrowserTab?.Error ?? (selectedBrowserTab is null ? "Open a tab to browse." : "");
+        browserNotice.Visibility = browserNotice.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private Task<bool> StartBrowserTabAsync(BrowserTab tab) => tab.Initialization ??= InitializeBrowserTabAsync(tab);
+
+    private async Task<bool> InitializeBrowserTabAsync(BrowserTab tab)
+    {
+        try
+        {
+            var environment = await WebEnvironment();
+            if (!browserTabs.Contains(tab)) return false;
+            await tab.Web.EnsureCoreWebView2Async(environment);
+            if (!browserTabs.Contains(tab)) return false;
+            var core = tab.Web.CoreWebView2!;
+            core.SourceChanged += (_, _) => { if (tab == selectedBrowserTab) UpdateBrowserAddress(false); };
+            core.DocumentTitleChanged += (_, _) =>
+            {
+                tab.Title = string.IsNullOrWhiteSpace(core.DocumentTitle) ? "New tab" : core.DocumentTitle;
+                RefreshBrowserTabs();
+            };
+            core.NewWindowRequested += BrowserPopup;
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ArgumentException
+            or WebView2RuntimeNotFoundException or System.IO.IOException)
+        {
+            if (browserTabs.Contains(tab))
+            {
+                tab.Error = "Could not start the browser. " + ShortError(ex);
+                if (tab == selectedBrowserTab) SelectBrowserTab(tab);
+            }
+            return false;
+        }
+    }
+
+    private async void BrowserPopup(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+        if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
+            url.Scheme is not ("http" or "https" or "about")) return;
+        var deferral = e.GetDeferral();
+        try
+        {
+            var tab = AddBrowserTab(popup: true);
+            if (await StartBrowserTabAsync(tab)) e.NewWindow = tab.Web.CoreWebView2;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Log("Browser could not open a new tab: " + ShortError(ex));
+        }
+        finally { deferral.Complete(); }
+    }
+
+    private string ListBrowserTabs() => browserTabs.Count == 0 ? "No browser tabs are open." :
+        string.Join("\n", browserTabs.Select((tab, index) =>
+            $"[{index}] {tab.Title} {tab.Web.Source}{(tab == selectedBrowserTab ? " (active)" : "")}"));
+
+    private async Task<WebView2> OpenBrowserForAgentAsync()
+    {
+        if (tool != "Browser" || MonitorPanel.Visibility != Visibility.Visible)
+            ShowTool("Browser", false);
+        var tab = selectedBrowserTab ?? AddBrowserTab();
+        return await StartBrowserTabAsync(tab) ? tab.Web
+            : throw new InvalidOperationException(tab.Error ?? "The browser tab was closed.");
+    }
+
+    private static Uri BrowserAddress(string text)
+    {
+        if (Uri.TryCreate(text, UriKind.Absolute, out var url) && url.Scheme is "http" or "https") return url;
+        if (!text.Any(char.IsWhiteSpace) && text.Contains('.') &&
+            Uri.TryCreate("https://" + text, UriKind.Absolute, out url)) return url;
+        return new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+    }
+}

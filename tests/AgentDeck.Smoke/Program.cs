@@ -23,7 +23,7 @@ static async Task<int> RunAsync(string[] args)
             await ComputeChecks.RunAsync();
             return 0;
         }
-        WorkspaceUiChecks.Run();
+        WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         await GitHubChecks.RunAsync();
         await ModelInstallChecks.RunAsync();
         ConnectorChecks.Run();

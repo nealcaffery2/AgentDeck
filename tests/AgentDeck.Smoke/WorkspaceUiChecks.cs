@@ -3,16 +3,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using AgentDeck;
 
 internal static class WorkspaceUiChecks
 {
-    public static void Run()
+    public static void Run(bool liveBrowser = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckWorkspace(); }
+            try { CheckWorkspace(liveBrowser); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -21,7 +22,7 @@ internal static class WorkspaceUiChecks
         if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure}", failure);
     }
 
-    private static void CheckWorkspace()
+    private static void CheckWorkspace(bool liveBrowser)
     {
         var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
@@ -68,7 +69,67 @@ internal static class WorkspaceUiChecks
         CheckUsagePanel(store, folder);
         CheckBugSweep(store, folder);
         CheckGoalAndChat(folder);
+        if (liveBrowser) CheckLiveBrowser(folder);
         app.Shutdown();
+    }
+
+    private static void CheckLiveBrowser(string folder)
+    {
+        var data = Path.Combine(folder, "browser-live");
+        Directory.CreateDirectory(data);
+        using var store = new DeckStore(Path.Combine(data, "test.db"));
+        store.Save("settings", new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false));
+        var window = new MainWindow(store, data)
+        {
+            ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -15000, Top = -15000,
+        };
+        var frame = new DispatcherFrame();
+        Exception? failure = null;
+        async Task ExerciseTabs()
+        {
+            window.Show();
+            window.ShowTool("Browser", false);
+            var first = await BrowserDriver.Open!().WaitAsync(TimeSpan.FromSeconds(15));
+            await ShowPage(first, "First page");
+            window.NewBrowserTab();
+            var second = await BrowserDriver.Open!().WaitAsync(TimeSpan.FromSeconds(15));
+            await ShowPage(second, "Second page");
+            Require(!ReferenceEquals(first, second) && first.CoreWebView2.DocumentTitle == "First page" &&
+                second.CoreWebView2.DocumentTitle == "Second page", "Live WebView2 tabs navigate independently");
+            window.ShowTool("Files", false);
+            window.ShowTool("Browser", false);
+            Require(window.SwitchBrowserTab(0) && ReferenceEquals(await BrowserDriver.Open!(), first) &&
+                first.CoreWebView2.DocumentTitle == "First page", "Live browser tab survives switching workspace tools");
+            window.CloseBrowserTab(0);
+            Require(ReferenceEquals(await BrowserDriver.Open!(), second) && second.CoreWebView2.DocumentTitle == "Second page",
+                "Closing a live browser tab preserves its neighbor");
+        }
+
+        static async Task ShowPage(Microsoft.Web.WebView2.Wpf.WebView2 web, string title)
+        {
+            var core = web.CoreWebView2;
+            var complete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Loaded(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs args) =>
+                complete.TrySetResult(args.IsSuccess);
+            core.NavigationCompleted += Loaded;
+            try
+            {
+                core.NavigateToString($"<!doctype html><title>{title}</title><p>AgentDeck tab fixture</p>");
+                Require(await complete.Task.WaitAsync(TimeSpan.FromSeconds(10)), $"Live browser loads {title}");
+            }
+            finally { core.NavigationCompleted -= Loaded; }
+        }
+
+        window.Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try { await ExerciseTabs(); }
+            catch (Exception ex) { failure = ex; }
+            finally { frame.Continue = false; }
+        }));
+        Dispatcher.PushFrame(frame);
+        window.Close();
+        if (failure is not null) throw new InvalidOperationException("Live browser checks failed.", failure);
     }
 
     private static void CheckBugSweep(DeckStore store, string folder)

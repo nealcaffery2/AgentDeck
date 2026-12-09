@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         BrowserDriver.Open = OpenBrowserForAgentAsync;
+        BrowserDriver.ListTabs = ListBrowserTabs;
+        BrowserDriver.SwitchTab = SwitchBrowserTab;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);

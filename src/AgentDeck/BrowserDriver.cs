@@ -18,6 +18,8 @@ internal static class BrowserDriver
 
     // Set by the main window: returns the live in-app browser, opening the tab and starting WebView2 if needed.
     public static Func<Task<WebView2>>? Open { get; set; }
+    public static Func<string>? ListTabs { get; set; }
+    public static Func<int, bool>? SwitchTab { get; set; }
 
     private static object Tool(string name, string description, object? properties = null, string[]? required = null) => new
     {
@@ -36,8 +38,8 @@ internal static class BrowserDriver
         Tool("scroll", "Scroll the page.", new { direction = new { type = "string", @enum = new[] { "down", "up", "top", "bottom" } } }, ["direction"]),
         Tool("back", "Go back one page."),
         Tool("forward", "Go forward one page."),
-        Tool("list_tabs", "List open browser tabs. The in-app browser has one tab."),
-        Tool("switch_tab", "Switch to a tab by index (only 0 exists in the in-app browser).", new { index = new { type = "integer" } }, ["index"]),
+        Tool("list_tabs", "List open browser tabs and the active tab."),
+        Tool("switch_tab", "Switch to an open browser tab by its index from list_tabs.", new { index = new { type = "integer" } }, ["index"]),
         Tool("screenshot", "Save a screenshot of the page and return its file path.")
     ];
 
@@ -47,6 +49,13 @@ internal static class BrowserDriver
         var dispatcher = Application.Current.Dispatcher;
         return await await dispatcher.InvokeAsync(async () =>
         {
+            if (name == "list_tabs") return ListTabs?.Invoke() ?? "No browser tabs are open.";
+            if (name == "switch_tab")
+            {
+                var index = args.Int("index") ?? throw new InvalidOperationException("A tab index is required.");
+                if (SwitchTab?.Invoke(index) != true) throw new InvalidOperationException("That browser tab is no longer open.");
+                return $"Tab {index} is active.";
+            }
             var web = await Open();
             var core = web.CoreWebView2 ?? throw new InvalidOperationException("The browser did not start.");
             switch (name)
@@ -70,8 +79,6 @@ internal static class BrowserDriver
                         JsonSerializer.Serialize(args.Str("direction") ?? "down") + ")");
                 case "back": if (core.CanGoBack) { core.GoBack(); await Settle(core); } return $"At {core.Source}";
                 case "forward": if (core.CanGoForward) { core.GoForward(); await Settle(core); } return $"At {core.Source}";
-                case "list_tabs": return $"[0] {core.DocumentTitle} {core.Source} (active)";
-                case "switch_tab": return args.Int("index") is 0 or null ? "Tab 0 is active." : throw new InvalidOperationException("The in-app browser has only tab 0.");
                 case "screenshot":
                     var folder = Path.Combine(dataFolder, "browser-shots");
                     Directory.CreateDirectory(folder);
