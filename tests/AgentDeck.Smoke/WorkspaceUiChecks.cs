@@ -127,6 +127,16 @@ internal static class WorkspaceUiChecks
             shell.WaitForExit(30_000);
             Require(shell.ExitCode == 3 && File.ReadAllText(Path.Combine(adminDir, "t.log")).Contains("hello from admin"), "Admin wrapper captures output and exit code");
         }
+        window.ShowTool("Files", false);
+        var host = (Grid)window.FindName("ToolHost");
+        Require(((FrameworkElement)window.FindName("ActivityView")).Visibility == Visibility.Collapsed && host.Children.Count == 2
+            && ((System.Windows.Controls.ColumnDefinition)window.FindName("MonitorColumn")).Width.Value >= 520, "Files tab opens a wider workspace panel and hides Activity");
+        window.ShowTool("Terminal", false);
+        window.RunTerminal("Write-Output ('agent' + 'deck')");
+        for (var i = 0; i < 100 && !window.TerminalText.Contains("agentdeck"); i++)
+            Thread.Sleep(100);
+        Require(window.TerminalText.Contains("PS> Write-Output") && window.TerminalText.Contains("agentdeck"), "Terminal tab runs PowerShell and shows the output: " + window.TerminalText);
+        window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");

@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         BrowserTool.Enabled = settings.BrowserAccess;
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
+        InitWorkspace();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         draft.Clear();
         Prompt.Clear();
         RefreshDraft();
+        RefreshTool();
     }
 
     private void AddProject(object sender, RoutedEventArgs e)
@@ -81,7 +83,7 @@ public partial class MainWindow : Window
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 265);
+    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -133,6 +135,7 @@ public partial class MainWindow : Window
         };
         body.Children.Add(save);
         SettingsPanel.Visibility = Visibility.Visible;
+        Motion.SlideIn(SettingsPanel);
         codex.Focus();
     }
 
@@ -297,6 +300,7 @@ public partial class MainWindow : Window
         entries.Add(entry);
         store.Save($"entries:{project.Id}", entries);
         RenderEntry(entry);
+        Motion.Enter(Conversation.Children[^1]);
         ConversationScroll.ScrollToEnd();
     }
 
@@ -564,7 +568,10 @@ public partial class MainWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
         var hint = new TextBlock { Text = question.Multi ? "Anything to add? (optional)" : "Or type your own answer…", Foreground = (Brush)FindResource("Muted"),
             Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        own.TextChanged += (_, _) => hint.Visibility = own.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        void Hint() => hint.Visibility = own.Text.Length == 0 && !own.IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
+        own.TextChanged += (_, _) => Hint();
+        own.GotKeyboardFocus += (_, _) => Hint();
+        own.LostKeyboardFocus += (_, _) => Hint();
         var send = new Button { Style = (Style)FindResource("SendButton"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom, ToolTip = "Send answer" };
         System.Windows.Automation.AutomationProperties.SetName(send, "Send answer");
         string Compose() => string.Join("; ", picked.Where(x => x.IsChecked == true).Select(x => ((TextBlock)x.Content).Text).Append(own.Text.Trim()).Where(x => x.Length > 0));

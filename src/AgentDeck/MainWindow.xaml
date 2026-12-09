@@ -33,7 +33,12 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="24" Height="24"><Path Data="M 12,2 L 22,12 12,22 2,12 Z M 12,7 L 17,12 12,17 7,12 Z" Stroke="{StaticResource Mint}" StrokeThickness="1.5"/></Canvas></Viewbox>
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
-          <TextBlock Text="Workspace" Foreground="{StaticResource Muted}" FontSize="13" Margin="20,0,0,0" VerticalAlignment="Center"/>
+          <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
+            <Button Style="{StaticResource MenuHead}" Tag="File" Content="File" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="Edit" Content="Edit" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="View" Content="View" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="Help" Content="Help" Click="OpenMenu"/>
+          </StackPanel>
         </StackPanel>
       </DockPanel>
     </Border>
@@ -43,7 +48,7 @@
         <ColumnDefinition Width="5"/>
         <ColumnDefinition Width="*" MinWidth="330"/>
         <ColumnDefinition Width="5"/>
-        <ColumnDefinition x:Name="MonitorColumn" Width="265"/>
+        <ColumnDefinition x:Name="MonitorColumn" Width="330"/>
       </Grid.ColumnDefinitions>
       <Border x:Name="ProjectsPanel" Background="{StaticResource Panel}" Padding="16,24,12,16">
         <DockPanel>
@@ -63,8 +68,9 @@
           </StackPanel>
           <ListBox x:Name="ProjectsList" SelectionChanged="ProjectChanged" Margin="0,4,0,16" AutomationProperties.Name="Projects" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemTemplate><DataTemplate><StackPanel>
-              <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-              <TextBlock Text="{Binding Profile}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+              <DockPanel><TextBlock DockPanel.Dock="Left" Text="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="{StaticResource Mint}" Margin="0,2,10,0" VerticalAlignment="Top"/>
+              <StackPanel><TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+              <TextBlock Text="{Binding Profile}" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/></StackPanel></DockPanel>
             </StackPanel></DataTemplate></ListBox.ItemTemplate>
           </ListBox>
         </DockPanel>
@@ -108,7 +114,7 @@
                   <Button x:Name="RunButton" Style="{StaticResource SendButton}" Click="Submit" ToolTip="Send (Enter)" AutomationProperties.Name="Run task"/>
                 </StackPanel>
                 <Grid VerticalAlignment="Center"><TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="24" MaxHeight="160" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Enter sends, Shift+Enter adds a line. Paste or drop files anywhere." Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"/>
-                  <TextBlock Text="Describe a task, or drop files anywhere…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+                  <TextBlock Text="Describe a task, or drop files anywhere…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Text, ElementName=Prompt}" Value=""/><Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Prompt}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
                 </Grid>
               </DockPanel>
             </StackPanel>
@@ -125,15 +131,29 @@
         </StackPanel>
       </Grid>
       <GridSplitter x:Name="MonitorSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource Canvas}"/>
-      <Border x:Name="MonitorPanel" Grid.Column="4" Background="{StaticResource Panel}" Padding="20,24,16,16">
+      <Border x:Name="MonitorPanel" Grid.Column="4" Background="{StaticResource Panel}" Padding="12,14,12,16">
         <DockPanel>
-          <StackPanel DockPanel.Dock="Top">
-            <TextBlock Text="Execution" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,20"/>
-            <TextBlock x:Name="ExecutionStatus" Text="Ready" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
-            <Button x:Name="ResumeButton" Content="Resume objective" Click="ResumeObjective" Margin="0,0,0,12"/>
-          </StackPanel>
-          <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,16,0,0"><TextBlock x:Name="UsageText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" LineHeight="20"/></Border>
-          <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><TextBlock x:Name="ObjectiveTasks" TextWrapping="Wrap" Margin="0,0,0,12"/><StackPanel x:Name="Activity"/></StackPanel></ScrollViewer>
+          <Grid DockPanel.Dock="Top" Margin="0,0,0,18">
+            <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{StaticResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
+            <StackPanel x:Name="ToolTabs" Orientation="Horizontal" Margin="0,0,0,4">
+              <Button Style="{StaticResource ToolTab}" Tag="Activity" Content="Activity" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Files" Content="Files" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Changes" Content="Changes" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Browser" Content="Browser" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Terminal" Content="Terminal" Click="ShowTool"/>
+            </StackPanel>
+          </Grid>
+          <Grid x:Name="ToolHost">
+            <DockPanel x:Name="ActivityView" Margin="8,0,4,0">
+              <StackPanel DockPanel.Dock="Top">
+                <TextBlock Text="Execution" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,20"/>
+                <TextBlock x:Name="ExecutionStatus" Text="Ready" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <Button x:Name="ResumeButton" Content="Resume objective" Click="ResumeObjective" Margin="0,0,0,12"/>
+              </StackPanel>
+              <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,16,0,0"><TextBlock x:Name="UsageText" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12" LineHeight="20"/></Border>
+              <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><TextBlock x:Name="ObjectiveTasks" TextWrapping="Wrap" Margin="0,0,0,12"/><StackPanel x:Name="Activity"/></StackPanel></ScrollViewer>
+            </DockPanel>
+          </Grid>
         </DockPanel>
       </Border>
       <Grid x:Name="DropOverlay" Grid.ColumnSpan="5" Panel.ZIndex="2" Visibility="Collapsed" IsHitTestVisible="False">

@@ -239,13 +239,14 @@ public partial class MainWindow
                 ExecutionStatus.Text = item.Stage;
                 ThinkingLabel.Text = item.Stage;
                 if (!item.Final)
+                {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
+                    Motion.Enter(Conversation.Children[^1]);
+                }
                 return;
             }
             if (streaming is null) return;
-            ShowAnswer(streaming, item.Output);
-            ShowWhenText(streaming);
-            ConversationScroll.ScrollToEnd();
+            Type(streaming, item.Output);
             if (!item.Final) return;
             entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
             store.Save($"entries:{run.Project}", entries);
