@@ -1,3 +1,4 @@
+
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -45,8 +46,12 @@ internal static partial class Brand
         {
             // Codex's own mark (white on transparent, from the installed app) on a dark tile.
             tile.Background = new SolidColorBrush(Color.FromRgb(0x20, 0x21, 0x23));
-            tile.Child = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/artwork/codex.png")), Margin = new Thickness(size * 0.12), Stretch = Stretch.Uniform };
-            return tile;
+            try
+            {
+                tile.Child = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/artwork/codex.png")), Margin = new Thickness(size * 0.12), Stretch = Stretch.Uniform };
+                return tile;
+            }
+            catch (System.IO.IOException) { }   // no application resources (test host): fall through to the initials tile
         }
         if (Slug(name) is { } slug)
         {
