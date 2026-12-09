@@ -810,7 +810,35 @@ public partial class MainWindow : Window
         var card = (Panel)content.Parent;
         var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
         ((UIElement)((FrameworkElement)card.Parent).Parent).Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        if (empty) return;
+        if (content.Tag is RichTextBox { Visibility: Visibility.Visible } rich) HugRich(rich);
+        else Hug(content);
     }
+
+    private static void HugRich(RichTextBox rich)
+    {
+        // Only plain paragraphs shrink; lists, tables and code keep the full width they need.
+        if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph)) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
+        var plain = new System.Windows.Documents.TextRange(rich.Document.ContentStart, rich.Document.ContentEnd).Text.Trim();
+        if (plain.Length == 0) return;
+        var text = new FormattedText(plain, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(rich.FontFamily, rich.FontStyle, FontWeights.SemiBold, rich.FontStretch), rich.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
+        rich.Document.PageWidth = double.NaN;
+        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 24);
+        rich.HorizontalAlignment = HorizontalAlignment.Left;
+    }
+
+    // A short message gets a short bubble: the text box is sized to its wrapped text instead of stretching to the maximum width.
+    private static void Hug(TextBox content)
+    {
+        if (content.Text.Length == 0) return;
+        var text = new FormattedText(content.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            new Typeface(content.FontFamily, content.FontStyle, content.FontWeight, content.FontStretch), content.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
+        content.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 8);
+        content.HorizontalAlignment = HorizontalAlignment.Left;
+    }
+
+    private const double BubbleMax = 560, BubbleText = BubbleMax - 32;
 
     private TextBox RenderEntry(Entry entry)
     {
@@ -840,7 +868,7 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        row.Children.Add(new Border { Child = card, MaxWidth = 680, Padding = new Thickness(16, 12, 16, 12),
+        row.Children.Add(new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
             Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
         if (!mine)
