@@ -14,7 +14,7 @@ internal sealed record Handoff(string Objective, string Acceptance, string? Exac
 internal static class Coordinator
 {
     public static readonly string[] Modes =
-        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "GPT only", "Claude only", "Manual assignment"];
+        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "Quality-first", "Subscription-saving", "GPT only", "Claude only", "Manual assignment"];
 
     public static (Agent Agent, LocalModel? Model) Route(Settings settings, Roster roster, IReadOnlyList<Assignment> usage,
         bool vision, bool simple, bool delegateLocally, DateTimeOffset now)
@@ -23,7 +23,7 @@ internal static class Coordinator
         var local = settings.LocalPaused ? null : models.FirstOrDefault(m => m.Name == settings.LocalModel) ??
             models.FirstOrDefault(m => m.Name == "qwen3.5:9b") ?? models.FirstOrDefault();
         var codex = !settings.CodexPaused && roster.Codex;
-        var claude = !settings.ClaudePaused && roster.Claude && !vision;
+        var claude = !settings.ClaudePaused && settings.ClaudeCreditsOff && roster.Claude && !vision;
 
         Agent[] candidates = settings.Mode switch
         {
@@ -50,13 +50,25 @@ internal static class Coordinator
                 throw new InvalidOperationException("Delegation needs an available senior agent and a compatible local model. Check routing and provider settings.");
             return (frontier.Value, local);
         }
-        if (localAllowed && (frontier is null || simple || settings.Mode == "Local-first"))
+        if (localAllowed && (frontier is null || simple || settings.Mode is "Local-first" or "Subscription-saving"))
             return (Agent.Ollama, local);
         if (frontier is not null)
             return (frontier.Value, null);
         throw new InvalidOperationException(vision
             ? "No available agent in the selected mode supports these images. Enable Codex or a local vision model."
             : "No available agent in the selected mode. Refresh health or change routing in Settings.");
+    }
+
+    public static (Agent Agent, LocalModel? Model) RouteWorktree(Settings settings, Roster roster,
+        IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now)
+    {
+        var name = settings.LocalModel ?? "qwen3.5:9b";
+        var worker = roster.Models.FirstOrDefault(m => m.Name == name && LocalWorker.Supports(m) && (!vision || m.Vision));
+        if (settings.LocalPaused || worker is null)
+            throw new InvalidOperationException("Select an available Ollama model with the capabilities required by the worktree run.");
+        var capable = roster with { Models = [worker] };
+        var permitted = Route(settings, capable, usage, vision, false, false, now);
+        return permitted.Agent == Agent.Ollama ? permitted : Route(settings, capable, usage, vision, false, true, now);
     }
 
     public static bool IsSimple(string prompt) =>
@@ -128,7 +140,7 @@ internal static class Coordinator
 
     /// <summary>Asks the senior agent to split a coding request into dependent tasks for local workers.</summary>
     public static async Task<WorkTask[]> PlanAsync(string workspace, Agent senior, string prompt, Attachment[] images, string fileList,
-        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+        Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct, LocalModel? plannerModel = null)
     {
         var text = new { type = "string" };
         var schema = new
@@ -162,7 +174,7 @@ internal static class Coordinator
             Project files:
             {fileList}
             """;
-        var reply = await ExecuteAsync(senior, null, "Senior plan", $"{request}\n\n{prompt}", images, schema, workspace, notify, record, ct);
+        var reply = await ExecuteAsync(senior, plannerModel, "Worktree plan", $"{request}\n\n{prompt}", images, schema, workspace, notify, record, ct);
         var plan = JsonSerializer.Deserialize<PlanReply>(reply.Text, new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
             ?? throw new InvalidOperationException("The senior response did not contain a plan.");
         var tasks = (plan.Tasks ?? []).Select(t => new WorkTask(t.Id?.Trim() ?? "", t.Title?.Trim() ?? "", t.Objective ?? "", t.Acceptance ?? "", t.DependsOn ?? []))
@@ -254,6 +266,7 @@ internal static class Coordinator
                     record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
                     failure = TextSafety.Clean(ex.Message);
                     notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {failure}".Trim(), true));
+                    if (ex is UnauthorizedAccessException) break;
                 }
             }
             if (failure is null) continue;
@@ -264,9 +277,14 @@ internal static class Coordinator
         return plan;
     }
 
-    private static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
+    internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
+        if (agent == Agent.Ollama && prompt.Length <= 20000)
+        {
+            var skills = LocalSkills.Select(prompt);
+            if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
+        }
         notify(new RunEvent(agent, stage));
         var partial = new StringBuilder();
         void Delta(string chunk)
@@ -293,7 +311,6 @@ internal static class Coordinator
                 case Agent.Claude:
                     if (images.Length > 0)
                         throw new InvalidOperationException("This Claude Code adapter currently accepts text only.");
-                    await ClaudeClient.VerifyAsync(workspace, ct);
                     dispatched = true;
                     // The CLI adapter has no native schema option, so the schema travels in the prompt and the reply is unwrapped.
                     var claudePrompt = schema is null ? prompt :
@@ -305,7 +322,7 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     result = await OllamaClient.RunAsync(model ?? throw new InvalidOperationException("No local model was selected."),
-                        TextSafety.Clean(prompt), images, Delta, ct);
+                        TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));

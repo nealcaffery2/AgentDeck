@@ -58,6 +58,8 @@ internal static partial class GitWorkspace
         Directory.CreateDirectory(noHooks);
         if (!CapabilityRegistry.SafePath(noHooks) || Directory.EnumerateFileSystemEntries(noHooks).Any())
             throw new UnauthorizedAccessException("The Git hooks override directory must be empty and use a direct path.");
+        // Serialize Git metadata changes. Work inside completed checkouts can still run concurrently.
+        using var lease = await LocalLease.AcquireAsync(Path.Combine(storage, "git-worktree.lock"), ct);
         await RunAsync(project, ["-c", "core.hooksPath=" + noHooks, "worktree", "add", "-b", $"agentdeck/{id}", worktree, reference], ct);
         return worktree;
     }
@@ -69,7 +71,31 @@ internal static partial class GitWorkspace
         var commit = await RunAsync(project, ["log", "-1", "--format=%h %s"], ct);
         var staged = await RunAsync(project, ["--no-pager", "diff", "--cached", "--no-ext-diff", "--no-textconv"], ct);
         var diff = await RunAsync(project, ["--no-pager", "diff", "--no-ext-diff", "--no-textconv"], ct);
-        return $"Status\n{status}\nLatest commit\n{commit}\nStaged diff\n{staged}\nWorking diff\n{diff}";
+        var untracked = await PreviewUntrackedAsync(project, ct);
+        var report = $"Status\n{status}\nLatest commit\n{commit}\nStaged diff\n{staged}\nWorking diff\n{diff}";
+        return untracked.Length == 0 ? report : report + "\nUntracked text files\n" + untracked;
+    }
+
+    private static async Task<string> PreviewUntrackedAsync(string project, CancellationToken ct)
+    {
+        var paths = await RunAsync(project, ["ls-files", "--others", "--exclude-standard", "-z"], ct);
+        var preview = new System.Text.StringBuilder();
+        foreach (var path in paths.Split('\0', StringSplitOptions.RemoveEmptyEntries).Take(20))
+        {
+            if (preview.Length >= 8000) break;
+            try
+            {
+                var full = ProjectFiles.VerifyTextFile(project, Path.Combine(project, path));
+                var text = TextSafety.Clean(await File.ReadAllTextAsync(full, ct));
+                preview.AppendLine(path);
+                preview.AppendLine(text.Length > 1800 ? text[..1800] + "\n[preview truncated]" : text);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or InvalidOperationException or IOException or ArgumentException)
+            {
+                // Only bounded project text is eligible for a preview.
+            }
+        }
+        return preview.ToString();
     }
 
     /// <summary>Tracked file names for planning context, without reading contents.</summary>
@@ -93,9 +119,9 @@ internal static partial class GitWorkspace
         var hooks = await Managed(worktree, storage, ct);
         if (paths.Count == 0) throw new InvalidOperationException("The workers did not change any files.");
         // Stage only what the sandbox wrote, never build output or files dropped by validation commands.
-        await RunAsync(worktree, ["add", "--", ..paths], ct);
-        await RunAsync(worktree, ["-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck", "-c", "user.email=agentdeck@localhost",
-            "commit", "--no-gpg-sign", "-m", message], ct);
+        await RunAsync(worktree, ["--literal-pathspecs", "add", "--intent-to-add", "--", ..paths], ct);
+        await RunAsync(worktree, ["--literal-pathspecs", "-c", "core.hooksPath=" + hooks, "-c", "user.name=AgentDeck",
+            "-c", "user.email=agentdeck@localhost", "commit", "--only", "--no-gpg-sign", "-m", message, "--", ..paths], ct);
         return (await RunAsync(worktree, ["log", "-1", "--format=%h %s"], ct)).Trim();
     }
 

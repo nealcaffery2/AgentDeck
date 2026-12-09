@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#141719">
+  <meta name="description" content="Orchestrate Codex, Claude Code, and local Ollama models in one Windows workspace. Explore AgentDeck v0.2.0-preview.1 and download the release.">
+  <title>AgentDeck — Your agents. One deck.</title>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/space-grotesk-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="site.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="shell mast" id="top">
+    <a class="wordmark" href="#top" aria-label="AgentDeck home"><img src="assets/mark.svg" alt="" width="27" height="27">AgentDeck</a>
+    <nav aria-label="Main navigation"><a href="#workflow">Workflow</a><a href="#downloads">Downloads</a><a class="source" href="https://github.com/ToolerPrime/AgentDeck/tree/v0.2.0-preview.1">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main id="main">
+    <section class="shell hero" aria-labelledby="intro">
+      <div class="hero-copy">
+        <h1 id="intro">Your agents.<br><span>One deck.</span></h1>
+        <p>Put Codex, Claude Code, and local Ollama models to work on one objective from your Windows desktop.</p>
+        <a class="primary" href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip"><span class="windows" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Download for Windows</a>
+        <small>Windows 11 x64 <span>/</span> v0.2.0-preview.1</small>
+      </div>
+      <figure class="figure">
+        <div class="stage">
+          <span class="cross tl" aria-hidden="true"></span><span class="cross tr" aria-hidden="true"></span>
+          <span class="cross bl" aria-hidden="true"></span><span class="cross br" aria-hidden="true"></span>
+          <video width="1024" height="836" id="deck-film" poster="assets/deck.webp" muted controls playsinline preload="none" aria-label="Exploded 3D model of three stacked modules labeled Codex, Claude Code, and Ollama"><source src="assets/deck.mp4" type="video/mp4"></video>
+        </div>
+        <figcaption><span>Fig. 1 <b>/</b> Provider stack</span><button id="play" type="button" hidden aria-controls="deck-film"><i aria-hidden="true"></i><span>Play 3D view</span></button></figcaption>
+      </figure>
+    </section>
+    <div class="workflow-band">
+      <section class="shell workflow" id="workflow" aria-labelledby="flow-title">
+        <div class="flow-heading"><h2 id="flow-title">Inside a run<span>.</span></h2><p>Orchestrate turns a text objective into work that agents can share, check, and resume.</p></div>
+        <div class="explorer">
+          <div class="steps">
+            <details open name="stage" data-stage="plan"><summary><span>01</span>Plan the work<i></i></summary>
+              <p>AgentDeck breaks an objective into tasks and records which ones depend on earlier results.</p></details>
+            <details name="stage" data-stage="route"><summary><span>02</span>Route each task<i></i></summary>
+              <p>Independent tasks can run together. If an assigned provider is unavailable, AgentDeck can try another eligible provider.</p></details>
+            <details name="stage" data-stage="review"><summary><span>03</span>Review and resume<i></i></summary>
+              <p>A second eligible provider can review the result. Checkpoints keep completed work when you resume an interrupted objective.</p></details>
+          </div>
+          <div class="diagram" data-stage="plan" role="img" aria-label="Example run. An objective branches into two independent tasks, then their results join for review.">
+            <div class="diagram-label">Example objective <span>Prepare release notes</span></div>
+            <div class="graph" aria-hidden="true">
+              <div class="node start">Objective</div><div class="fork"></div>
+              <div class="pair"><div class="node task">Read changes</div><div class="node task">Check issues</div></div>
+              <div class="fork merge"></div><div class="node end">Review draft</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+    <section id="downloads" class="shell downloads" aria-labelledby="download-title">
+      <div class="flow-heading"><h2 id="download-title">Get the preview<span>.</span></h2><a class="under" href="https://github.com/ToolerPrime/AgentDeck/releases/tag/v0.2.0-preview.1">Release notes <span aria-hidden="true">↗</span></a></div>
+      <div class="package"><div><h3>Windows desktop</h3><p>Extract the ZIP and open <code>AgentDeck.exe</code>. The desktop runtime comes bundled. Install your chosen providers separately.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip" aria-label="Download Windows desktop ZIP">Desktop ZIP <span aria-hidden="true">↓</span></a></div>
+      <div class="package"><div><h3>MCP server</h3><p>Register <code>AgentDeck.Mcp.exe</code> with your client to delegate local jobs through Ollama. Requires the .NET 8 Desktop Runtime.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-MCP-0.2.0-preview.1-win-x64.zip" aria-label="Download MCP server ZIP">MCP ZIP <span aria-hidden="true">↓</span></a></div>
+      <div class="release-meta"><p>Live checks covered local Qwen and Git worktrees. Mixed-provider routing and recovery were tested with simulated providers.</p><a class="under" href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/SHA256SUMS.txt">SHA-256 checksums</a></div>
+    </section>
+  </main>
+  <footer class="shell"><a class="wordmark" href="#top"><img src="assets/mark.svg" alt="" width="22" height="22">AgentDeck</a><a class="under" href="https://github.com/ToolerPrime/AgentDeck/blob/v0.2.0-preview.1/audit/GETTING_STARTED.md">Getting started <span aria-hidden="true">↗</span></a></footer>
+</body>
+</html>

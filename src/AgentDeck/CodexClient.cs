@@ -9,15 +9,38 @@ internal sealed class CodexClient : IDisposable
     private readonly ProviderProcess process;
     private int nextId;
 
+    private static readonly string[] Isolation = ["--disable", "shell_tool", "--disable", "hooks",
+        "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
+        "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install", "-c", "mcp_servers={}"];
+
+    // ponytail: "-c mcp_servers={}" merges instead of clearing ~/.codex/config.toml servers, so each one is switched off by name.
+    // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
+    private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
+
     public CodexClient(string workspace)
     {
         Directory.CreateDirectory(workspace);
+        var off = UserServers.Value.SelectMany(name => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]+$")
+            ? new[] { "-c", $"mcp_servers.{name}.enabled=false" }
+            : throw new InvalidOperationException($"Codex has an MCP server AgentDeck cannot switch off ({name}), so AgentDeck did not start it."));
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", "--disable", "shell_tool", "--disable", "hooks",
-             "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
-             "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install",
-             "-c", "mcp_servers={}", "-c", "web_search='disabled'", "-c", "model_provider='openai'",
-             "-c", "force_login_method='chatgpt'"]);
+            ["app-server", "--listen", "stdio://", .. Isolation, "-c", BrowserTool.CodexConfig, .. off,
+             "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+    }
+
+    internal static string[] ListUserServers()
+    {
+        var exe = ToolPath.Find("codex") ?? throw new InvalidOperationException("Codex CLI was not found.");
+        var start = new System.Diagnostics.ProcessStartInfo(exe) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in (string[])["mcp", "list", "--json", .. Isolation])
+            start.ArgumentList.Add(arg);
+        using var cli = System.Diagnostics.Process.Start(start)!;
+        _ = cli.StandardError.ReadToEndAsync();
+        var output = cli.StandardOutput.ReadToEndAsync();
+        if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
+            throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
+        using var list = JsonDocument.Parse(output.Result);
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)
@@ -31,11 +54,12 @@ internal sealed class CodexClient : IDisposable
         return account.Str("planType") ?? "ChatGPT";
     }
 
-    public async Task<(bool CanRun, string Display)> GetLimitsAsync(CancellationToken ct)
+    public async Task<(bool CanRun, string Display, LimitWindow[] Windows)> GetLimitsAsync(CancellationToken ct)
     {
         var result = await RequestAsync("account/rateLimits/read", new { }, ct);
         var windows = result.Get("rateLimits");
         var percentages = new List<string>();
+        var parsed = new List<LimitWindow>();
         var exhausted = false;
         foreach (var name in new[] { "primary", "secondary" })
         {
@@ -45,12 +69,14 @@ internal sealed class CodexClient : IDisposable
                 var percent = used.GetDouble();
                 exhausted |= percent >= 100;
                 percentages.Add($"{percent:0.#}% used ({window.Int("windowDurationMins")?.ToString() ?? "?"} min window)");
+                parsed.Add(new LimitWindow(LimitWindow.Name(window.Int("windowDurationMins")), percent,
+                    window.Get("resetsAt") is { ValueKind: JsonValueKind.Number } at ? LimitWindow.FromUnix(at.GetDouble()) : null));
             }
         }
         var canRun = percentages.Count > 0 && !exhausted && !windows.Get("credits").True("hasCredits");
         if (!canRun)
             percentages.Add("Subscription-only runs paused (limits unavailable, exhausted, or paid credits present).");
-        return (canRun, string.Join(" · ", percentages));
+        return (canRun, string.Join(" · ", percentages), parsed.ToArray());
     }
 
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,

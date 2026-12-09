@@ -1,10 +1,12 @@
 # AgentDeck
 
-AgentDeck 0.1.1 is a Windows 11 x64 preview of a unified development workspace. It connects the installed Codex app-server and Ollama service to a WPF conversation and supports a bounded senior-to-local handoff. Claude Code is a second senior adapter and starts paused.
+AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It supports resumable multi-provider text objectives and Qwen-powered edits in isolated Git worktrees.
+
+Open [the preview release site](site/index.html) locally for the illustrated workflow and version-specific downloads. The static site includes its font, 3D film, and poster and needs no build step.
 
 ## Open the app
 
-Double-click **AgentDeck** on the Windows desktop. The shortcut points to the self-contained executable under `artifacts/desktop/0.1.1-self-contained`. Keep the published folder together. AgentDeck uses the Windows SQLite library and stores its database, attachment copies, and activity logs under the current user's local application data directory. Codex, Claude Code, Ollama, and Git are separate installations.
+Download the Windows x64 desktop ZIP from [GitHub Releases](https://github.com/ToolerPrime/AgentDeck/releases), extract it, and open `AgentDeck.exe`. Keep the extracted folder together. If you installed from source, use the **AgentDeck** desktop shortcut. AgentDeck uses the Windows SQLite library and stores its database, attachment copies, and activity logs under the current user's local application data directory. Codex, Claude Code, Ollama, and Git are separate installations.
 
 To republish from a checkout with the .NET 8 SDK, run:
 
@@ -20,9 +22,15 @@ To republish from a checkout with the .NET 8 SDK, run:
 4. Open **Skills** to search installed capabilities and select up to three portable instruction-only skills. Project and provider-specific capabilities are listed with their compatibility. Plugin and MCP entries are inventory only.
 5. Enter a prompt and select **Run task**. Enable **Ask a senior agent to delegate to Ollama** to ask the selected senior agent for a structured handoff. The worker reports in the same conversation. Exact-response validation is available for literal-answer tasks. General handoffs carry criteria for human review.
 
-**Project tools** can show Git status, the latest commit, and staged and unstaged diffs. Creating a worktree requires approval. The app checks out a new branch from the selected local branch and can open it as a separate project. Model requests use the app's provider workspace and the content explicitly supplied in the conversation. Ordinary runs return proposals as text. To let local workers apply a change, set a project folder at a Git repository root, optionally save a validation command such as `dotnet test` in **Project tools**, and check **Let local workers edit files in a new Git worktree**. The senior agent plans up to eight dependent tasks, a tool-capable Ollama model edits files only inside a new worktree, and a review card shows the diff with **Keep** or **Discard**. Your checkout is never changed. Workers cannot touch hidden folders, credential files, or build definitions.
+For a multi-step text objective, choose **Orchestrate**. AgentDeck plans a dependency graph, routes independent work to eligible providers, and requests independent review of the result when another provider is available. Follow task and provider status in **Execution**. Use **Cancel** to stop and **Resume objective** to continue a saved run. See [Getting started](audit/GETTING_STARTED.md) for setup and verification.
+
+**Project tools** shows Git status and diffs and lets you configure a validation command. **Build** asks for approval before local workers edit an isolated worktree and presents the diff for review. An eligible tool-capable Ollama model can plan and execute the edit when cloud providers are paused. **Full** can keep changes on the worktree branch after the configured validation passes. Use an approved validation command for trusted projects because it can execute project code.
 
 ## Use AgentDeck from Claude Code or Codex
+
+Local runs automatically retrieve up to three relevant compact skills from `%USERPROFILE%/LocalAI/skills`. The 25-skill library is shared with the isolated local Claude and Codex homes. The loader checks approved file hashes, bounds the added context, ignores attached source when choosing skills, and leaves ordinary runs available if the catalog is missing or invalid. The execution monitor and MCP result footer report the selected skill names. This adds instructions at inference time; it does not train model weights or grant tools and permissions.
+
+The local Qwen 9B model remains the everyday default. Additional installed quantizations are available as `qwen36-coding-q3`, `qwen38-reasoning-iq3`, and `gemma4-creative-q6`. Their 4K default contexts are conservative; AgentDeck uses its own bounded context settings for worker calls. Model weights, runtime overhead and context cache all consume memory. The isolated Local AI Agents launcher uses the tested `qwen9b-agent` 64K profile.
 
 `src/AgentDeck.Mcp` is a stdio MCP server that lets either CLI hand a bounded job to a local Ollama model from any project. It exposes `delegate_local` (task text plus up to six screened text files under a project root) and `list_local_models`. One local job runs at a time, and results are marked unverified.
 

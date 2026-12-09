@@ -13,7 +13,7 @@ public partial class MainWindow
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
     private List<WorkPlan> plans = [];
-    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full"];
+    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full", "Orchestrate"];
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
@@ -55,12 +55,14 @@ public partial class MainWindow
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : "Ollama · Checking local service";
         var results = await Task.WhenAll(CheckCodex(snapshot), CheckClaude(snapshot));
         LocalModel[] models = [];
+        string? resident = null;
         try
         {
             if (!snapshot.LocalPaused)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
                 models = await OllamaClient.DiscoverAsync(timeout.Token);
+                resident = await OllamaClient.ResidentStatusAsync(timeout.Token);
             }
         }
         catch (Exception) { /* Health display reports unavailability. */ }
@@ -70,7 +72,10 @@ public partial class MainWindow
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
-            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)";
+            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
+                (resident is null ? "" : $"\n{resident}");
+        localModelCount = models.Length;
+        RenderUsage();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
@@ -85,6 +90,7 @@ public partial class MainWindow
             using var codex = new CodexClient(Workspace);
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
+            codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
             return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
         }
         catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
@@ -112,12 +118,14 @@ public partial class MainWindow
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         var images = draft.Where(x => x.IsImage).ToArray();
         var mode = RunMode.SelectedItem as string ?? "Ask";
+        var orchestrate = mode == "Orchestrate";
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
+        var agent = ActiveAgent;
         (Agent Agent, LocalModel? Model) route;
         string context;
         try
@@ -128,11 +136,27 @@ public partial class MainWindow
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
             var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
             context = BuildContext(prompt, draft);
+            freshContext = false;
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
-            route = Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            if (orchestrate)
+            {
+                if (images.Length > 0 || context.Length > 20000)
+                    throw new InvalidOperationException("Orchestrate uses text only and supports up to 20,000 context characters.");
+                await RunObjectiveAsync(project, context);
+                return;
+            }
+            if (agent is not null)
+            {
+                route = AgentRoute(agent, worktreeRun || planOnly, ref delegated);
+                ClaudeClient.Model.Value = ClaudeModel(agent);
+                context = AgentPrelude(agent) + context;
+            }
+            else route = worktreeRun || planOnly
+                ? Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now)
+                : Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
             if (planOnly)
@@ -172,7 +196,8 @@ public partial class MainWindow
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
-                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment, cancellation.Token);
+                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment,
+                    cancellation.Token, route.Agent == Agent.Ollama ? route.Model : null);
                 AddPlanCard(prompt, tasks);
                 status = "Plan ready for review";
             }
@@ -215,19 +240,24 @@ public partial class MainWindow
         void ShowEvent(RunEvent item)
         {
             var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
+            if (agent is not null) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
                 ExecutionStatus.Text = item.Stage;
+                ThinkingLabel.Text = item.Stage;
                 if (!item.Final)
+                {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
+                    Motion.Enter(Conversation.Children[^1]);
+                }
                 return;
             }
             if (streaming is null) return;
-            streaming.Text = item.Output;
-            ConversationScroll.ScrollToEnd();
+            Type(streaming, item.Output);
             if (!item.Final) return;
             entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
+            if (agent is not null) Remember(agent, item.Output);
             store.Save($"entries:{run.Project}", entries);
             streaming = null;
         }
@@ -239,7 +269,8 @@ public partial class MainWindow
         var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · Worktree {worktree}");
         var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
-        var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show, RecordAssignment, ct);
+        var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show,
+            RecordAssignment, ct, route.Agent == Agent.Ollama ? route.Model : null);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
         plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, PickSenior, Workspace);
@@ -272,7 +303,8 @@ public partial class MainWindow
         var mode = RunMode.SelectedItem as string ?? "Ask";
         RunModeHint.Text = mode switch
         {
-            "Plan" => "Senior plans tasks for your approval",
+            "Orchestrate" => "Agents plan, delegate and review a text objective",
+            "Plan" => "Plan tasks for your approval",
             "Build" => "Workers edit a worktree, you review",
             "Full" => "Workers edit, kept if validation passes",
             _ => "Answers only, no edits"
@@ -366,10 +398,33 @@ public partial class MainWindow
         ConversationScroll.ScrollToEnd();
     }
 
+    // Lets any agent stop and ask; AgentDeck renders the block as a question card.
+    internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options. The user may also write their own answer. Do not ask when a sensible default exists.";
+
+    internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
+    internal const string TasksFormat = "For work with three or more steps, include a checklist block and keep it current:\n```tasks\n[{\"text\": \"Short imperative step\", \"status\": \"done\"}, {\"text\": \"...\", \"status\": \"active\"}, {\"text\": \"...\", \"status\": \"pending\"}]\n```";
+
+    private bool freshContext;
+
+    private void AnswerQuestion(string question, string answer, bool fresh)
+    {
+        if (activeRun is not null)
+        {
+            ComposerStatus.Text = "Wait for the current run to finish, then answer.";
+            return;
+        }
+        Prompt.Text = $"Answer to your question \"{question}\": {answer}";
+        freshContext = fresh;
+        Submit(this, new RoutedEventArgs());
+    }
+
     private string BuildContext(string prompt, List<Attachment> attachments)
     {
         var context = new StringBuilder("Use the supplied context. If a file operation is requested, explain what to change and return the proposed content.\n");
-        foreach (var entry in entries.TakeLast(4))
+        context.AppendLine(QuestionFormat);
+        context.AppendLine(AdminFormat);
+        context.AppendLine(TasksFormat);
+        foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;
             context.AppendLine($"{entry.Author}: {entry.Text[..Math.Min(900, entry.Text.Length)]}");
@@ -395,7 +450,19 @@ public partial class MainWindow
         ProjectsList.IsEnabled = !busy;
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
+        ResumeButton.IsEnabled = !busy;
+        thinkingClock?.Stop();
+        ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (!busy)
+            return;
+        var start = DateTime.Now;
+        ThinkingLabel.Text = "Thinking";
+        ThinkingTime.Text = "0s";
+        thinkingClock = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(1), System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) => ThinkingTime.Text = $"{(int)(DateTime.Now - start).TotalSeconds}s", Dispatcher);
     }
+
+    private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
     private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();
 
@@ -425,6 +492,7 @@ public partial class MainWindow
             var tokens = counted.Length == 0 ? "unreported" : $"{counted.Sum(x => (long)x.Input!.Value):N0} / {counted.Sum(x => (long)x.Output!.Value):N0}";
             return $"{agent} · {recent.Count(x => x.Succeeded)}/{recent.Length} complete · {tokens}";
         })) + McpUsage(cutoff);
+        RenderUsage();
     }
 
     private string McpUsage(DateTimeOffset cutoff)
