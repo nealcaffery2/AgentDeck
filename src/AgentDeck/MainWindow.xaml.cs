@@ -300,6 +300,14 @@ public partial class MainWindow : Window
         ConversationScroll.ScrollToEnd();
     }
 
+    // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
+    private static void ShowWhenText(TextBox content)
+    {
+        var card = (Panel)content.Parent;
+        var empty = content.Text.Length == 0 && card.Children.Count == 2 && ((Panel)card.Children[1]).Children.Count == 0;
+        ((UIElement)((FrameworkElement)card.Parent).Parent).Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
@@ -308,7 +316,7 @@ public partial class MainWindow : Window
         if (!mine)
             row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
-        var content = new TextBox { Text = entry.Text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
+        var content = new TextBox { Text = TextSafety.Answer(entry.Text), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, 24);
         card.Children.Add(content);
@@ -320,6 +328,7 @@ public partial class MainWindow : Window
             Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
         Conversation.Children.Add(row);
+        ShowWhenText(content);
         return content;
     }
 

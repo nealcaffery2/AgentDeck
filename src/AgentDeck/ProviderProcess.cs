@@ -90,4 +90,14 @@ internal static partial class TextSafety
     private static partial System.Text.RegularExpressions.Regex Secrets();
 
     public static string Clean(string text) => Secrets().Replace(text, "[redacted]");
+
+    // Reasoning models wrap their scratch work in <think>…</think> (the opening tag is sometimes missing). Show only the answer.
+    public static string Answer(string text)
+    {
+        var end = text.LastIndexOf("</think>", StringComparison.OrdinalIgnoreCase);
+        if (end >= 0)
+            return text[(end + "</think>".Length)..].Trim();
+        var start = text.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+        return start >= 0 ? text[..start].Trim() : text;
+    }
 }

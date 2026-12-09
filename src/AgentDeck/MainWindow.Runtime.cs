@@ -236,12 +236,14 @@ public partial class MainWindow
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
                 ExecutionStatus.Text = item.Stage;
+                ThinkingLabel.Text = item.Stage;
                 if (!item.Final)
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
                 return;
             }
             if (streaming is null) return;
-            streaming.Text = item.Output;
+            streaming.Text = TextSafety.Answer(item.Output);
+            ShowWhenText(streaming);
             ConversationScroll.ScrollToEnd();
             if (!item.Final) return;
             entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
@@ -415,7 +417,18 @@ public partial class MainWindow
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
         ResumeButton.IsEnabled = !busy;
+        thinkingClock?.Stop();
+        ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (!busy)
+            return;
+        var start = DateTime.Now;
+        ThinkingLabel.Text = "Thinking";
+        ThinkingTime.Text = "0s";
+        thinkingClock = new System.Windows.Threading.DispatcherTimer(TimeSpan.FromSeconds(1), System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) => ThinkingTime.Text = $"{(int)(DateTime.Now - start).TotalSeconds}s", Dispatcher);
     }
+
+    private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
     private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();
 

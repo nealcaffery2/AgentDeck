@@ -83,6 +83,11 @@ internal static class WorkspaceUiChecks
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));
         root.UpdateLayout();
+        window.GetType().GetMethod("SetBusy", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [true]);
+        ((TextBlock)window.FindName("ThinkingLabel")).Text = "Running a command";
+        ((TextBlock)window.FindName("ThinkingTime")).Text = "19s";
+        root.UpdateLayout();
+        Require(((FrameworkElement)window.FindName("ThinkingRow")).Visibility == Visibility.Visible, "Thinking indicator shows while an agent works");
         Require(panel.ActualWidth <= 380 && panel.ActualHeight > 600, "Settings panel docks to the right edge");
         if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)
         {
@@ -117,6 +122,8 @@ internal static class WorkspaceUiChecks
             using var file = File.Create(Path.ChangeExtension(dropPng, ".drop.png"));
             encoder.Save(file);
         }
+        Require(TextSafety.Answer("noise " + "Okay, the user said test... </think> Got it!") == "Got it!" && TextSafety.Answer("<think>still going") == ""
+            && TextSafety.Answer("Plain answer") == "Plain answer", "Ollama reasoning is hidden, only the answer shows");
         BrowserTool.Enabled = true;
         using (var config = System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig))
             Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
