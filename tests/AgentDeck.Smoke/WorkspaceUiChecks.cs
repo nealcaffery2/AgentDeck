@@ -38,6 +38,12 @@ internal static class WorkspaceUiChecks
         foreach (var (key, color) in expected)
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
+        Require(MainWindow.ReplyWordEnd("Hello there", 0) == 0 &&
+            MainWindow.ReplyWordEnd("Hello there", 1) == 6 &&
+            MainWindow.ReplyWordEnd("Hello there", 11) == 11 &&
+            MainWindow.ReplyWordEnd("", 0) == 0 &&
+            MainWindow.ReplyWordEnd("abcdefghijklmnop", 1) == 9,
+            "Reply typing handles a zero-character first frame and keeps word snapping bounded");
         var root = (FrameworkElement)window.Content;
         foreach (var width in new[] { 960d, 1320d })
         {

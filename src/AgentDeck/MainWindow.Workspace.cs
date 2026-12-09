@@ -649,8 +649,7 @@ public partial class MainWindow
             reveal.Shown = Math.Min(reveal.Target.Length, reveal.Shown + Math.Max(70, gap * 5) * dt);
             var whole = (int)reveal.Shown;
             var finished = whole >= reveal.Target.Length;
-            if (!finished)
-                while (whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
+            whole = ReplyWordEnd(reveal.Target, whole);
             var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 33;
             if (whole != reveal.Drawn && (due || finished))
             {
@@ -664,6 +663,14 @@ public partial class MainWindow
         }
         if (painted) FollowEnd();
         if (typing.Count == 0) { CompositionTarget.Rendering -= TypeTick; tickOn = false; }
+    }
+
+    internal static int ReplyWordEnd(string text, int shown)
+    {
+        var end = shown;
+        while (end > 0 && end < text.Length && end - shown < 8 && !char.IsWhiteSpace(text[end - 1]))
+            end++;
+        return end;
     }
 
     // Keep following new output only while the reader is already at the bottom.
