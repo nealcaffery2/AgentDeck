@@ -10,6 +10,24 @@
           <Button Style="{StaticResource QuietButton}" Content="Projects" Click="ToggleProjects"/>
           <Button Style="{StaticResource QuietButton}" Content="Monitor" Click="ToggleMonitor"/>
           <Button x:Name="SkillsButton" Style="{StaticResource QuietButton}" Content="Skills" Click="ShowSkills"/>
+          <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits"/>
+          <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
+                 StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
+            <Border Width="380" Margin="0,0,12,16" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,16">
+              <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="6" Direction="270" Opacity="0.45" Color="Black"/></Border.Effect>
+              <StackPanel>
+                <DockPanel Margin="0,0,0,16">
+                  <Button x:Name="UsageRefresh" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="8,4" Content="Refresh" Click="RefreshHealth" ToolTip="Read Codex limits and local models again"/>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Plan usage limits" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="UsageUpdated" Foreground="{StaticResource Muted}" FontSize="12" Margin="0,2,0,0"/>
+                  </StackPanel>
+                </DockPanel>
+                <StackPanel x:Name="UsageRows"/>
+                <TextBlock Text="Requests and tokens cover the last 7 days of AgentDeck runs." Foreground="{StaticResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,16,0,0"/>
+              </StackPanel>
+            </Border>
+          </Popup>
           <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

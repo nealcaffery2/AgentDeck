@@ -74,6 +74,8 @@ public partial class MainWindow
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
             ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
                 (resident is null ? "" : $"\n{resident}");
+        localModelCount = models.Length;
+        RenderUsage();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
@@ -88,6 +90,7 @@ public partial class MainWindow
             using var codex = new CodexClient(Workspace);
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
+            codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
             return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
         }
         catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
@@ -442,6 +445,7 @@ public partial class MainWindow
             var tokens = counted.Length == 0 ? "unreported" : $"{counted.Sum(x => (long)x.Input!.Value):N0} / {counted.Sum(x => (long)x.Output!.Value):N0}";
             return $"{agent} · {recent.Count(x => x.Succeeded)}/{recent.Length} complete · {tokens}";
         })) + McpUsage(cutoff);
+        RenderUsage();
     }
 
     private string McpUsage(DateTimeOffset cutoff)

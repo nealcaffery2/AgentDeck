@@ -31,11 +31,12 @@ internal sealed class CodexClient : IDisposable
         return account.Str("planType") ?? "ChatGPT";
     }
 
-    public async Task<(bool CanRun, string Display)> GetLimitsAsync(CancellationToken ct)
+    public async Task<(bool CanRun, string Display, LimitWindow[] Windows)> GetLimitsAsync(CancellationToken ct)
     {
         var result = await RequestAsync("account/rateLimits/read", new { }, ct);
         var windows = result.Get("rateLimits");
         var percentages = new List<string>();
+        var parsed = new List<LimitWindow>();
         var exhausted = false;
         foreach (var name in new[] { "primary", "secondary" })
         {
@@ -45,12 +46,14 @@ internal sealed class CodexClient : IDisposable
                 var percent = used.GetDouble();
                 exhausted |= percent >= 100;
                 percentages.Add($"{percent:0.#}% used ({window.Int("windowDurationMins")?.ToString() ?? "?"} min window)");
+                parsed.Add(new LimitWindow(LimitWindow.Name(window.Int("windowDurationMins")), percent,
+                    window.Get("resetsAt") is { ValueKind: JsonValueKind.Number } at ? LimitWindow.FromUnix(at.GetDouble()) : null));
             }
         }
         var canRun = percentages.Count > 0 && !exhausted && !windows.Get("credits").True("hasCredits");
         if (!canRun)
             percentages.Add("Subscription-only runs paused (limits unavailable, exhausted, or paid credits present).");
-        return (canRun, string.Join(" · ", percentages));
+        return (canRun, string.Join(" · ", percentages), parsed.ToArray());
     }
 
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
