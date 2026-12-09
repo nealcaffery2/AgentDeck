@@ -233,7 +233,7 @@ public partial class MainWindow
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
-                if (agent?.Thinker == "Hermes" && !strict && !needs.Vision && !needs.Connector)
+                if (agent?.Thinker == "Hermes" && !strict && HermesClient.Supports(needs))
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -244,7 +244,7 @@ public partial class MainWindow
                     var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
                     if ((agent is null && !delegated) || needs.Tools || needs.Vision || strict) route = eligible.Choice;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
-                    if (!strict && !needs.Vision && !needs.Connector && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && agent?.Thinker is null or "Auto" && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
+                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && agent?.Thinker is null or "Auto" && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }

@@ -8,6 +8,7 @@ namespace AgentDeck;
 internal sealed record HermesOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = "http://127.0.0.1:11434/v1", string? Secret = null, bool Auto = true);
 internal static class HermesClient
 {
+    internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop && needs.Target != ToolTarget.PersonalBrowser;
     internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py"));
     internal static void Validate(HermesOptions options)
     {
