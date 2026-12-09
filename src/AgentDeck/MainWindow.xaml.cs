@@ -172,12 +172,21 @@ public partial class MainWindow : Window
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
             return;
+        DropOverlay.Visibility = Visibility.Visible;
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
     }
 
+    private void DragLeft(object sender, DragEventArgs e)
+    {
+        var point = e.GetPosition(this);
+        if (point.X <= 0 || point.Y <= 0 || point.X >= ActualWidth || point.Y >= ActualHeight)
+            DropOverlay.Visibility = Visibility.Collapsed;
+    }
+
     private void DropAttachment(object sender, DragEventArgs e)
     {
+        DropOverlay.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             return;
         ImportFiles(paths);
@@ -233,10 +242,11 @@ public partial class MainWindow : Window
         DraftAttachments.Children.Clear();
         foreach (var attachment in draft)
         {
-            DraftAttachments.Children.Add(AttachmentButton(attachment));
-            var remove = new Button { Content = "×", ToolTip = $"Remove {attachment.Name}", Padding = new Thickness(6, 2, 6, 2) };
+            var remove = new Button { Content = "×", ToolTip = $"Remove {attachment.Name}", Style = (Style)FindResource("RemoveBadge"),
+                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, -2, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(remove, $"Remove {attachment.Name}");
             remove.Click += (_, _) => { draft.Remove(attachment); RefreshDraft(); };
-            DraftAttachments.Children.Add(remove);
+            DraftAttachments.Children.Add(new Grid { Children = { AttachmentButton(attachment), remove } });
         }
     }
 

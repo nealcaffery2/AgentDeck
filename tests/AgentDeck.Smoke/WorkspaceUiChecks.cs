@@ -96,9 +96,30 @@ internal static class WorkspaceUiChecks
         using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
             panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
         Require(panel.Visibility == Visibility.Collapsed, "Escape closes the settings panel");
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        ((List<Attachment>)typeof(MainWindow).GetField("draft", flags)!.GetValue(window)!).Add(new("Screenshot 2026-12-06 173645.png", "C:/x/s.png", 90_000, 1027, 725));
+        typeof(MainWindow).GetMethod("RefreshDraft", flags)!.Invoke(window, null);
+        Require(((WrapPanel)window.FindName("DraftAttachments")).Children[0] is Grid { Children.Count: 2 }, "Remove badge sits on the attachment card");
+        ((FrameworkElement)window.FindName("DropOverlay")).Visibility = Visibility.Visible;
+        if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } dropPng)
+        {
+            root.Measure(new Size(1320, 820));
+            root.Arrange(new Rect(0, 0, 1320, 820));
+            root.UpdateLayout();
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1320, 820, 96, 96, PixelFormats.Pbgra32);
+            var backdrop = new DrawingVisual();
+            using (var dc = backdrop.RenderOpen())
+                dc.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, new Rect(0, 0, 1320, 820));
+            bitmap.Render(backdrop);
+            bitmap.Render(root);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.ChangeExtension(dropPng, ".drop.png"));
+            encoder.Save(file);
+        }
         BrowserTool.Enabled = true;
         using (var config = System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig))
-            Require(config.RootElement.GetProperty("mcpServers").GetProperty("chrome").GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
+            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
         Require(BrowserTool.CodexConfig.Contains("--autoConnect"), "Codex gets the auto-connect Chrome server");
         BrowserTool.Enabled = false;
         window.Close();
