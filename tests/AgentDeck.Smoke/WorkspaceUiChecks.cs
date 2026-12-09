@@ -200,6 +200,12 @@ internal static class WorkspaceUiChecks
         window.ToggleMonitor(window, new RoutedEventArgs());
         window.ShowTool("Browser", false);
         Require(ReferenceEquals(window.BrowserWeb, web) && web!.Visibility == Visibility.Visible, "Browser control is kept across tab switches and hiding the workspace");
+        // Title bar: File, Edit, View and Help sit in the right-hand cluster with Alt access keys; only the logo and name stay left.
+        var heads = (StackPanel)window.FindName("MenuHeads");
+        var cluster = (StackPanel)heads.Parent;
+        Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
+            && heads.Children.OfType<Button>().Select(b => (string)b.Content).SequenceEqual(["_File", "_Edit", "_View", "_Help"]),
+            "File, Edit, View and Help live in the right cluster next to Projects and Monitor, with Alt keys");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];

@@ -7,6 +7,13 @@
     <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="24,12">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <StackPanel x:Name="MenuHeads" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+            <Button Style="{StaticResource MenuHead}" Tag="File" Content="_File" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="Edit" Content="_Edit" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="View" Content="_View" Click="OpenMenu"/>
+            <Button Style="{StaticResource MenuHead}" Tag="Help" Content="_Help" Click="OpenMenu"/>
+          </StackPanel>
+          <Border Width="1" Margin="0,8,10,8" Background="{StaticResource Line}"/>
           <Button Style="{StaticResource QuietButton}" Content="Projects" Click="ToggleProjects"/>
           <Button Style="{StaticResource QuietButton}" Content="Monitor" Click="ToggleMonitor"/>
           <Button x:Name="SkillsButton" Style="{StaticResource QuietButton}" Content="Skills" Click="ShowSkills"/>
@@ -33,12 +40,6 @@
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="24" Height="24"><Path Data="M 12,2 L 22,12 12,22 2,12 Z M 12,7 L 17,12 12,17 7,12 Z" Stroke="{StaticResource Mint}" StrokeThickness="1.5"/></Canvas></Viewbox>
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
-          <StackPanel Orientation="Horizontal" Margin="20,0,0,0" VerticalAlignment="Center">
-            <Button Style="{StaticResource MenuHead}" Tag="File" Content="File" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="Edit" Content="Edit" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="View" Content="View" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="Help" Content="Help" Click="OpenMenu"/>
-          </StackPanel>
         </StackPanel>
       </DockPanel>
     </Border>
