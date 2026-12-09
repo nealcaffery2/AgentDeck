@@ -8,6 +8,7 @@
     <SolidColorBrush x:Key="Text" Color="#E7EFEC"/>
     <SolidColorBrush x:Key="Muted" Color="#A6B5B1"/>
     <SolidColorBrush x:Key="Mint" Color="#91E6BC"/>
+    <SolidColorBrush x:Key="Blue" Color="#4F8DFF"/>
     <Style TargetType="Window">
       <Setter Property="Background" Value="{StaticResource Canvas}"/>
       <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -276,6 +277,31 @@
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value></Setter>
+    </Style>
+    <!-- On/off switch for routines and settings: a pill track with a sliding knob. -->
+    <Style x:Key="Toggle" TargetType="CheckBox">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="{StaticResource Line}" BorderThickness="2" BorderBrush="Transparent">
+              <Border x:Name="Knob" Width="16" Height="16" CornerRadius="8" Background="{StaticResource Text}" HorizontalAlignment="Left" Margin="1,0,0,0"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Track" Property="Background" Value="{StaticResource Blue}"/>
+                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+                <Setter TargetName="Knob" Property="Margin" Value="0,0,1,0"/>
+                <Setter TargetName="Knob" Property="Background" Value="White"/>
+              </Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource Mint}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
     <Style x:Key="HideWhenEmpty" TargetType="TextBlock">
       <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>

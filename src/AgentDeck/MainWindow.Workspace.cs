@@ -399,11 +399,15 @@ public partial class MainWindow
     {
         string Arg(string key) => args[key]?.GetValue<string>() ?? throw new InvalidOperationException($"{key} is required.");
         int Num(string key, int fallback, int max) => Math.Clamp(args[key]?.GetValue<int>() ?? fallback, 1, max);
+        AgentActivity.Report(name.StartsWith("browser") ? ActivityKind.Browser : ActivityKind.Command,
+            args["command"]?.ToString() ?? args["url"]?.ToString() ?? name);
         switch (name)
         {
             case "terminal_run":
             {
                 var command = Arg("command");
+                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan")
+                    Notify(NotifyEvent.Calling, "An agent wants to run a command");
                 if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan" &&
                     MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)

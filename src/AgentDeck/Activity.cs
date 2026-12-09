@@ -1,0 +1,69 @@
+using System.Text.Json;
+
+namespace AgentDeck;
+
+// What an agent touched during a run: connectors, commands, files, skills. Clients report; the window shows it
+// as one quiet line in the chat ("Used AgentMail, ran 2 commands") and in the right panel's Outputs and Connectors.
+internal enum ActivityKind { Connector, Command, File, Skill, Browser }
+
+internal sealed record ActivityItem(ActivityKind Kind, string Detail, DateTimeOffset Time);
+
+internal static class AgentActivity
+{
+    public static event Action<ActivityItem>? Used;
+
+    public static void Report(ActivityKind kind, string detail) =>
+        Used?.Invoke(new ActivityItem(kind, detail.Length > 300 ? detail[..300] : detail, DateTimeOffset.Now));
+
+    // Codex app-server item/completed payloads.
+    public static void FromCodex(JsonElement item)
+    {
+        switch (item.Str("type"))
+        {
+            case "mcpToolCall" when item.Str("server") is { } server:
+                Report(server == DeckTools.Server ? ActivityKind.Command : ActivityKind.Connector, server == DeckTools.Server ? item.Str("tool") ?? server : server);
+                break;
+            case "commandExecution" when item.Str("command") is { } command:
+                Report(ActivityKind.Command, command);
+                break;
+            case "fileChange" when item.Get("changes") is { ValueKind: JsonValueKind.Array } changes:
+                foreach (var change in changes.EnumerateArray())
+                    if (change.Str("path") is { } path) Report(ActivityKind.File, path);
+                break;
+        }
+    }
+
+    // Claude stream-json assistant messages: tool_use blocks named mcp__<server>__<tool>.
+    public static void FromClaude(JsonElement message)
+    {
+        if (message.Str("type") != "assistant" || message.Get("message").Get("content") is not { ValueKind: JsonValueKind.Array } blocks) return;
+        foreach (var block in blocks.EnumerateArray())
+        {
+            if (block.Str("type") != "tool_use" || block.Str("name") is not { } name || !name.StartsWith("mcp__")) continue;
+            var server = name.Split("__")[1];
+            if (server == DeckTools.Server || server == BrowserTool.Server) continue; // AgentDeck reports its own tools when they run
+            Report(ActivityKind.Connector, server);
+        }
+    }
+
+    public static string Summary(IReadOnlyCollection<ActivityItem> items)
+    {
+        if (items.Count == 0) return "";
+        var parts = new List<string>();
+        var connectors = items.Where(i => i.Kind == ActivityKind.Connector).Select(i => Connectors.NameOf(i.Detail)).Distinct().ToList();
+        if (connectors.Count > 0) parts.Add("used " + string.Join(", ", connectors));
+        var skills = items.Where(i => i.Kind == ActivityKind.Skill).Select(i => i.Detail).Distinct().ToList();
+        if (skills.Count > 0) parts.Add("followed " + string.Join(", ", skills));
+        void Count(ActivityKind kind, string verb, string one, string many)
+        {
+            var n = items.Count(i => i.Kind == kind);
+            if (n > 0) parts.Add($"{verb} {n} {(n == 1 ? one : many)}");
+        }
+        Count(ActivityKind.Command, "ran", "command", "commands");
+        Count(ActivityKind.Browser, "browsed", "page", "pages");
+        var files = items.Where(i => i.Kind == ActivityKind.File).Select(i => i.Detail).Distinct().Count();
+        if (files > 0) parts.Add($"changed {files} {(files == 1 ? "file" : "files")}");
+        var text = string.Join(", ", parts);
+        return char.ToUpperInvariant(text[0]) + text[1..];
+    }
+}

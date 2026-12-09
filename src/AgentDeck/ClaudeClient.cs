@@ -40,6 +40,7 @@ internal static class ClaudeClient
             var message = document.RootElement;
             if (message.Str("type") == "stream_event" && message.Get("event").Get("delta").Str("text") is string chunk)
                 delta(chunk);
+            AgentActivity.FromClaude(message);
             if (message.Str("type") == "rate_limit_event")
                 RecordLimit(message.Get("rate_limit_info"));
             if (message.Str("type") != "result")

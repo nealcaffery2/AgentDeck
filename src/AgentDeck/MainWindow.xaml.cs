@@ -29,12 +29,16 @@ public partial class MainWindow : Window
         InitializeComponent();
         InitWorkspace();
         LoadConnectors();
+        InitChat();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
         LoadAgents();
         ProjectsList.ItemsSource = projects;
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
+        InitOverview();
+        LoadNotify();
+        RefreshSidebar();
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -49,6 +53,9 @@ public partial class MainWindow : Window
         if (ProjectsList.SelectedItem is not Project selected)
             return;
         project = selected;
+        if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
+        if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)
+            AgentPick.SelectedItem = member.Name;
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
@@ -65,6 +72,8 @@ public partial class MainWindow : Window
         Prompt.Clear();
         RefreshDraft();
         RefreshTool();
+        if (entries.Count == 0 && Goal is null) AskGoal();
+        _ = RefreshEnvironmentAsync();
     }
 
     private void AddProject(object sender, RoutedEventArgs e)
@@ -77,6 +86,7 @@ public partial class MainWindow : Window
         if (added is null)
         {
             added = new Project(Guid.NewGuid().ToString("N"), Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar)), root, "General");
+            added = added with { Agents = SuggestAgents(added) is { Length: > 0 } fit ? fit : null };
             projects.Add(added);
             store.Save("projects", projects);
             ProjectsList.Items.Refresh();
@@ -114,6 +124,7 @@ public partial class MainWindow : Window
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
         var llm = LlmSettings(out var applyLlm);
         Section(body, "LLMs", [codex, claude, credits, local, browser, .. llm]);
+        Section(body, "Notifications", NotifySettingsUi(out var readNotify));
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
@@ -143,6 +154,8 @@ public partial class MainWindow : Window
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
             settings = applyLlm(settings);
+            notify = readNotify();
+            store.Save("notify", notify);
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
             CloseSettings(this, new RoutedEventArgs());
@@ -243,6 +256,11 @@ public partial class MainWindow : Window
 
     private void PromptKeyDown(object sender, KeyEventArgs e)
     {
+        if (SuggestKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && Clipboard.ContainsImage())
         {
             e.Handled = true;
@@ -466,6 +484,7 @@ public partial class MainWindow : Window
             card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, TaskList(tasks));
         foreach (var command in admin.Where(x => x.Length > 0))
             card.Children.Add(AdminCard(command));
+        AddFileCards(card, raw);
     }
 
     private Border TaskList((string Text, string Status)[] tasks)
@@ -683,6 +702,9 @@ public partial class MainWindow : Window
         row.Children.Add(new Border { Child = card, MaxWidth = 680, Padding = new Thickness(16, 12, 16, 12),
             Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
+        row.Children.Add(MessageActions(entry, row.HorizontalAlignment));
+        row.MouseEnter += (_, _) => row.Children[^1].Opacity = 1;
+        row.MouseLeave += (_, _) => row.Children[^1].Opacity = 0.35;
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);

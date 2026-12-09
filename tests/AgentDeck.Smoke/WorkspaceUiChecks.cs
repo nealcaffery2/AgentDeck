@@ -161,6 +161,15 @@ internal static class WorkspaceUiChecks
             var heardText = MainWindow.Transcribe(File.ReadAllBytes(wav)[44..]).GetAwaiter().GetResult();
             Require(heardText.Contains("terminal", StringComparison.OrdinalIgnoreCase), $"Push-to-talk transcribes speech on this PC ({heardText})");
         }
+        var handed = Path.Combine(Path.GetTempPath(), "agentdeck-handoff.mp3");
+        File.WriteAllBytes(handed, new byte[2048]);
+        Require(MainWindow.HandedFiles($"Done. Saved to {handed}.\nAlso C:\\nope\\missing.wav") is [var only] && only == handed
+            && window.FileCard(handed) is Border,
+            "Files an agent writes out by full path become cards with Open and Show in folder");
+        File.Delete(handed);
+        Require(AgentActivity.Summary([new(ActivityKind.Connector, "agentmail", DateTimeOffset.Now), new(ActivityKind.Command, "dir", DateTimeOffset.Now),
+            new(ActivityKind.Command, "git status", DateTimeOffset.Now)]) == "Used AgentMail, ran 2 commands",
+            "The chat says which connectors and commands an agent used");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");
@@ -263,7 +272,7 @@ internal static class WorkspaceUiChecks
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 3, "Settings opens as a panel with models, library and routing sections");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4, "Settings opens as a panel with models, notifications, library and routing sections");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

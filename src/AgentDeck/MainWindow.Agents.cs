@@ -52,6 +52,7 @@ public partial class MainWindow
     private void AgentPicked(object sender, SelectionChangedEventArgs e)
     {
         if (AgentPick.SelectedItem is not string name) return;
+        RefreshOverview();
         store.Save("active-agent", name);
         foreach (var row in AgentProfiles.Children.OfType<Button>())
             row.Background = (Brush)FindResource((string)row.Tag == name ? "Control" : "Panel");
@@ -124,9 +125,16 @@ public partial class MainWindow
             Children =
             {
                 new TextBlock { Text = agent.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = Stack(agent), Foreground = (Brush)FindResource("Muted"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = entries.LastOrDefault(x => x.Author.StartsWith(agent.Name + " ·")) is { } said ? PreviewOf(said) : Stack(agent),
+                    Foreground = (Brush)FindResource("Muted"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
             },
         });
+        if (SidebarState.UnreadAgents.Contains(agent.Id))
+        {
+            var dot = new System.Windows.Shapes.Ellipse { Width = 9, Height = 9, Fill = (Brush)FindResource("Blue"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            DockPanel.SetDock(dot, Dock.Right);
+            line.Children.Insert(0, dot);
+        }
         var row = new Button
         {
             Content = line, Tag = agent.Name, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -135,7 +143,11 @@ public partial class MainWindow
             ToolTip = $"Chat with {agent.Name}. Click again for smart routing. Right-click to edit.",
         };
         System.Windows.Automation.AutomationProperties.SetName(row, $"Agent {agent.Name}, {Stack(agent)}");
-        row.Click += (_, _) => AgentPick.SelectedItem = ActiveAgent?.Id == agent.Id ? SmartRouting : agent.Name;
+        row.Click += (_, _) =>
+        {
+            SidebarState.UnreadAgents.Remove(agent.Id);
+            AgentPick.SelectedItem = ActiveAgent?.Id == agent.Id ? SmartRouting : agent.Name;
+        };
         var menu = new ContextMenu();
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
         Add("Edit agent…", () => EditAgent(agent));

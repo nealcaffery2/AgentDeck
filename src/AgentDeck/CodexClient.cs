@@ -124,6 +124,7 @@ internal sealed class CodexClient : IDisposable
                     break;
                 case "item/completed":
                     var item = p.Get("item");
+                    AgentActivity.FromCodex(item);
                     if (item.Str("type") == "agentMessage" && item.Str("text") is string answer)
                         finalMessages.Add(answer);
                     break;

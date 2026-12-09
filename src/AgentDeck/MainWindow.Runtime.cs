@@ -117,6 +117,7 @@ public partial class MainWindow
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
             return;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
+        if (RunCommand(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
         var mode = RunMode.SelectedItem as string ?? "Ask";
         var orchestrate = mode == "Orchestrate";
@@ -141,6 +142,9 @@ public partial class MainWindow
             freshContext = false;
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
+            contextParts.Add(("Skills", skillText.Sum(s => s.Length)));
+            if (agent is not null) contextParts.Add(("Agent profile and memory", AgentPrelude(agent).Length));
+            RefreshOverview();
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
@@ -193,6 +197,9 @@ public partial class MainWindow
         {
             UpdateRun(run);
             AddEntry(new Entry("You", prompt, draft.ToArray()));
+            StartActivity();
+            foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
+                AgentActivity.Report(ActivityKind.Skill, skill);
             Prompt.Clear();
             selectedSkills = [];
             RefreshSkillsLabel();
@@ -247,6 +254,14 @@ public partial class MainWindow
                 if (streaming is not null && streaming.Text.Length == 0)
                     streaming.Text = status;
                 UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now });
+                var lastText = entries.Count > 0 ? entries[^1].Text : "";
+                Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
+                    $"{project.Name}: {status}");
+                if (status == "Completed") AskFinished();
+                MarkUnread(run.Project, agent);
+                RefreshSidebar();
+                AutoCompact();
+                _ = RefreshEnvironmentAsync();
                 ExecutionStatus.Text = status;
                 Log($"{run.Id[..8]} · {status}");
             }
@@ -448,14 +463,27 @@ public partial class MainWindow
         context.AppendLine(AdminFormat);
         context.AppendLine(TasksFormat);
         context.AppendLine(DeckToolsHint);
+        context.Append(HandOffHint);
+        var mark = context.Length;
+        contextParts = [("System instructions", mark)];
         context.Append(MainContext());
+        contextParts.Add(("Library, field guide, decisions", context.Length - mark));
+        mark = context.Length;
         context.Append(ConnectorHint());
+        contextParts.Add(("Connectors", context.Length - mark));
+        mark = context.Length;
+        context.Append(GoalContext());
+        context.Append(CompactedSummary());
         foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;
             context.AppendLine($"{entry.Author}: {entry.Text[..Math.Min(900, entry.Text.Length)]}");
         }
+        contextParts.Add(("Messages", context.Length - mark));
+        mark = context.Length;
         context.AppendLine($"Current user request:\n{prompt}");
+        contextParts.Add(("Your request", context.Length - mark));
+        mark = context.Length;
         foreach (var attachment in attachments.Where(x => !x.IsImage))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
@@ -466,6 +494,7 @@ public partial class MainWindow
                 throw new InvalidOperationException($"{attachment.Name} appears to contain binary data or credentials. Attach a sanitized copy.");
             context.AppendLine($"\nAttached document {attachment.Name}:\n{text}");
         }
+        contextParts.Add(("Attachments", context.Length - mark));
         if (context.Length > 26000)
             throw new InvalidOperationException("The combined context exceeds 26,000 characters. Shorten the prompt or remove attachments.");
         return context.ToString();
