@@ -39,7 +39,8 @@ public partial class MainWindow
     private void StartUpdateWatch()
     {
         CheckForUpdate(false);
-        new DispatcherTimer(TimeSpan.FromSeconds(45), DispatcherPriority.Background, (_, _) => CheckForUpdate(false), Dispatcher);
+        var timer = new DispatcherTimer(TimeSpan.FromSeconds(45), DispatcherPriority.Background, (_, _) => CheckForUpdate(false), Dispatcher);
+        Closed += (_, _) => timer.Stop();
     }
 
     // Returns the newer build if there is one. The banner only appears when notifications are on (or when you asked by pressing Check now).

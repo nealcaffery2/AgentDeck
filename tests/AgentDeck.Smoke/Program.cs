@@ -8,6 +8,8 @@ static async Task<int> RunAsync(string[] args)
     try
     {
         WorkspaceUiChecks.Run();
+        ConnectorChecks.Run();
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();
         SmartChecks.Run();
         VaultChecks.Run();

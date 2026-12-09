@@ -68,6 +68,7 @@ public partial class MainWindow : Window
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         RefreshChips();
+        RefreshModeHint();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
@@ -87,7 +88,7 @@ public partial class MainWindow : Window
     private void AddProject(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose a development project" };
-        if (activeRun is not null || dialog.ShowDialog(this) != true)
+        if (preparing || activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
         var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
@@ -115,8 +116,16 @@ public partial class MainWindow : Window
         MaxGlyph.Text = max ? "" : "";
     }
 
-    private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    internal void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+    private void ToggleProjects(object sender, RoutedEventArgs e)
+    {
+        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
+    }
+    internal void ToggleMonitor(object sender, RoutedEventArgs e)
+    {
+        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
+    }
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -819,7 +828,7 @@ public partial class MainWindow : Window
     }
 
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
-    private static void ShowWhenText(TextBox content)
+    private void ShowWhenText(TextBox content)
     {
         var card = (Panel)content.Parent;
         var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
@@ -829,7 +838,7 @@ public partial class MainWindow : Window
         else Hug(content);
     }
 
-    private static void HugRich(RichTextBox rich)
+    private void HugRich(RichTextBox rich)
     {
         // Only plain paragraphs shrink; lists, tables and code keep the full width they need.
         if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph)) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
@@ -844,7 +853,7 @@ public partial class MainWindow : Window
     }
 
     // A short message gets a short bubble: the text box is sized to its wrapped text instead of stretching to the maximum width.
-    private static void Hug(TextBox content)
+    private void Hug(TextBox content)
     {
         if (content.Text.Length == 0) return;
         var text = new FormattedText(content.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
@@ -854,7 +863,8 @@ public partial class MainWindow : Window
     }
 
     internal const double ChatSize = 13;   // one size and one font for every message
-    private const double BubbleMax = 520, BubbleText = BubbleMax - 32;
+    private double bubbleMax = 520;
+    private double BubbleText => Math.Max(40, bubbleMax - 34);
 
     private TextBox RenderEntry(Entry entry)
     {
@@ -884,7 +894,7 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        var bubbleBox = new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
+        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
             Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.

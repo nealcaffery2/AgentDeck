@@ -154,7 +154,12 @@ public partial class MainWindow
         return true;
     }
 
-    private void Note(string text) => Conversation.Children.Add(new TextBlock { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 14) });
+    private void Note(string text)
+    {
+        WelcomePanel.Visibility = Visibility.Collapsed;
+        Conversation.Children.Add(new TextBlock { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 14) });
+        ConversationScroll.ScrollToEnd();
+    }
 
     // ---------- compaction ----------
 
@@ -193,7 +198,8 @@ public partial class MainWindow
     {
         if (project is null) return;
         store.Save($"goal:{project.Id}", goal);
-        Note(goal.Kind == "recurring" ? "Recurring agent: it keeps this chat and can run routines on a schedule." : $"End goal: {goal.EndGoal}");
+        WelcomeGoal.Children.Clear();
+        AddEntry(new Entry("AgentDeck", goal.Kind == "recurring" ? "Recurring agent: it keeps this chat and can run routines on a schedule." : $"End goal: {goal.EndGoal}", []));
         RefreshOverview();
     }
 
@@ -213,11 +219,13 @@ public partial class MainWindow
         }
         choices.Children.Add(Choice("One-off task", () =>
         {
-            var end = new TextBox { MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) };
+            var end = new TextBox { MinHeight = 60, MaxHeight = 120, MaxLength = 2000, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 10, 0, 0) };
             System.Windows.Automation.AutomationProperties.SetName(end, "End goal");
             var save = new Button { Content = "Set goal", Margin = new Thickness(0, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 6, 14, 6) };
-            save.Click += (_, _) => { if (end.Text.Trim().Length > 0) { SetGoal(new ChatGoal("one-off", end.Text.Trim())); save.IsEnabled = false; Prompt.Focus(); } };
-            card.Children.Add(new TextBlock { Text = "What's your end goal? Say what done looks like.", Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 12, 0, 0) });
+            void Save() { if (end.Text.Trim().Length > 0) { SetGoal(new ChatGoal("one-off", end.Text.Trim())); save.IsEnabled = false; Prompt.Focus(); } }
+            save.Click += (_, _) => Save();
+            end.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) { e.Handled = true; Save(); } };
+            card.Children.Add(new TextBlock { Text = "What's your end goal? Say what done looks like. Enter saves; Shift+Enter adds a line.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 12, 0, 0) });
             card.Children.Add(end);
             card.Children.Add(save);
             end.Focus();

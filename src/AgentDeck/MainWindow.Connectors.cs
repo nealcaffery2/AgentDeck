@@ -25,33 +25,42 @@ public partial class MainWindow
     internal string ConnectorHint()
     {
         var on = Connectors.Active.Select(a => Connectors.NameOf(a.Id)).ToList();
-        var hint = on.Count == 0 ? "" : $"Connected services (MCP servers): {string.Join(", ", on)}. Use them when the task needs them.\n";
+        var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude (each needs its own login): {string.Join(", ", on)}. Use available tools when the task needs them.\n";
         if (store.Load("phone-harness", false))
             hint += "The user's Android phone is reachable with the phone-harness CLI (run it with terminal_run; start with `phone-harness doctor`). Ask before sending messages or calls from the phone.\n";
         return hint;
     }
 
-    private async Task SignInConnector(string id, string url, Button button, TextBlock status, CheckBox? on)
+    private async Task SignInConnector(string id, string url, Button button, TextBlock status, CheckBox? on, string provider = "Codex")
     {
         button.IsEnabled = false;
-        status.Text = "Finish signing in in your browser…";
+        status.Text = $"Finish signing in for {provider} in your browser…";
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-            var who = await Connectors.SignInAsync(id, url, data, timeout.Token);
-            var saved = connectors.FirstOrDefault(c => c.Id == id);
-            connectors = connectors.Where(c => c.Id != id).Append((saved ?? new ConnectorState(id, true, null)) with { On = true, SignedIn = true }).ToList();
-            store.Save("connectors", connectors);
-            Connectors.Apply(connectors);
+            var who = await Connectors.SignInAsync(id, url, data, timeout.Token, provider);
+            var providers = SaveConnectorLogin(id, url, who);
             if (on is not null) on.IsChecked = true;
-            status.Text = $"Signed in for {who}. No key stored.";
+            status.Text = $"Connected for {string.Join(" and ", providers)}. Saved automatically.";
+            button.Content = $"Reconnect {who}";
             RefreshOverview();
         }
         catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception)
         {
-            status.Text = ShortError(ex);
+            status.Text = ex is OperationCanceledException ? "Sign-in timed out. Retry for this agent; other saved connections are unchanged." : ShortError(ex);
         }
         finally { button.IsEnabled = true; }
+    }
+
+    internal string[] SaveConnectorLogin(string id, string url, string provider)
+    {
+        var saved = connectors.FirstOrDefault(c => c.Id == id);
+        var providers = (saved?.OAuthProviders ?? (saved?.SignedIn == true ? new[] { "Codex", "Claude" } : [])).Append(provider).Distinct().ToArray();
+        connectors = connectors.Where(c => c.Id != id).Append((saved ?? new ConnectorState(id, true, null, url)) with { On = true, SignedIn = true, OAuthProviders = providers }).ToList();
+        store.Save("connectors", connectors);
+        Connectors.Apply(connectors);
+        RefreshOverview();
+        return providers;
     }
 
     // Search Composio's 1,000+ apps and open the connect page for one (needs the Composio API key).
@@ -129,6 +138,7 @@ public partial class MainWindow
                 connectors = connectors.Where(c => c.Id != id).ToList();
                 store.Save("connectors", connectors);
                 Connectors.Apply(connectors);
+                RefreshOverview();
                 ShowConnectors(this, new RoutedEventArgs());
             };
             var row = new DockPanel { Margin = new Thickness(0, 2, 0, 2) };
@@ -148,10 +158,20 @@ public partial class MainWindow
         add.Click += async (_, _) =>
         {
             var label = name.Text.Trim();
-            var id = new string(label.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            var id = new string(label.ToLowerInvariant().Where(char.IsAsciiLetterOrDigit).ToArray());
             if (id.Length == 0 || !Uri.TryCreate(url.Text.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
             {
                 status.Text = "Give it a name and an http(s) MCP URL.";
+                return;
+            }
+            if (Connectors.All.Any(d => d.Id == id) || id == DeckTools.Server || id == BrowserTool.Server || connectors.Any(c => c.Id == id))
+            {
+                status.Text = "That server name is already in use. Choose a different name.";
+                return;
+            }
+            if ((header.Text.Trim().Length > 0) != (key.Password.Length > 0))
+            {
+                status.Text = "Enter both the header name and its value, or leave both empty.";
                 return;
             }
             var headers = header.Text.Trim().Length > 0 && key.Password.Length > 0 ? new Dictionary<string, string> { [header.Text.Trim()] = Connectors.Protect(key.Password) } : null;
@@ -159,7 +179,8 @@ public partial class MainWindow
             store.Save("connectors", connectors);
             Connectors.Apply(connectors);
             if (headers is null) await SignInConnector(id, uri.ToString(), add, status, null); // OAuth servers ask in the browser; open servers just work
-            else status.Text = "Added.";
+            else status.Text = "Added. Saved automatically.";
+            RefreshOverview();
         };
         Section(section, "Custom MCP servers", list, new TextBlock { Text = "Name", FontSize = 12 }, name, new TextBlock { Text = "MCP URL", FontSize = 12 }, url,
             new TextBlock { Text = "Key header and value, only if the server wants a key", FontSize = 12 }, header, key, add, status);
@@ -178,7 +199,7 @@ public partial class MainWindow
             b.Click += (_, _) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             return b;
         }
-        body.Children.Add(Muted("Every agent run gets the services you turn on. Sign in with MCP (no key; Codex and Claude keep the login) or paste an API key. Keys stay on this PC, encrypted for your Windows account."));
+        body.Children.Add(Muted("Codex and Claude receive the services you turn on. Sign in separately for each (no key) or paste an API key. Local models do not use these hosted MCP servers. Keys stay encrypted for your Windows account."));
         var rows = new List<(ConnectorDef Def, CheckBox On, PasswordBox Key)>();
         foreach (var def in Connectors.All)
         {
@@ -190,10 +211,36 @@ public partial class MainWindow
             var items = new List<UIElement> { on, Muted(def.What), Muted(def.Cost) };
             if (def.SignIn is { } signInUrl)
             {
-                var status = Muted(saved?.SignedIn == true ? "Signed in with MCP." : "");
-                var signIn = new Button { Content = saved?.SignedIn == true ? "Sign in again" : "Sign in with MCP (no key)", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 2, 0, 4) };
-                signIn.Click += async (_, _) => await SignInConnector(def.Id, signInUrl, signIn, status, on);
-                items.Add(signIn);
+                var status = Muted(saved?.SignedIn == true ? $"Connected for {string.Join(" and ", saved.OAuthProviders ?? ["Codex", "Claude"])}." : "Sign in separately for each agent. Each login is saved immediately.");
+                var buttons = new WrapPanel();
+                foreach (var provider in new[] { "Codex", "Claude" })
+                {
+                    var signIn = new Button { Content = $"Connect {provider}", IsEnabled = Connectors.OnPath(provider.ToLowerInvariant()), Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 2, 6, 4) };
+                    signIn.Click += async (_, _) => await SignInConnector(def.Id, signInUrl, signIn, status, on, provider);
+                    buttons.Children.Add(signIn);
+                }
+                items.Add(buttons);
+                if (saved?.Secret is null)
+                {
+                    var refresh = new Button { Content = "Refresh saved Codex login", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4) };
+                    refresh.Click += async (_, _) =>
+                    {
+                        refresh.IsEnabled = false;
+                        status.Text = "Checking the saved login…";
+                        try
+                        {
+                            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                            var count = await Connectors.VerifyCodexAsync(def.Id, signInUrl, Workspace, timeout.Token);
+                            SaveConnectorLogin(def.Id, signInUrl, "Codex");
+                            on.IsChecked = true;
+                            status.Text = $"Connected for Codex. {count} tools available. Saved automatically.";
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException)
+                        { status.Text = ShortError(ex); }
+                        finally { refresh.IsEnabled = true; }
+                    };
+                    items.Add(refresh);
+                }
                 items.Add(status);
             }
             items.Add(new TextBlock { Text = (def.SignIn is null ? "" : "Or paste an API key: ") + (saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)"), FontSize = 12, TextWrapping = TextWrapping.Wrap });
@@ -262,10 +309,11 @@ public partial class MainWindow
                 store.Save("connectors", connectors);
                 store.Save("phone-harness", phone.IsChecked == true);
                 Connectors.Apply(connectors);
+                RefreshOverview();
                 Log($"Connectors: {(Connectors.Active.Count == 0 ? "none" : string.Join(", ", Connectors.Active.Select(a => a.Id)))}");
                 CloseSettings(this, new RoutedEventArgs());
             }
-            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or OperationCanceledException or System.Security.Cryptography.CryptographicException)
+            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or OperationCanceledException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException or FormatException)
             {
                 error.Text = ShortError(ex);
             }

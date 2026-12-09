@@ -54,6 +54,7 @@ public partial class MainWindow
     // A chat without a folder, for one-off tasks; it asks for the goal first.
     internal void NewChat()
     {
+        if (preparing || activeRun is not null) return;
         var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
         projects.Insert(0, chat);
         store.Save("projects", projects);

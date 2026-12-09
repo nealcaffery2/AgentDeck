@@ -14,7 +14,12 @@ public partial class MainWindow
     internal readonly List<AgentUse> sessionActivity = [];
     private TextBlock? activityLine;
 
-    private void InitChat() => AgentActivity.Used += item => Dispatcher.InvokeAsync(() => OnActivity(item));
+    private void InitChat()
+    {
+        void Used(AgentUse item) => Dispatcher.InvokeAsync(() => OnActivity(item));
+        AgentActivity.Used += Used;
+        Closed += (_, _) => AgentActivity.Used -= Used;
+    }
 
     internal void OnActivity(AgentUse item)
     {

@@ -17,6 +17,7 @@ public partial class MainWindow
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
+    private bool preparing;
     private int healthGeneration;
     private string Workspace => Path.Combine(data, "provider-workspace");
 
@@ -114,13 +115,28 @@ public partial class MainWindow
 
     private async void Submit(object sender, RoutedEventArgs e)
     {
+        if (preparing || activeRun is not null) return;
+        preparing = true;
+        RunButton.IsEnabled = ProjectsList.IsEnabled = false;
+        try { await SubmitPromptAsync(); }
+        finally
+        {
+            preparing = false;
+            RunButton.IsEnabled = ProjectsList.IsEnabled = activeRun is null;
+        }
+    }
+
+    internal static string ChatMode(string mode, string? root) => mode == "Full" && root is null ? "Ask" : mode;
+
+    private async Task SubmitPromptAsync()
+    {
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
             return;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         if (RunCommand(prompt)) return;
         if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
-        var mode = RunMode.SelectedItem as string ?? "Ask";
+        var mode = ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root);
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
         var planOnly = mode == "Plan";
@@ -373,18 +389,24 @@ public partial class MainWindow
     private void RunModeChanged(object sender, SelectionChangedEventArgs e)
     {
         var mode = RunMode.SelectedItem as string ?? "Ask";
+        RefreshModeHint();
+        if (settings.PermissionMode == mode) return;
+        settings = settings with { PermissionMode = mode };
+        store.Save("settings", settings);
+    }
+
+    private void RefreshModeHint()
+    {
+        var mode = RunMode.SelectedItem as string ?? "Ask";
         RunModeHint.Text = mode switch
         {
             "Orchestrate" => "Agents plan, delegate and review a text objective",
             "Swarm" => "Your saved agents answer in turn, each reading the thread",
             "Plan" => "Plan tasks for your approval",
             "Build" => "Workers edit a worktree, you review",
-            "Full" => "Workers edit, kept if validation passes",
+            "Full" => project?.Root is null ? "Chat in Ask mode until you choose a folder for edits" : "Workers edit, kept if validation passes",
             _ => "Answers only, no edits"
         };
-        if (settings.PermissionMode == mode) return;
-        settings = settings with { PermissionMode = mode };
-        store.Save("settings", settings);
     }
 
     private void AddPlanCard(string prompt, WorkTask[] tasks)

@@ -13,7 +13,7 @@ namespace AgentDeck;
 internal sealed record ConnectorDef(string Id, string Name, string What, string KeyLabel, string? Url, string? Header, string? Prefix, string Signup, string Cost, string? SignIn = null);
 
 // SignedIn: no key; the agent CLIs hold the OAuth token. Name: set for custom MCP servers the user adds by URL.
-internal sealed record ConnectorState(string Id, bool On, string? Secret, string? Url = null, Dictionary<string, string>? Headers = null, bool SignedIn = false, string? Name = null);
+internal sealed record ConnectorState(string Id, bool On, string? Secret, string? Url = null, Dictionary<string, string>? Headers = null, bool SignedIn = false, string? Name = null, string[]? OAuthProviders = null);
 
 internal static class Connectors
 {
@@ -46,6 +46,7 @@ internal static class Connectors
             Environment.SetEnvironmentVariable(name, null);
         var active = new List<(string, string, (string, string)[])>();
         Custom.Clear();
+        OAuth.Clear();
         foreach (var state in states.Where(s => s.On))
         {
             var def = All.FirstOrDefault(d => d.Id == state.Id);
@@ -55,7 +56,10 @@ internal static class Connectors
             try
             {
                 if (state.SignedIn)
+                {
                     (headers, url) = ([], def?.SignIn ?? state.Url);
+                    if (state.OAuthProviders is { } providers) OAuth[state.Id] = providers;
+                }
                 else if (state.Headers is { Count: > 0 } saved)
                     (headers, url) = (saved.Select(h => (h.Key, Unprotect(h.Value))).ToArray(), state.Url ?? def?.Url);
                 else if (state.Secret is not null && def?.Header is { } header)
@@ -64,7 +68,7 @@ internal static class Connectors
                     (headers, url) = ([], state.Url); // custom server with no auth, or OAuth handled by the CLIs
                 else continue;
             }
-            catch (CryptographicException) { continue; } // saved by another Windows user or machine
+            catch (Exception ex) when (ex is CryptographicException or FormatException) { continue; } // damaged or saved by another Windows user
             if (url is null) continue;
             var exported = headers.Select((h, i) =>
             {
@@ -77,47 +81,66 @@ internal static class Connectors
     }
 
     private static readonly Dictionary<string, string> Custom = [];
+    private static readonly Dictionary<string, string[]> OAuth = [];
+
+    private static bool Available(string id, string provider) => !OAuth.TryGetValue(id, out var providers) || providers.Contains(provider);
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
-    public static string ClaudeServers => string.Concat(Active.Select(a =>
+    public static string ClaudeServers => string.Concat(Active.Where(a => Available(a.Id, "Claude")).Select(a =>
         $",\"{a.Id}\":{{\"type\":\"http\",\"url\":{JsonSerializer.Serialize(a.Url)}" +
         (a.Headers.Length == 0 ? "" : $",\"headers\":{{{string.Join(",", a.Headers.Select(h => $"{JsonSerializer.Serialize(h.Name)}:\"${{{h.Env}}}\""))}}}") + "}"));
 
-    public static string ClaudeAllowed => string.Concat(Active.Select(a => ",mcp__" + a.Id));
+    public static string ClaudeAllowed => string.Concat(Active.Where(a => Available(a.Id, "Claude")).Select(a => ",mcp__" + a.Id));
 
-    public static string CodexServers => string.Concat(Active.Select(a =>
+    public static string CodexServers => string.Concat(Active.Where(a => Available(a.Id, "Codex")).Select(a =>
         $", {a.Id} = {{ url = {JsonSerializer.Serialize(a.Url)}" +
-        (a.Headers.Length == 0 ? "" : $", env_http_headers = {{ {string.Join(", ", a.Headers.Select(h => $"{JsonSerializer.Serialize(h.Name)} = \"{h.Env}\""))} }}") + ", startup_timeout_sec = 30 }"));
+        (a.Headers.Length == 0 ? "" : $", env_http_headers = {{ {string.Join(", ", a.Headers.Select(h => $"{JsonSerializer.Serialize(h.Name)} = \"{h.Env}\""))} }}") + ", enabled = true, startup_timeout_sec = 30 }"));
+
+    internal static IEnumerable<string> CodexIds => Active.Where(a => Available(a.Id, "Codex")).Select(a => a.Id);
+
+    internal static async Task<int> VerifyCodexAsync(string id, string url, string workspace, CancellationToken ct)
+    {
+        using var client = new CodexClient(workspace, (id, url));
+        await client.InitializeAsync(ct);
+        await client.RequestAsync("thread/start", new { ephemeral = true, approvalPolicy = "never", sandbox = "read-only" }, ct);
+        var status = await client.RequestAsync("mcpServerStatus/list", new { }, ct);
+        var server = status.GetProperty("data").EnumerateArray().FirstOrDefault(x => x.Str("name") == id);
+        var count = server.Get("tools") is { ValueKind: JsonValueKind.Object } tools ? tools.EnumerateObject().Count() : 0;
+        if (count == 0) throw new InvalidOperationException("No tools are available yet. Connect Codex to finish sign-in, then refresh again.");
+        return count;
+    }
 
     // No-key sign-in: both CLIs run their own MCP OAuth flow in the browser and keep the token themselves.
     // Codex takes the server inline (-c), so its config file is untouched; Claude needs the server registered,
     // so it is added in local scope under AgentDeck's data folder, out of the user's own projects.
-    public static async Task<string> SignInAsync(string id, string url, string dataFolder, CancellationToken ct)
+    public static async Task<string> SignInAsync(string id, string url, string dataFolder, CancellationToken ct, string provider = "Codex")
     {
-        var done = new List<string>();
-        async Task<bool> Run(string exe, string cwd, params string[] args)
+        Directory.CreateDirectory(dataFolder);
+        async Task<bool> Run(string command, bool required, params string[] args)
         {
-            var start = new System.Diagnostics.ProcessStartInfo(exe) { WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in args) start.ArgumentList.Add(a);
-            using var p = System.Diagnostics.Process.Start(start)!;
-            var output = p.StandardOutput.ReadToEndAsync(ct);
-            var error = p.StandardError.ReadToEndAsync(ct);
-            try { await p.WaitForExitAsync(ct); }
-            catch (OperationCanceledException) { p.Kill(true); throw; }
-            await Task.WhenAll(output, error);
-            return p.ExitCode == 0;
+            using var cli = new ProviderProcess(command, dataFolder, args);
+            var output = cli.ReadAllAsync(ct);
+            var ok = await cli.ExitAsync(ct) == 0;
+            if (!ok && required)
+            {
+                await output;
+                // CLI output may contain OAuth URLs and codes. Keep these out of UI/logs.
+                throw new InvalidOperationException($"{provider} could not finish MCP sign-in. Retry with {provider}, or use an API key.");
+            }
+            await output;
+            return ok;
         }
-        if (ToolPath.Find("codex") is { } codex && await Run(codex, dataFolder, "mcp", "login", id, "-c", $"mcp_servers.{id}.url={JsonSerializer.Serialize(url)}"))
-            done.Add("Codex");
-        if (ToolPath.Find("claude") is { } claude)
+        if (provider == "Codex")
+            await Run("codex", true, "mcp", "login", id, "-c", $"mcp_servers.{id}.url={JsonSerializer.Serialize(url)}", "-c", $"mcp_servers.{id}.enabled=true");
+        else if (provider == "Claude")
         {
-            await Run(claude, dataFolder, "mcp", "remove", "-s", "local", id);
-            if (await Run(claude, dataFolder, "mcp", "add", "--transport", "http", "-s", "local", id, url) && await Run(claude, dataFolder, "mcp", "login", id))
-                done.Add("Claude");
+            if (!await Run("claude", false, "mcp", "get", id))
+                await Run("claude", true, "mcp", "add-json", "-s", "local", id, JsonSerializer.Serialize(new { type = "http", url }));
+            await Run("claude", true, "mcp", "login", id);
         }
-        if (done.Count == 0) throw new InvalidOperationException("Sign-in did not finish. Check the browser tab, or paste a key instead.");
-        return string.Join(" and ", done);
+        else throw new InvalidOperationException("Choose Codex or Claude for MCP sign-in.");
+        return provider;
     }
 
     // Composio's app catalog (needs the API key) and a connect link for one app through the Tool Router session.

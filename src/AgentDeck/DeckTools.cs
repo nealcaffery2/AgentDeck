@@ -13,10 +13,11 @@ internal static class DeckTools
 {
     public const string Server = "agentdeck";
     private static readonly string Pipe = "AgentDeck.Tools." + Environment.UserName;
-    private static string Exe => (Environment.ProcessPath ?? "AgentDeck.exe").Replace("\\", "\\\\");
+    // Resolve the app, even when this assembly is loaded by a smoke-test host or dotnet.exe.
+    private static string Exe => Path.Combine(AppContext.BaseDirectory, "AgentDeck.exe").Replace("\\", "\\\\");
 
     public static string ClaudeServers => $"\"{Server}\":{{\"command\":\"{Exe}\",\"args\":[\"--mcp\"]}}";
-    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], startup_timeout_sec = 30, tool_timeout_sec = 600 }}";
+    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 600 }}";
 
     private static readonly JsonArray Tools =
     [

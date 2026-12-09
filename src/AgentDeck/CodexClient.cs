@@ -17,15 +17,22 @@ internal sealed class CodexClient : IDisposable
     // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
     private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
 
-    public CodexClient(string workspace)
+    public CodexClient(string workspace, (string Id, string Url)? connector = null)
     {
         Directory.CreateDirectory(workspace);
-        var off = UserServers.Value.SelectMany(name => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]+$")
-            ? new[] { "-c", $"mcp_servers.{name}.enabled=false" }
-            : throw new InvalidOperationException($"Codex has an MCP server AgentDeck cannot switch off ({name}), so AgentDeck did not start it."));
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", .. Isolation, "-c", BrowserTool.CodexConfig, .. off,
+            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector),
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+    }
+
+    internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null)
+    {
+        var managed = Connectors.CodexIds.Append(DeckTools.Server).Concat(BrowserTool.Active ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
+        var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
+        if (connector is { } candidate) managed.Add(candidate.Id);
+        // One override: repeated mcp_servers overrides replace each other. Inline TOML also preserves dotted names.
+        return BrowserTool.CodexConfig[..^2] + extra + string.Concat(names.Where(name => !managed.Contains(name))
+            .Select(name => $", {JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
     }
 
     internal static string[] ListUserServers()
@@ -40,7 +47,7 @@ internal sealed class CodexClient : IDisposable
         if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
-        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != DeckTools.Server && Connectors.All.All(c => c.Id != x)).ToArray();
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)

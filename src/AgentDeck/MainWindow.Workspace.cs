@@ -30,6 +30,8 @@ public partial class MainWindow
     private void InitWorkspace()
     {
         Motion.Install();
+        ((FrameworkElement)Content).SizeChanged += (_, e) => FitWorkspace(e.NewSize.Width);
+        ConversationScroll.SizeChanged += (_, e) => ResizeChat(e.NewSize.Width);
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
@@ -38,8 +40,64 @@ public partial class MainWindow
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
-        Closed += (_, _) => { StopTerminal(); fileWatch?.Dispose(); };
+        Closed += (_, _) =>
+        {
+            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop();
+            CompositionTarget.Rendering -= TypeTick;
+            typing.Clear(); tickOn = false;
+            StopRemote(); StopMic(); StopTerminal(); fileWatch?.Dispose();
+        };
         SettingsPanel.IsVisibleChanged += (_, _) => { if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed; };
+    }
+
+    private void ResizeChat(double width)
+    {
+        if (width <= 0) return;
+        var scale = Math.Clamp(1 + (width - 700) / 2400, 1, 1.3);
+        ChatScale.ScaleX = ChatScale.ScaleY = scale;
+        ConversationContent.MaxWidth = Math.Max(80, (width - 28) * 0.94 / scale);
+        ComposerPanel.MaxWidth = Math.Max(80, width);
+        Prompt.FontSize = ChatSize * scale;
+        bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
+        foreach (var row in Conversation.Children.OfType<Panel>())
+            foreach (var line in row.Children.OfType<Panel>())
+                foreach (var bubble in line.Children.OfType<Border>())
+                    if (bubble.Tag is TextBox content)
+                    {
+                        bubble.MaxWidth = bubbleMax;
+                        ShowWhenText(content);
+                    }
+    }
+
+    internal void FitWorkspace(double width)
+    {
+        if (width <= 0) return; // not measured yet
+        var compact = width < 1200;
+        MenuHeads.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
+        var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
+        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
+        if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
+            MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
+    }
+
+    private void OpenCompactMenu(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = CompactMenu };
+        foreach (var name in new[] { "File", "Edit", "View", "Help" })
+        {
+            var group = new MenuItem { Header = name };
+            foreach (var (header, gesture, action) in MenuItems(name, (IInputElement?)lastText ?? Prompt))
+            {
+                if (header == "-") { group.Items.Add(new Separator()); continue; }
+                var item = new MenuItem { Header = header, InputGestureText = gesture };
+                item.Click += (_, _) => action();
+                group.Items.Add(item);
+            }
+            menu.Items.Add(group);
+        }
+        menu.IsOpen = true;
     }
 
     private string Root => project?.Root is { } root && Directory.Exists(root) ? root : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -138,6 +196,7 @@ public partial class MainWindow
             ToggleMonitor(this, new RoutedEventArgs());
         if (name != "Activity" && MonitorColumn.Width.Value < 520)
             MonitorColumn.Width = new GridLength(520);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
         ActivityView.Visibility = name == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, view) in tools)
             view.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
@@ -657,7 +716,7 @@ public partial class MainWindow
             var whole = (int)reveal.Shown;
             var finished = whole >= reveal.Target.Length;
             if (!finished)
-                while (whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
+                while (whole > 0 && whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
             var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 33;
             if (whole != reveal.Drawn && (due || finished))
             {
