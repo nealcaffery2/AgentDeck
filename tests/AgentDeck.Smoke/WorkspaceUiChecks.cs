@@ -317,8 +317,8 @@ internal static class WorkspaceUiChecks
         var strip = (StackPanel)((StackPanel)((StackPanel)rows[1]).Children[1]).Children[1];
         Require(strip.Opacity == 0 && strip.Children.OfType<StackPanel>().Sum(b => b.Children.OfType<Button>().Count()) == 5,
             "Beside each agent reply, one hidden strip holds copy and reply plus run again, pin and read aloud (one copy, not two)");
-        Require(((StackPanel)((StackPanel)rows[0]).Children[1]).Children[0] is StackPanel { Opacity: 0 } && System.Windows.Controls.ToolTipService.GetToolTip(((StackPanel)((StackPanel)rows[1]).Children[1]).Children[0]) is null or string,
-            "Your own messages get the same strip on the left, and a bubble hover shows when it was sent");
+        Require(((StackPanel)((StackPanel)rows[0]).Children[1]).Children[1] is StackPanel { Opacity: 0 } && System.Windows.Controls.ToolTipService.GetToolTip(((StackPanel)((StackPanel)rows[1]).Children[1]).Children[0]) is null or string,
+            "Your own messages get the same strip under the bubble, and a bubble hover shows when it was sent");
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");

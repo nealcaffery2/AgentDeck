@@ -40,6 +40,14 @@ internal static partial class Brand
     {
         var tile = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
         System.Windows.Automation.AutomationProperties.SetName(tile, name + " logo");
+        var lower = name.ToLowerInvariant();
+        if (lower.Contains("codex") || lower.Contains("gpt") || lower.Contains("openai"))
+        {
+            // Codex's own mark (white on transparent, from the installed app) on a dark tile.
+            tile.Background = new SolidColorBrush(Color.FromRgb(0x20, 0x21, 0x23));
+            tile.Child = new Image { Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/artwork/codex.png")), Margin = new Thickness(size * 0.12), Stretch = Stretch.Uniform };
+            return tile;
+        }
         if (Slug(name) is { } slug)
         {
             var (path, color) = Marks[slug];

@@ -852,7 +852,8 @@ public partial class MainWindow : Window
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
-    private const double BubbleMax = 560, BubbleText = BubbleMax - 32;
+    internal const double ChatSize = 13;   // one size and one font for every message
+    private const double BubbleMax = 520, BubbleText = BubbleMax - 32;
 
     private TextBox RenderEntry(Entry entry)
     {
@@ -866,16 +867,16 @@ public partial class MainWindow : Window
         else
             row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
-        var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
+        var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
-        TextBlock.SetLineHeight(content, 24);
+        TextBlock.SetLineHeight(content, ChatSize * 1.5);
         // iPhone-style contrast: my messages are a solid color with readable text, everyone else's sit on the neutral panel color.
         var bubble = mine ? new SolidColorBrush(Appearance.UserBubble(settings)) : Appearance.Parse(settings.AgentBubble) is { } own ? new SolidColorBrush(own) : (Brush)FindResource("Control");
         if (bubble is SolidColorBrush solid) content.Foreground = mine || Appearance.Parse(settings.AgentBubble) is not null ? Appearance.ReadableOn(solid.Color) : (Brush)FindResource("Text");
         card.Children.Add(content);
-        var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = 15, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
+        var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Foreground = (Brush)FindResource("Text"), Visibility = Visibility.Collapsed, Focusable = true };
-        System.Windows.Documents.Block.SetLineHeight(rich, 24);
+        System.Windows.Documents.Block.SetLineHeight(rich, ChatSize * 1.5);
         content.Tag = rich;
         card.Children.Add(rich);
         var files = new WrapPanel();
@@ -885,13 +886,13 @@ public partial class MainWindow : Window
         var bubbleBox = new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
             Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
-        // Actions sit beside the bubble, on the side facing the middle of the window, and appear on hover or keyboard focus.
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(mine ? 0 : 6, 0, mine ? 6 : 0, 0), Opacity = 0 };
+        // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));
         if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
         if (!mine) actions.Children.Add(EntryToolbar(row, entry, content));
-        var line = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment };
-        if (mine) { line.Children.Add(actions); line.Children.Add(bubbleBox); } else { line.Children.Add(bubbleBox); line.Children.Add(actions); }
+        var line = new StackPanel { HorizontalAlignment = row.HorizontalAlignment };
+        line.Children.Add(bubbleBox); line.Children.Add(actions);
         // Hover anywhere on a message to see exactly when it was sent, like Claude.
         if (entry.At is { } at) System.Windows.Controls.ToolTipService.SetToolTip(bubbleBox, at.ToLocalTime().ToString("MMM d, yyyy, h:mm tt"));
         row.Children.Add(line);

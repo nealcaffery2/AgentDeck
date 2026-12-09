@@ -26,7 +26,7 @@ internal static partial class Markdown
             {
                 body = block.Groups[2].Value;
                 p.FontWeight = FontWeights.SemiBold;
-                p.FontSize = block.Groups[1].Length switch { 1 => 20, 2 => 18, _ => 16 };
+                p.FontSize = MainWindow.ChatSize; p.FontWeight = FontWeights.SemiBold;
                 p.Margin = new Thickness(0, 6, 0, 2);
             }
             else if (block.Success)
@@ -52,7 +52,7 @@ internal static partial class Markdown
             if (m.Groups[1].Success || m.Groups[2].Success)
                 inlines.Add(new Bold(new Run(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)));
             else if (m.Groups[3].Success)
-                inlines.Add(new Run(m.Groups[3].Value) { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 13, Background = codeBackground });
+                inlines.Add(new Run(m.Groups[3].Value) { FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = MainWindow.ChatSize - 0.5, Background = codeBackground });
             else
                 inlines.Add(new Italic(new Run(m.Groups[4].Value)));
             at = m.Index + m.Length;
