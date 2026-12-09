@@ -25,6 +25,8 @@ public partial class MainWindow : Window
         this.data = data;
         settings = store.Load("settings", new Settings());
         BrowserTool.Enabled = settings.BrowserAccess;
+        BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+        BrowserDriver.Open = OpenBrowserForAgentAsync;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
@@ -113,7 +115,9 @@ public partial class MainWindow : Window
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
         var browser = new CheckBox { Content = new TextBlock { Text = "Let agents use my Chrome (Chrome asks before each connection)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
-        Section(body, "Agents", codex, claude, credits, local, browser);
+        var control = new CheckBox { Content = new TextBlock { Text = "Let agents control the browser (click, type, navigate in the Browser tab)", TextWrapping = TextWrapping.Wrap },
+            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
+        Section(body, "Agents", codex, claude, credits, local, browser, control);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
@@ -221,13 +225,14 @@ public partial class MainWindow : Window
         save.Click += (_, _) =>
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
-                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
+            BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };

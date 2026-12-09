@@ -7,6 +7,9 @@ namespace AgentDeck;
 internal static class BrowserTool
 {
     public static bool Enabled { get; set; }
+    // Control: agents drive the in-app browser through its local debugging port instead of the user's Chrome.
+    public static bool Control { get; set; }
+    public static bool Active => Enabled || Control;
     public const string Server = "agentdeck_chrome";
     private const string Package = "chrome-devtools-mcp@1.15.0";
 
@@ -25,13 +28,16 @@ internal static class BrowserTool
         }
     }
 
-    public static string ClaudeConfig => !Enabled ? """{"mcpServers":{}}"""
-        : Proxy is { } proxy
-            ? "{\"mcpServers\":{\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]}}}"
-            : "{\"mcpServers\":{\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"--autoConnect\"]}}}";
+    private static string Arg => Control ? "--browserUrl=" + BrowserDriver.Url : "--autoConnect";
+    private static string Env => Control ? ",\"env\":{\"AGENTDECK_BROWSER_URL\":\"" + BrowserDriver.Url + "\"}" : "";
 
-    public static string CodexConfig => !Enabled ? "mcp_servers={}"
+    public static string ClaudeConfig => !Active ? """{"mcpServers":{}}"""
         : Proxy is { } proxy
-            ? "mcp_servers={ " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60 } }"
-            : "mcp_servers={ " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"--autoConnect\"], startup_timeout_sec = 60 } }";
+            ? "{\"mcpServers\":{\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]" + Env + "}}}"
+            : "{\"mcpServers\":{\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"" + Arg + "\"]}}}";
+
+    public static string CodexConfig => !Active ? "mcp_servers={}"
+        : Proxy is { } proxy
+            ? "mcp_servers={ " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Control ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " } }"
+            : "mcp_servers={ " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 } }";
 }

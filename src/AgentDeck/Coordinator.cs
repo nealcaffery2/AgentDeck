@@ -332,8 +332,10 @@ internal static class Coordinator
                     break;
                 default:
                     dispatched = true;
-                    result = await OllamaClient.RunAsync(model ?? throw new InvalidOperationException("No local model was selected."),
-                        TextSafety.Clean(prompt), images, Delta, ct, schema);
+                    var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
+                    result = schema is null && images.Length == 0 && LocalBrowser.Applies(localModel)
+                        ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)
+                        : await OllamaClient.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));

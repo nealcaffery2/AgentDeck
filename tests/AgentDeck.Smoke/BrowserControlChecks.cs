@@ -1,0 +1,55 @@
+using System.IO;
+using System.Text.Json;
+using AgentDeck;
+
+internal static class BrowserControlChecks
+{
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+        Console.WriteLine("PASS: " + message);
+    }
+
+    public static void Run()
+    {
+        var tools = BrowserDriver.Tools.Select(t => JsonSerializer.SerializeToElement(t).GetProperty("function").GetProperty("name").GetString()).ToArray();
+        Require(new[] { "navigate", "click", "type", "scroll", "back", "forward", "list_tabs", "switch_tab", "screenshot", "read_page" }.All(tools.Contains),
+            "Browser control exposes navigate, click, type, scroll, back, forward, tabs, screenshot and read_page");
+
+        BrowserTool.Enabled = false; BrowserTool.Control = false;
+        Require(BrowserTool.ClaudeConfig == """{"mcpServers":{}}""" && BrowserTool.CodexConfig == "mcp_servers={}", "Both browser switches off: agents get no browser tools");
+        BrowserTool.Enabled = true;
+        Require(BrowserTool.CodexConfig.Contains("--autoConnect") && !BrowserTool.CodexConfig.Contains("browserUrl"), "Chrome toggle alone keeps the read-only Chrome connection");
+        BrowserTool.Enabled = false; BrowserTool.Control = true;
+        using (var config = JsonDocument.Parse(BrowserTool.ClaudeConfig))
+            Require(config.RootElement.GetProperty("mcpServers").GetProperty(BrowserTool.Server).GetProperty("args").EnumerateArray().Any(a => a.GetString() == "--browserUrl=" + BrowserDriver.Url),
+                "Control switch points Claude Code at the in-app browser debugging port");
+        Require(BrowserTool.CodexConfig.Contains("--browserUrl=" + BrowserDriver.Url) && BrowserTool.Active, "Control switch points Codex at the same in-app browser");
+        BrowserTool.Control = false;
+
+        // Tool loop: a scripted model opens a page, reads it, clicks the link, then answers. Each call is shown in chat.
+        var model = new LocalModel("qwen3.5:4b", ["completion", "tools"]);
+        BrowserDriver.Control = true; BrowserDriver.Open = () => throw new InvalidOperationException("unused");
+        Require(LocalBrowser.Applies(model) && !LocalBrowser.Applies(new LocalModel("plain", ["completion"])), "Only tool-capable local models get the browser loop, and only when control is on");
+        var script = new Queue<string>(["navigate", "read_page", "click", "done"]);
+        var shown = new List<string>();
+        var calls = new List<string>();
+        Task<(JsonElement, int?, int?)> Chat(LocalModel m, IEnumerable<object> messages, object[] t, CancellationToken ct)
+        {
+            var next = script.Dequeue();
+            var json = next == "done" ? """{"role":"assistant","content":"Clicked the More information link."}"""
+                : "{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"function\":{\"name\":\"" + next + "\",\"arguments\":" + (next == "navigate" ? "{\"url\":\"example.com\"}" : next == "click" ? "{\"text\":\"More information\"}" : "{}") + "}}]}";
+            return Task.FromResult((JsonDocument.Parse(json).RootElement.Clone(), (int?)10, (int?)5));
+        }
+        var result = LocalBrowser.RunAsync(model, "open example.com and click the More information link", shown.Add, Path.GetTempPath(), CancellationToken.None, Chat,
+            (name, args, _) => { calls.Add(name + " " + args.GetRawText()); return Task.FromResult("ok"); }).GetAwaiter().GetResult();
+        Require(string.Join(",", calls.Select(c => c.Split(' ')[0])) == "navigate,read_page,click" && result.Text.Contains("More information") && shown.Count == 3 && shown[0].Contains("[browser] navigate"),
+            "Local model loop runs navigate, read_page, click, shows each call in chat and returns the answer");
+
+        // The step cap stops a model that never finishes.
+        script = new Queue<string>(Enumerable.Repeat("scroll", LocalBrowser.MaxSteps + 3));
+        try { LocalBrowser.RunAsync(model, "loop", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (_, _, _) => Task.FromResult("ok")).GetAwaiter().GetResult(); Require(false, "step cap"); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("browser steps")) { Require(script.Count == 3, "Browser loop stops at the step cap"); }
+        BrowserDriver.Control = false; BrowserDriver.Open = null;
+    }
+}

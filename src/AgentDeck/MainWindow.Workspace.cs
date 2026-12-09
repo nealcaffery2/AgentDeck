@@ -325,6 +325,20 @@ public partial class MainWindow
 
     internal WebView2? BrowserWeb { get; private set; }
 
+    // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
+    // that Codex and Claude Code reach through chrome-devtools-mcp.
+    private Task<CoreWebView2Environment>? webEnvironment;
+    private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
+        new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
+
+    // For agents: open the Browser tab if needed and wait for the page engine to start.
+    private async Task<WebView2> OpenBrowserForAgentAsync()
+    {
+        ShowTool("Browser", false);
+        for (var i = 0; i < 100 && BrowserWeb?.CoreWebView2 is null; i++) await Task.Delay(150);
+        return BrowserWeb is { CoreWebView2: not null } web ? web : throw new InvalidOperationException("The in-app browser did not start.");
+    }
+
     private FrameworkElement BrowserView()
     {
         var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
@@ -367,8 +381,7 @@ public partial class MainWindow
             if (web.CoreWebView2 is not null) return;
             try
             {
-                var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
-                await web.EnsureCoreWebView2Async(environment);
+                await web.EnsureCoreWebView2Async(await WebEnvironment());
                 web.CoreWebView2!.SourceChanged += (_, _) => { if (!address.IsKeyboardFocused) address.Text = web.Source.AbsoluteUri; };
                 Go();
             }
@@ -416,8 +429,7 @@ public partial class MainWindow
         if (terminalWeb is null || terminalWeb.CoreWebView2 is not null) return;
         try
         {
-            var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
-            await terminalWeb.EnsureCoreWebView2Async(environment);
+            await terminalWeb.EnsureCoreWebView2Async(await WebEnvironment());
             var core = terminalWeb.CoreWebView2!;
             core.SetVirtualHostNameToFolderMapping("agentdeck.terminal", Path.Combine(AppContext.BaseDirectory, "Terminal"), CoreWebView2HostResourceAccessKind.Allow);
             core.Settings.AreDefaultContextMenusEnabled = false;
