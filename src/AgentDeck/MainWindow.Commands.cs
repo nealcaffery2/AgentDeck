@@ -21,6 +21,9 @@ public partial class MainWindow
         ("/finish", "Wrap up this task, compact and archive the chat"),
         ("/goal", "Set or change this chat's end goal"),
         ("/routine", "Add a routine for the selected agent"),
+        ("/workers", "Send or review worker requests in this team project"),
+        ("/remember", "Save a fact to the selected agent's memory"),
+        ("/memory", "Open the selected agent's profile to review its memory"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
     ];
@@ -127,7 +130,8 @@ public partial class MainWindow
     // Returns true when the prompt was a command and nothing should be sent to an agent.
     internal bool RunCommand(string prompt)
     {
-        var name = prompt.Split(' ', 2)[0].ToLowerInvariant();
+        var separator = prompt.IndexOfAny([' ', '\t', '\r', '\n']);
+        var name = (separator < 0 ? prompt : prompt[..separator]).ToLowerInvariant();
         var rest = prompt.Length > name.Length ? prompt[name.Length..].Trim() : "";
         if (Commands.All(c => c.Name != name)) return false;
         Prompt.Clear();
@@ -148,10 +152,44 @@ public partial class MainWindow
                 if (ActiveAgent is { Id: not "model" } agent) AddRoutine(agent);
                 else Note("Pick a saved agent under the chat first; routines belong to an agent.");
                 break;
+            case "/workers": ShowTeamWorkers(); break;
+            case "/remember":
+                RememberFromComposer(rest);
+                break;
+            case "/memory":
+                if (ActiveAgent is { Id: not "model" } profile) EditAgent(profile);
+                else ComposerStatus.Text = "Select a saved agent to review its memory.";
+                break;
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;
         }
         return true;
+    }
+
+    private void RememberFromComposer(string fact)
+    {
+        if (ActiveAgent is not { Id: not "model" } agent)
+        {
+            Prompt.Text = "/remember " + fact;
+            ComposerStatus.Text = "Select a saved agent to remember this fact.";
+            return;
+        }
+        if (fact.Length is 0 or > 500 || fact.Contains('\n') || fact.Contains('\r'))
+        {
+            Prompt.Text = "/remember " + fact;
+            ComposerStatus.Text = "Enter /remember followed by one line of up to 500 characters.";
+            return;
+        }
+        try
+        {
+            SaveMemories(agent, [fact]);
+            ComposerStatus.Text = $"Saved to {agent.Name}'s memory.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Prompt.Text = "/remember " + fact;
+            ComposerStatus.Text = "Could not save memory. " + ShortError(ex);
+        }
     }
 
     private void Note(string text) => Conversation.Children.Add(new TextBlock { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 14) });

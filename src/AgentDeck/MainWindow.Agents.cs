@@ -318,6 +318,11 @@ public partial class MainWindow
     {
         var facts = MemoryBlocks().Matches(output).SelectMany(m => m.Groups[1].Value.Split('\n')).Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).ToArray();
         if (facts.Length == 0) return;
+        SaveMemories(agent, facts);
+    }
+
+    private void SaveMemories(AgentProfile agent, string[] facts)
+    {
         Directory.CreateDirectory(AgentFolder(agent));
         File.AppendAllLines(System.IO.Path.Combine(AgentFolder(agent), "MEMORY.md"), facts.Select(f => $"- {f} ({DateTime.Now:yyyy-MM-dd})"));
         Log($"{agent.Name} saved {facts.Length} memory {(facts.Length == 1 ? "fact" : "facts")}");

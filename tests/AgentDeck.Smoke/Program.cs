@@ -184,8 +184,14 @@ static async Task<int> RunAsync(string[] args)
         if (runLocal)
         {
             var model = models.First(m => m.Name == "qwen3.5:9b");
-            var result = await OllamaClient.RunAsync(model, "Reply with only the word MINT.", [], _ => { }, ct);
-            Require(result.Text.Trim().Trim('.') == "MINT", $"Actual Ollama response ({result.InputTokens}/{result.OutputTokens} input/output tokens)");
+            const string worker = "fedcba98";
+            var shared = Path.Combine(directory, "team");
+            var request = TeamWorkers.Send(shared, "01234567", worker, "Reply with only the word MINT.");
+            var result = await TeamWorkers.RunAsync(shared, request, worker, model, ct);
+            Require(result is not null && result.Text.Trim().Trim('.') == "MINT" &&
+                TeamWorkers.Result(shared, request)?.Text == result.Text, "Team worker runs Ollama locally and writes the actual reply");
+            Require(await TeamWorkers.RunAsync(shared, request, worker, model, ct) is null,
+                "Team worker skips a request with an existing result");
         }
         if (args.Contains("--codex"))
         {

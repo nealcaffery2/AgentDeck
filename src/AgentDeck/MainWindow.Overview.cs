@@ -8,7 +8,7 @@ using System.Windows.Threading;
 namespace AgentDeck;
 
 // Recurring work an agent does on its own: a prompt on a schedule, switched on and off from the agent's profile.
-internal sealed record Routine(string Id, string AgentId, string Title, string Prompt, int EveryMinutes, bool WeekdaysOnly, bool On, DateTimeOffset? LastRun = null)
+internal sealed record Routine(string Id, string AgentId, string Title, string Prompt, int EveryMinutes, bool WeekdaysOnly, bool On, DateTimeOffset? LastRun = null, string? ProjectId = null)
 {
     public string Schedule => (EveryMinutes switch
     {
@@ -18,7 +18,8 @@ internal sealed record Routine(string Id, string AgentId, string Title, string P
         _ => "Every day",
     }) + (WeekdaysOnly ? " on weekdays" : "");
 
-    public bool Due(DateTimeOffset now) => On && (!WeekdaysOnly || now.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
+    public bool Due(string projectId, DateTimeOffset now) => ProjectId == projectId && On
+        && (!WeekdaysOnly || now.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
         && (LastRun is not { } last || now - last >= TimeSpan.FromMinutes(EveryMinutes));
 }
 
@@ -42,14 +43,25 @@ public partial class MainWindow
 
     internal void RunDueRoutine()
     {
-        if (activeRun is not null || project is null) return;
+        if (project is null || !RoutineReady) return;
         var now = DateTimeOffset.Now;
-        if (routines.FirstOrDefault(r => r.Due(now) && agentProfiles.Any(a => a.Id == r.AgentId)) is not { } routine) return;
+        var routinesByAgent = routines.FirstOrDefault(r => r.Due(project.Id, now) && agentProfiles.Any(a => a.Id == r.AgentId));
+        if (routinesByAgent is not null) StartRoutine(routinesByAgent, agentProfiles.First(a => a.Id == routinesByAgent.AgentId), now);
+    }
+
+    private bool RoutineReady => activeRun is null && !teamWorkersOpen && string.IsNullOrWhiteSpace(Prompt.Text)
+        && draft.Count == 0 && selectedSkills.Length == 0 && approvedPlan is null && !freshContext;
+
+    private void StartRoutine(Routine routine, AgentProfile agent, DateTimeOffset now)
+    {
+        if (!RoutineReady || !routine.On || routine.ProjectId != project?.Id)
+        {
+            ComposerStatus.Text = "Finish or clear the current draft before starting this project's routine.";
+            return;
+        }
         SaveRoutine(routine with { LastRun = now });
-        AgentPick.SelectedItem = agentProfiles.First(a => a.Id == routine.AgentId).Name;
-        Prompt.Text = routine.Prompt;
         Log($"Routine: {routine.Title}");
-        Submit(this, new RoutedEventArgs());
+        SubmitPrompt((routine, agent));
     }
 
     internal void SaveRoutine(Routine routine)
@@ -114,13 +126,23 @@ public partial class MainWindow
         {
             body.Children.Add(Head("Routines"));
             var list = new StackPanel();
-            foreach (var routine in routines.Where(r => r.AgentId == agent.Id).OrderBy(r => r.Title))
+            foreach (var routine in routines.Where(r => r.AgentId == agent.Id &&
+                (r.ProjectId is null || r.ProjectId == project?.Id)).OrderBy(r => r.Title))
             {
-                var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = routine.On, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.Prompt };
-                System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
-                var id = routine.Id;
-                toggle.Click += (_, _) => SaveRoutine(routines.First(r => r.Id == id) with { On = toggle.IsChecked == true });
-                list.Children.Add(Line("", routine.Title, routine.Schedule, right: toggle));
+                var bound = routine.ProjectId is not null;
+                var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = bound && routine.On,
+                    IsEnabled = project is not null, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.Prompt };
+                System.Windows.Automation.AutomationProperties.SetName(toggle, $"Enable {routine.Title} in this project");
+                toggle.Click += (_, _) =>
+                {
+                    if (project is null) return;
+                    var saved = routines.First(r => r.Id == routine.Id);
+                    SaveRoutine(saved with { On = toggle.IsChecked == true, ProjectId = project.Id });
+                    RefreshOverview();
+                };
+                var detail = !bound ? "Enable to assign to this project" : routine.On ? routine.Schedule + " · Click to run now" : routine.Schedule;
+                Action? runNow = bound && routine.On ? () => StartRoutine(routines.First(r => r.Id == routine.Id), agent, DateTimeOffset.Now) : null;
+                list.Children.Add(Line("", routine.Title, detail, runNow, toggle));
             }
             list.Children.Add(Line("", "Add a routine", "A prompt this agent runs on a schedule", () => AddRoutine(agent)));
             body.Children.Add(Card(list));
@@ -134,6 +156,7 @@ public partial class MainWindow
             env.Children.Add(Line("", project.Name, project.Root ?? "No folder yet", project.Root is { } root ? () => Process.Start("explorer.exe", $"\"{root}\"") : null));
         if (environmentLine.Length > 0) env.Children.Add(Line("", environmentLine));
         env.Children.Add(Line("", "Library", Library, OpenLibrary));
+        if (IsTeam) env.Children.Add(Line("", "Team workers", "Send or review a local-model request", ShowTeamWorkers));
         body.Children.Add(Card(env));
 
         // Context: what this chat sends to the model, by part.
@@ -231,6 +254,7 @@ public partial class MainWindow
 
     private void AddRoutine(AgentProfile agent)
     {
+        if (project is not { } current) return;
         SettingsTitle.Text = $"New routine for {agent.Name}";
         var body = SettingsBody;
         body.Children.Clear();
@@ -246,13 +270,13 @@ public partial class MainWindow
         {
             if (title.Text.Trim().Length == 0 || prompt.Text.Trim().Length == 0) { error.Text = "Give it a name and say what to do."; return; }
             var minutes = new[] { 30, 60, 240, 1440 }[Math.Max(0, every.SelectedIndex)];
-            SaveRoutine(new Routine(Guid.NewGuid().ToString("N"), agent.Id, title.Text.Trim(), prompt.Text.Trim(), minutes, weekdays.IsChecked == true, true, DateTimeOffset.Now));
+            SaveRoutine(new Routine(Guid.NewGuid().ToString("N"), agent.Id, title.Text.Trim(), prompt.Text.Trim(), minutes, weekdays.IsChecked == true, true, DateTimeOffset.Now, current.Id));
             CloseSettings(this, new RoutedEventArgs());
             RefreshOverview();
         };
         Section(body, "Routine", new TextBlock { Text = "Name", FontSize = 12 }, title, new TextBlock { Text = "What to do each time", FontSize = 12, Margin = new Thickness(0, 10, 0, 0) }, prompt,
             new TextBlock { Text = "How often", FontSize = 12, Margin = new Thickness(0, 10, 0, 0) }, every, weekdays,
-            new TextBlock { Text = "Runs in the open project while AgentDeck is open, when no other run is going.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+            new TextBlock { Text = "Runs in this project in Ask mode while AgentDeck is open and the composer is idle.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         body.Children.Add(save);
         body.Children.Add(error);
         SettingsPanel.Visibility = Visibility.Visible;

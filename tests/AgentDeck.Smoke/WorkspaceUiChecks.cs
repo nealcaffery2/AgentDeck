@@ -114,6 +114,25 @@ internal static class WorkspaceUiChecks
         delegated = true;
         Require(window.AgentRoute(solo, false, ref delegated) is (Agent.Ollama, { Name: "qwen3.5:9b" }) && !delegated, "A single local model agent runs on its own");
         Require(window.AgentPrelude(felix).Contains("You are Felix") && window.AgentPrelude(felix).Contains("Ship small changes"), "The agent's soul and memory open every chat");
+        const string fact = "Prefer small commits.";
+        var memoryAgentPicker = (ComboBox)window.FindName("AgentPick");
+        var composer = (TextBox)window.FindName("Prompt");
+        memoryAgentPicker.SelectedItem = MainWindow.SmartRouting;
+        Require(window.RunCommand("/remember " + fact) && composer.Text == "/remember " + fact
+            && !window.AgentPrelude(felix).Contains(fact), "Remember preserves the draft until a saved agent is selected");
+        memoryAgentPicker.SelectedItem = felix.Name;
+        Require(window.RunCommand(composer.Text) && composer.Text.Length == 0
+            && window.AgentPrelude(felix).Contains(fact), "Remember saves locally and the saved agent sees the fact in its next prompt");
+        Require(window.RunCommand("/remember " + new string('x', 501)) && composer.Text.Length > 0
+            && !window.AgentPrelude(felix).Contains(new string('x', 501)), "Remember rejects overlong facts and preserves the draft");
+        composer.Clear();
+        var monday = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        var routine = new Routine("review", felix.Id, "Review", "Review my notes.", 60, true, true, monday);
+        Require(!routine.Due("project-a", monday.AddHours(1)), "Legacy routines wait for the user to assign a project");
+        routine = routine with { ProjectId = "project-a" };
+        Require(routine.Due("project-a", monday.AddHours(1)) && !routine.Due("project-b", monday.AddHours(1))
+            && !routine.Due("project-a", monday.AddMinutes(59)) && !routine.Due("project-a", monday.AddDays(5)),
+            "Routines respect the bound project, interval and weekday schedule");
         var lib = window.Library;
         File.WriteAllText(Path.Combine(lib, "MAIN.md"), "Always use wrangler for Cloudflare.");
         Directory.CreateDirectory(Path.Combine(lib, "clozr"));

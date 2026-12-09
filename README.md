@@ -26,6 +26,16 @@ For a multi-step text objective, choose **Orchestrate**. AgentDeck plans a depen
 
 **Project tools** shows Git status and diffs and lets you configure a validation command. **Build** asks for approval before local workers edit an isolated worktree and presents the diff for review. An eligible tool-capable Ollama model can plan and execute the edit when cloud providers are paused. **Full** can keep changes on the worktree branch after the configured validation passes. Use an approved validation command for trusted projects because it can execute project code.
 
+## Agent memory and routines
+
+Select a saved agent to use `/remember <fact>` and `/memory`. Create a routine with `/routine`. Routines run in Ask mode for the project where you created them, while AgentDeck is open and the composer is idle. Click an enabled routine in Overview to run it now. Enable an older routine in the project you want it to use to assign it to that project.
+
+## Team workers
+
+Both computers open a team project that uses the same synced folder. In Overview, select **Team workers**, or enter `/workers`. The worker copies their ID and shares it with the requester. The requester enters that ID and sends a text prompt. The worker refreshes requests, previews the prompt, chooses an available local Ollama model, and selects **Run and share result**. The requester refreshes to read the reply.
+
+Use a shared folder limited to the intended teammates. Pending requests and replies are files in its `agentdeck-workers` subfolder. The worker runs one text-only job at a time, with a five-minute limit. It returns text for review and receives only the submitted prompt, with no automatic attachments, local skills, or tools.
+
 ## Use AgentDeck from Claude Code or Codex
 
 Local runs automatically retrieve up to three relevant compact skills from `%USERPROFILE%/LocalAI/skills`. The 25-skill library is shared with the isolated local Claude and Codex homes. The loader checks approved file hashes, bounds the added context, ignores attached source when choosing skills, and leaves ordinary runs available if the catalog is missing or invalid. The execution monitor and MCP result footer report the selected skill names. This adds instructions at inference time; it does not train model weights or grant tools and permissions.

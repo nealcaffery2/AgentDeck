@@ -62,6 +62,31 @@ internal static class BrowserControlChecks
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
 
+        var requesterCopy = Path.Combine(shared, "requester");
+        var workerCopy = Path.Combine(shared, "worker");
+        const string requester = "0123abcd";
+        const string worker = "4567efab";
+        var job = TeamWorkers.Send(requesterCopy, requester, worker.ToUpperInvariant(), "Review this C# function.");
+        var requesterFiles = Path.Combine(requesterCopy, "agentdeck-workers");
+        var workerFiles = Path.Combine(workerCopy, "agentdeck-workers");
+        Directory.CreateDirectory(workerFiles);
+        var requestFile = $"request-{job.Id:N}.json";
+        File.Copy(Path.Combine(requesterFiles, requestFile), Path.Combine(workerFiles, requestFile));
+        File.WriteAllText(Path.Combine(workerFiles, "request-partial.json"), "{");
+        Require(TeamWorkers.ReadRequests(workerCopy, worker).SequenceEqual([job]) &&
+            TeamWorkers.ReadRequests(workerCopy, "aaaaaaaa").Length == 0 && TeamWorkers.Result(workerCopy, job) is null,
+            "Team worker receives the exact prompt for its ID and ignores unrelated or incomplete requests");
+        var rejected = false;
+        try { TeamWorkers.Complete(workerCopy, job, "aaaaaaaa", "wrong worker"); }
+        catch (InvalidOperationException) { rejected = true; }
+        Require(rejected && TeamWorkers.Result(workerCopy, job) is null, "Team worker rejects completion by an unrelated worker");
+        TeamWorkers.Complete(workerCopy, job, worker, "Use a guard clause.");
+        var resultFile = $"result-{job.Id:N}.json";
+        File.Copy(Path.Combine(workerFiles, resultFile), Path.Combine(requesterFiles, resultFile));
+        Require(TeamWorkers.ReadRequests(requesterCopy, requester).SequenceEqual([job]) &&
+            TeamWorkers.Result(requesterCopy, job) is { Text: "Use a guard clause.", Worker: worker },
+            "Team worker result reaches the requester through a separate synced copy");
+
         // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.
         var repo = Path.Combine(Path.GetTempPath(), "deck-upd-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(repo, "src", "AgentDeck"));

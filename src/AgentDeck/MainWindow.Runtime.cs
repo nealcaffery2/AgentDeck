@@ -112,23 +112,26 @@ public partial class MainWindow
         catch (Exception ex) { return (false, $"Claude Code · {ShortError(ex)}"); }
     }
 
-    private async void Submit(object sender, RoutedEventArgs e)
+    private void Submit(object sender, RoutedEventArgs e) => SubmitPrompt();
+
+    private async void SubmitPrompt((Routine Job, AgentProfile Agent)? scheduled = null)
     {
-        if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
+        var input = scheduled?.Job.Prompt ?? Prompt.Text;
+        if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(input))
             return;
-        var prompt = TextSafety.Clean(Prompt.Text.Trim());
-        if (RunCommand(prompt)) return;
+        var prompt = TextSafety.Clean(input.Trim());
+        if (scheduled is null && RunCommand(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
-        var mode = RunMode.SelectedItem as string ?? "Ask";
+        var mode = scheduled is null ? RunMode.SelectedItem as string ?? "Ask" : "Ask";
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
-        var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
+        var delegated = scheduled is null && (DelegateTask.IsChecked == true || worktreeRun || planOnly);
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var agent = ActiveAgent;
+        var agent = scheduled?.Agent ?? ActiveAgent;
         (Agent Agent, LocalModel? Model) route;
         string context;
         try
@@ -230,7 +233,7 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            AddEntry(new Entry("You", prompt, draft.ToArray()));
+            AddEntry(new Entry(scheduled is { } routine ? $"Routine · {routine.Job.Title}" : "You", prompt, draft.ToArray()));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
