@@ -358,7 +358,7 @@ public partial class MainWindow : Window
         for (var i = 0; i < code.Count; i++)
         {
             var (language, body) = code[i];
-            AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} lines", open,
+            AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
                 new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
                     Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
