@@ -14,7 +14,12 @@ public partial class MainWindow
     private void LoadConnectors()
     {
         connectors = store.Load<List<ConnectorState>>("connectors", []);
-        Connectors.Apply(connectors);
+        foreach (var legacy in connectors.Where(c => c.Id is "agentmail" or "agentphone" && c.Secret is not null))
+        {
+            var service = legacy.Id == "agentmail" ? "email" : "phone";
+            if (store.Load<CommunicationAccount?>("communication:" + service, null) is null) store.Save("communication:" + service, new CommunicationAccount(legacy.On, legacy.Secret));
+        }
+        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
@@ -203,8 +208,12 @@ public partial class MainWindow
         var rows = new List<(ConnectorDef Def, CheckBox On, PasswordBox Key)>();
         var github = new Button { Content = "Manage GitHub accounts and repository sync…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12) };
         github.Click += ShowGitHub; body.Children.Add(github);
+        var native = new WrapPanel();
+        var emailPhone = new Button { Content = "Email and phone setup", Margin = new Thickness(0, 0, 6, 8) }; emailPhone.Click += ShowCommunications; native.Children.Add(emailPhone);
+        var hermes = new Button { Content = "Hermes runtime", Margin = new Thickness(0, 0, 6, 8) }; hermes.Click += ShowHermes; native.Children.Add(hermes); body.Children.Add(native);
         foreach (var def in Connectors.All)
         {
+            if (def.Id is "agentmail" or "agentphone") continue; // Native account setup works across all task adapters.
             var saved = connectors.FirstOrDefault(c => c.Id == def.Id);
             var on = new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(def.Name, 22), new TextBlock { Text = def.Name, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, IsChecked = saved?.On == true };
             var key = new PasswordBox { Margin = new Thickness(0, 4, 0, 4), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = def.KeyLabel };

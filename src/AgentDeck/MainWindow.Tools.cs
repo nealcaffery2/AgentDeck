@@ -19,6 +19,8 @@ public partial class MainWindow
         var allowed = server == DeckTools.Server ? session.Allowed.Contains(tool) :
             session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
         if (!allowed) return false;
+        // Native communication tools review the exact outbound transaction themselves; avoid two dialogs.
+        if (server == DeckTools.Server && tool == "communications") return true;
         var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
             ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
         Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
@@ -77,6 +79,7 @@ public partial class MainWindow
                 return await RemoteWorkspaceTool(name, args, session, ct);
             switch (name)
             {
+                case "communications": return await CommunicationTool(args, session, ct);
                 case "files_list":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");

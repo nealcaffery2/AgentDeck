@@ -100,18 +100,20 @@ internal static class GeneralWorkspaceChecks
             Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
             Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
             var fixture = Path.Combine(folder, "pipe-readable.md"); await File.WriteAllTextAsync(fixture, "PIPE_READ_OK");
-            using (var scope = new WorkspaceSession { Needs = TaskNeeds.Analyze("Read project files", null, false), Root = folder, ProjectId = "general", Invoke = (_, _, ct) => File.ReadAllTextAsync(fixture, ct) })
+            using (var scope = new WorkspaceSession { ToolPipe = (string)typeof(MainWindow).GetField("taskToolPipe", Flags)!.GetValue(window)!, Needs = TaskNeeds.Analyze("Read project files", null, false), Root = folder, ProjectId = "general", Invoke = (_, _, ct) => File.ReadAllTextAsync(fixture, ct) })
             {
                 typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, scope); WorkspaceSession.Current.Value = scope;
                 try
                 {
                     var read = await ReadMcpAsync(folder, false);
-                    Check(read.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString() == "PIPE_READ_OK", "A real MCP child reaches the correct desktop instance and executes an authorized read");
+                    var readText = read.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+                    Check(readText == "PIPE_READ_OK", "A real MCP child reaches the correct desktop instance and executes an authorized read" + (readText == "PIPE_READ_OK" ? "" : ": " + readText));
                     var denied = await ReadMcpAsync(folder, true);
                     Check(denied.GetProperty("result").GetProperty("isError").GetBoolean() && scope.Calls == 1, "A different task token cannot execute through the native MCP pipe");
                 }
                 finally { typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, null); }
             }
+            await HermesChecks.LiveAsync(window, folder);
             if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_WORKSPACE") is { Length: > 0 } modelName)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));

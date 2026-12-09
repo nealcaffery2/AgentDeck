@@ -24,7 +24,7 @@ internal static class WorkspaceUiChecks
 
     private static void CheckWorkspace(bool liveBrowser)
     {
-        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var app = new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);

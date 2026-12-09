@@ -212,6 +212,10 @@ internal static class FeatureChecks
         var importedNote = Path.Combine(folder, "agent-role-note.md"); File.WriteAllText(importedNote, "Remember to cite search evidence.");
         Check((bool)typeof(MainWindow).GetMethod("ImportAgentDrop", Flags)!.Invoke(window, [new[] { importedNote }])!, "Markdown drops are handled by the open agent editor");
         Capture(window, "agent-setup");
+        typeof(MainWindow).GetMethod("ShowCommunications", Flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+        foreach (var width in new[] { 960, 1440, 3440 }) { Capture(window, "email-phone-" + width, width); Check(Children((StackPanel)window.FindName("SettingsBody")).OfType<Button>().All(b => b.ActualWidth <= 332), "Email and phone controls fit at " + width + " DIP"); }
+        typeof(MainWindow).GetMethod("ShowHermes", Flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+        Capture(window, "hermes-setup");
         window.Close();
     }
 }

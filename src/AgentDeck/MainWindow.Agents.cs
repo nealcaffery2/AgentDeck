@@ -12,7 +12,7 @@ namespace AgentDeck;
 
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
-    string[]? Connections = null, bool Onboarding = false, string? Repository = null);
+    string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -253,7 +253,7 @@ public partial class MainWindow
         import.Click += (_, _) => { var picker = new OpenFileDialog { Filter = "Markdown|*.md", Multiselect = true }; if (picker.ShowDialog(this) == true) Import(picker.FileNames); };
         agentMarkdownDrop = Import; agentMarkdownTarget = import;
         Section(body, "Import", importStatus, import);
-        var connections = Checks(Connectors.All.Select(c => (c.Name + (Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
+        var connections = Checks(Connectors.All.Select(c => (c.Name + (c.Id is "agentmail" or "agentphone" ? " · " + CommunicationStatus(c.Id == "agentmail" ? "email" : "phone", draftAgent) : Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
         var connect = new Button { Content = "Save and manage account sign-ins…", Style = (Style)FindResource("QuietButton") };
         Section(body, "Connections", connections, Hint("Selecting a connection makes it available to this agent after the account is connected. Email and phone require their own account access."), connect);
         var repository = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new object[] { "No default repository" }.Concat(GitLinks), Margin = new Thickness(0, 4, 0, 12) };

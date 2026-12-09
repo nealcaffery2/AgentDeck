@@ -52,6 +52,13 @@ internal static class OllamaClient
         }
         throw new InvalidOperationException("Ollama's download stream ended without confirming success. Retry to resume cached layers.");
     }
+    internal static async Task RequireHermesContextAsync(string model, CancellationToken ct)
+    {
+        using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
+        if (context < 64000) throw new InvalidOperationException("This model does not advertise Hermes' required 64K context capacity. Choose a compatible model.");
+    }
 
     public static async Task<string> ResidentStatusAsync(CancellationToken ct)
     {

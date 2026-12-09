@@ -41,7 +41,7 @@ public partial class MainWindow
             : $"I'm {agent.Name}. My goal is {agent.Role}. I've prepared my baseline skills and matched role skills. You can change my skills and connections here or in Edit agent.\n\n" + AgentConnectionStatus(agent) + "\n\nWhat should I work on first?", []));
     }
     private string AgentConnectionStatus(AgentProfile agent) => string.Join("\n", (agent.Connections ?? AgentKit.Connections).Select(id =>
-        (Connectors.All.FirstOrDefault(c => c.Id == id)?.Name ?? id) + ": " + (id == Connectors.PhoneHarness ? Connectors.OnPath(id) ? "Installed" : "Needs installation" : Connectors.Active.Any(c => c.Id == id) ? "Enabled; task adapter must have access" : "Needs sign-in or an API key")));
+        (Connectors.All.FirstOrDefault(c => c.Id == id)?.Name ?? id) + ": " + (id is "agentmail" or "agentphone" ? CommunicationStatus(id == "agentmail" ? "email" : "phone", agent) : id == Connectors.PhoneHarness ? Connectors.OnPath(id) ? "Installed" : "Needs installation" : Connectors.Active.Any(c => c.Id == id) ? "Enabled; task adapter must have access" : "Needs sign-in or an API key")));
 
     private bool HandleAgentSetup(string prompt)
     {

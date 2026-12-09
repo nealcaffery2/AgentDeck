@@ -25,6 +25,7 @@ public partial class MainWindow
     private TextBlock? fileTitle;
     private FileSystemWatcher? fileWatch;
     private string? terminalRoot;
+    private string taskToolPipe = "";
 
     private void InitWorkspace()
     {
@@ -35,7 +36,7 @@ public partial class MainWindow
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
         Closed += (_, _) => toolsStop.Cancel();
-        DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
+        taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);

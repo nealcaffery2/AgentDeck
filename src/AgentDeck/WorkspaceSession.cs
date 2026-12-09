@@ -9,11 +9,17 @@ internal sealed class WorkspaceSession : IDisposable
 {
     public static readonly AsyncLocal<WorkspaceSession?> Current = new();
     public string Id { get; } = Guid.NewGuid().ToString("N");
+    public string? ToolPipe { get; init; }
     public string? Root { get; init; }
     public string ProjectId { get; init; } = "";
     public string? AgentId { get; init; }
     public string[]? ConnectionIds { get; init; }
     public GitHubLink? Repository { get; init; }
+    public HermesOptions? Hermes { get; init; }
+    public string? HermesHome { get; init; }
+    public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
+    public Dictionary<string, string> OutboundAttempts { get; } = [];
+    public string[]? RestrictTools { get; init; }
     public Attachment[] Attachments { get; init; } = [];
     public string Goal { get; init; } = "";
     public required TaskNeeds Needs { get; init; }
@@ -26,7 +32,7 @@ internal sealed class WorkspaceSession : IDisposable
     public int Calls { get; private set; }
     public int SuccessfulCalls { get; private set; }
     public string? CapturedImage { get; set; }
-    public string[] Allowed => Names(Needs, Root);
+    public string[] Allowed => Names(Needs, Root).Where(n => RestrictTools is null || RestrictTools.Contains(n)).ToArray();
     public static string[] Names(TaskNeeds needs, string? root)
     {
         var names = new List<string>();
@@ -37,6 +43,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Routines) names.AddRange(["routine_create", "routine_list", "routine_update"]);
         if (needs.AgentManagement) names.AddRange(["agent_update", "agent_add_skill", "agent_connect"]);
         if (needs.GitHub) names.AddRange(["github_status", "github_sync"]);
+        if (needs.Communications) names.Add("communications");
         return names.ToArray();
     }
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)

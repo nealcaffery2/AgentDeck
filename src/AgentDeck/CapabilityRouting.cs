@@ -3,9 +3,9 @@ using System.Text.RegularExpressions;
 namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
-internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false)
+internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false)
 {
-    public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Target == ToolTarget.RemoteComputer;
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
@@ -30,11 +30,12 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (browser || files || terminal || routines || generate || connector) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
-        return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management,
+        var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
+        return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github);
+            management, github, communications);
     }
-    public string Describe() => string.Join(", ", new[] { Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+    public string Describe() => string.Join(", ", new[] { Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
@@ -47,6 +48,11 @@ internal static class CapabilityRouter
 {
     public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now)
     {
+        CheckAccess(needs, access);
+        return SelectEligible(settings, roster, needs, history, now);
+    }
+    internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
+    {
         if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
@@ -56,7 +62,9 @@ internal static class CapabilityRouter
         if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
-
+    }
+    private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
+    {
         var local = roster.Models.Where(m => !needs.Connector && m.Completion && (!needs.Vision || m.Vision) && (!needs.Tools || m.Capabilities.Contains("tools"))
             && (m.ContextTokens == 0 ? 8192 : m.ContextTokens) >= needs.ContextTokens + 2048
             && (needs.Target != ToolTarget.PersonalBrowser) && (!settings.LocalPaused)

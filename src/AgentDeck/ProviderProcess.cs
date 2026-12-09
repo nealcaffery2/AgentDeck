@@ -12,7 +12,8 @@ internal sealed class ProviderProcess : IDisposable
 
     public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null)
     {
-        var start = new ProcessStartInfo(ToolPath.Find(command) ?? throw new InvalidOperationException($"{command} executable was not found."))
+        var executable = Path.IsPathFullyQualified(command) && File.Exists(command) ? command : ToolPath.Find(command);
+        var start = new ProcessStartInfo(executable ?? throw new InvalidOperationException($"{command} executable was not found."))
         {
             WorkingDirectory = cwd, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true, StandardInputEncoding = new UTF8Encoding(false),

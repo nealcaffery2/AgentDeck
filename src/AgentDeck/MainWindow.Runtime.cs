@@ -153,6 +153,7 @@ public partial class MainWindow
         approvedPlan = null;
         string? branch = null;
         var agent = ActiveAgent;
+        var hermesOptions = HermesSettings;
         (Agent Agent, LocalModel? Model) route;
         string context;
         WorkspaceAccess access = new();
@@ -227,15 +228,29 @@ public partial class MainWindow
             if (!worktreeRun && !planOnly && !swarm)
             {
                 access = WorkspaceAccessFor(project.Root);
+                CapabilityRouter.CheckAccess(needs, access);
                 var inventory = EffectiveRoster();
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
-                var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
-                if ((agent is null && !delegated) || needs.Tools || needs.Vision || strict) route = eligible.Choice;
-                routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
+                if (agent?.Thinker == "Hermes" && !strict && !needs.Vision && !needs.Connector)
+                {
+                    HermesClient.Validate(hermesOptions);
+                    if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
+                    route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + " · task-scoped AgentDeck tools";
+                }
+                else
+                {
+                    var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
+                    if ((agent is null && !delegated) || needs.Tools || needs.Vision || strict) route = eligible.Choice;
+                    routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
+                    if (!strict && !needs.Vision && !needs.Connector && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && agent?.Thinker is null or "Auto" && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
+                    {
+                        hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
+                    }
+                }
                 ComposerStatus.Text = routeLine;
-                if (needs.Tools || route.Agent == Agent.Ollama || strict) delegated = false;
+                if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes || strict) delegated = false;
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n";
             }
             if (SwitchNotice() is { } notice) Log(notice);
@@ -264,7 +279,7 @@ public partial class MainWindow
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         activeRun = cancellation;
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = draft.ToArray(), Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -320,7 +335,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";

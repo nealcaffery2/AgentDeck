@@ -5,12 +5,14 @@ namespace AgentDeck;
 
 public partial class App : Application
 {
+    internal bool IsTestHost { get; init; }
     private DeckStore? store;
     private Mutex? desktopInstance;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (IsTestHost) return;
         if (e.Args is ["--mcp"])
         {
             Shutdown(DeckTools.RunMcp());

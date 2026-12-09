@@ -7,6 +7,7 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); return 0; }
         if (args.Contains("--github-live"))
         {
             using var liveDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
@@ -25,6 +26,7 @@ static async Task<int> RunAsync(string[] args)
         }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         await GitHubChecks.RunAsync();
+        await CommunicationChecks.RunAsync();
         await ModelInstallChecks.RunAsync();
         ConnectorChecks.Run();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();

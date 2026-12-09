@@ -1,0 +1,71 @@
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace AgentDeck;
+
+internal sealed record HermesOptions(bool On = false, string Source = "", string Python = "", string Model = "", string BaseUrl = "http://127.0.0.1:11434/v1", string? Secret = null, bool Auto = true);
+internal static class HermesClient
+{
+    internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py"));
+    internal static void Validate(HermesOptions options)
+    {
+        if (!options.On || !Path.IsPathFullyQualified(options.Source) || !Path.IsPathFullyQualified(options.Python) || !Installed(options)) throw new InvalidOperationException("Configure Hermes in Connectors → Hermes runtime. Choose the Hermes source folder and its prepared Python interpreter using full paths.");
+        if (string.IsNullOrWhiteSpace(options.Model)) throw new InvalidOperationException("Choose a Hermes model in Hermes runtime settings.");
+        if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback)) throw new InvalidOperationException("Hermes needs an HTTPS model endpoint, or HTTP on loopback for a local model.");
+    }
+    internal static JsonObject Config(bool localOllama = false)
+    {
+        var config = new JsonObject { ["mcp_servers"] = JsonNode.Parse("{" + DeckTools.ClaudeServers + "}"), ["agent"] = new JsonObject { ["max_turns"] = 24 }, ["memory"] = new JsonObject { ["memory_enabled"] = true }, ["tools"] = new JsonObject { ["tool_search"] = new JsonObject { ["enabled"] = "off" } } };
+        if (localOllama) config["model"] = new JsonObject { ["context_length"] = 64000, ["ollama_num_ctx"] = 64000 };
+        return config;
+    }
+    internal static async Task<AgentResult> RunAsync(string prompt, Action<string> delta, CancellationToken ct)
+    {
+        var session = WorkspaceSession.Current.Value ?? throw new InvalidOperationException("Hermes requires an active AgentDeck task.");
+        var options = session.Hermes ?? throw new InvalidOperationException("Configure Hermes runtime first."); Validate(options);
+        var home = session.HermesHome ?? throw new InvalidOperationException("No isolated Hermes profile was assigned.");
+        Directory.CreateDirectory(home);
+        using var lease = await LocalLease.AcquireAsync(Path.Combine(home, "agentdeck-runtime.lock"), ct);
+        var localOllama = new Uri(options.BaseUrl).IsLoopback && new Uri(options.BaseUrl).Port == 11434;
+        using var inference = localOllama ? await OllamaClient.AcquireInferenceSlotAsync(ct) : null;
+        if (localOllama) await OllamaClient.RequireHermesContextAsync(options.Model, ct);
+        // JSON is a YAML subset. The profile contains only this task's expiring AgentDeck bridge.
+        await File.WriteAllTextAsync(Path.Combine(home, "config.yaml"), Config(localOllama).ToJsonString(), ct);
+        var env = new Dictionary<string, string> { ["HERMES_HOME"] = home, ["PYTHONUTF8"] = "1", ["PYTHONIOENCODING"] = "utf-8", ["HERMES_YOLO_MODE"] = "0", ["HERMES_SAFE_MODE"] = "0", ["HERMES_IGNORE_USER_CONFIG"] = "0" };
+        foreach (var key in Environment.GetEnvironmentVariables().Keys.OfType<string>().Where(k => k.StartsWith("AGENTDECK_MCP_") || k is "AGENTMAIL_API_KEY" or "AGENTPHONE_API_KEY")) env[key] = "";
+        var root = session.Root ?? home;
+        using var process = new ProviderProcess(options.Python, root, [Path.Combine(AppContext.BaseDirectory, "Hermes", "bridge.py"), options.Source, home, root], env);
+        await process.WriteAndCloseAsync(JsonSerializer.Serialize(new { prompt, model = options.Model, base_url = options.BaseUrl,
+            api_key = options.Secret is null ? null : Connectors.Unprotect(options.Secret), required_tools = session.Allowed.Length > 0,
+            memory_scope = "agentdeck:" + (session.AgentId ?? "chat-" + session.ProjectId) }), ct);
+        string? final = null; string? error = null; int? input = null, output = null; var code = -1;
+        while (await process.ReadLineAsync(ct) is { } line)
+        {
+            JsonDocument parsed;
+            try { parsed = JsonDocument.Parse(line); } catch (JsonException) { continue; }
+            using (parsed)
+            {
+                var item = parsed.RootElement;
+                switch (item.Str("type"))
+                {
+                    case "text": if (item.Str("text") is { } text) delta(TextSafety.Clean(text)); break;
+                    case "activity": AgentActivity.Report(ActivityKind.Connector, "Hermes · " + (item.Str("name") ?? "tool") + " · " + item.Str("stage")); break;
+                    case "error": error = item.Str("message"); break;
+                    case "result": final = item.Str("text"); code = item.Int("exit_code") ?? -1; input = item.Int("input"); output = item.Int("output"); break;
+                }
+            }
+        }
+        var exited = await process.ExitAsync(ct);
+        if (exited != 0 || code != 0 || string.IsNullOrWhiteSpace(final))
+        {
+            var diagnostics = await process.Errors;
+            var details = (error ?? "The runtime ended without a completed answer.") + " · " + diagnostics[^Math.Min(1600, diagnostics.Length)..];
+            throw new InvalidOperationException("Hermes: " + Redact(details, options));
+        }
+        if (session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !final.TrimEnd().EndsWith('?')) throw new UnexecutedToolTaskException("Hermes returned an action claim without executing an AgentDeck tool. No success was recorded.");
+        return new AgentResult(Redact(final, options), input, output);
+    }
+    private static string Redact(string text, HermesOptions options) => TextSafety.Clean(options.Secret is null ? text : text.Replace(Connectors.Unprotect(options.Secret), "[redacted]"));
+}
