@@ -29,7 +29,41 @@ public partial class MainWindow
     internal string MainContext()
     {
         var text = File.ReadAllText(Path.Combine(Library, "MAIN.md")).Trim();
-        return text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
+        var context = text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
+        var guide = Path.Combine(Library, "FIELD_GUIDE.md");
+        if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
+            context += "Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n";
+        if (Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
+            context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
+        return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
+            "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md.\n";
+    }
+
+    private const int GuideLines = 60;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"```(field-guide|decision)[^\n]*\n([\s\S]*?)```")]
+    private static partial System.Text.RegularExpressions.Regex LessonBlocks();
+
+    // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
+    internal void Learn(string output)
+    {
+        foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(output))
+        {
+            var lines = m.Groups[2].Value.Split('\n').Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
+            if (lines.Length == 0) continue;
+            if (m.Groups[1].Value == "field-guide")
+            {
+                var file = Path.Combine(Library, "FIELD_GUIDE.md");
+                var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
+                File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
+                Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
+            }
+            else if (Root is { } root)
+            {
+                File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
+                Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
+            }
+        }
     }
 
     internal string[] LibraryFiles() => Directory.EnumerateFiles(Library, "*.md", SearchOption.AllDirectories)

@@ -169,7 +169,10 @@ internal static class Coordinator
             Workers do not see this conversation, so each objective must be self-contained and name the files to inspect or change.
             Return 1 to {TaskGraph.MaxTasks} tasks as JSON. Use short lowercase ids with hyphens. dependsOn lists ids that must finish first.
             Keep each task small enough for a 9B model. Acceptance criteria must be checkable from the files or validation output.
-            Do not perform the work yourself.
+            Do not perform the work yourself: you plan, decide the design and review; workers implement.
+            Give every file one owner: two tasks that can run at the same time must not change the same file. Chain them with dependsOn instead.
+            If a file a task must change is over about 400 lines, add a task before it that splits that file, and make the edit depend on it.
+            Follow DECISIONS.md and FIELD_GUIDE.md when they are supplied, and restate any decision a worker needs inside its objective.
 
             Project files:
             {fileList}

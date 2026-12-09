@@ -260,6 +260,7 @@ public partial class MainWindow
             if (!item.Final) return;
             entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
             if (agent is not null) Remember(agent, item.Output);
+            Learn(item.Output);
             store.Save($"entries:{run.Project}", entries);
             streaming = null;
         }
