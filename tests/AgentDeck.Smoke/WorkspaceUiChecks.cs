@@ -135,6 +135,11 @@ internal static class WorkspaceUiChecks
             && BrowserTool.ClaudeAllowed.Contains("mcp__agentmail") && !BrowserTool.ClaudeAllowed.Contains("agentphone") && System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig) is not null,
             "Turned-on connectors reach Codex and Claude as MCP servers, with keys only in environment variables");
         Connectors.Apply([]);
+        delegated = false;
+        Require(window.AgentRoute(felix with { Thinker = "Hermes", Worker = null }, false, ref delegated).Agent == Agent.Hermes
+            && window.AgentRoute(felix with { Thinker = "Factory droid", Worker = null }, false, ref delegated).Agent == Agent.Droid
+            && window.ModelChoices().Contains("Hermes") && window.ModelChoices().Contains("Factory droid"),
+            "Hermes and Factory droid can be an agent's thinker or picked under the chat");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");

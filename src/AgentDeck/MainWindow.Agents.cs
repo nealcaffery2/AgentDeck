@@ -19,7 +19,7 @@ public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
     private static readonly string[] Thinkers = ["Claude Opus", "Claude Sonnet", "Claude", "Codex"];
-    private static readonly string[] ExtraThinkers = [];
+    private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes"];
     private List<AgentProfile> agentProfiles = [];
 
     [GeneratedRegex(@"```memory[^\n]*\n([\s\S]*?)```")]
@@ -61,7 +61,8 @@ public partial class MainWindow
     private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
 
     private static (string Mark, string Color) Provider(string thinker) =>
-        thinker.StartsWith("Claude") ? ("Cl", "#E8A27C") : thinker == "Codex" ? ("Cx", "#E7EFEC") : ("O", "#91E6BC");
+        thinker.StartsWith("Claude") ? ("Cl", "#E8A27C") : thinker == "Codex" ? ("Cx", "#E7EFEC") : thinker == "Factory droid" ? ("F", "#F2C14E")
+        : thinker == "Hermes" ? ("H", "#B9A6FF") : ("O", "#91E6BC");
 
     private static BitmapImage? LoadImage(string folder)
     {
@@ -268,6 +269,11 @@ public partial class MainWindow
             if (settings.LocalPaused) throw new InvalidOperationException("Ollama is paused in Settings.");
             delegated = false;
             return (Agent.Ollama, worktree ? worker ?? Local(agent.Thinker[9..]) : Local(agent.Thinker[9..]));
+        }
+        if (agent.Thinker is "Factory droid" or "Hermes")
+        {
+            delegated = delegated && worker is not null;
+            return (agent.Thinker == "Hermes" ? Agent.Hermes : Agent.Droid, worker);
         }
         var senior = agent.Thinker == "Codex" ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
