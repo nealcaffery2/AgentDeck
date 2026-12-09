@@ -6,7 +6,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
     public bool IsImage => Width > 0 && Height > 0;
     public string Detail => IsImage ? $"{Width} × {Height} px" : $"{Bytes:N0} bytes";
 }
-internal sealed record Entry(string Author, string Text, Attachment[] Attachments);
+internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false,
     bool JevRouting = false, string OutputStyle = "Auto");

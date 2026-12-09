@@ -346,6 +346,7 @@ public partial class MainWindow : Window
     {
         if (project is null)
             return;
+        entry = entry with { At = entry.At ?? DateTimeOffset.Now };
         entries.Add(entry);
         store.Save($"entries:{project.Id}", entries);
         RenderEntry(entry);
@@ -707,10 +708,80 @@ public partial class MainWindow : Window
         row.Children.Add(new Border { Child = card, MaxWidth = 680, Padding = new Thickness(16, 12, 16, 12),
             Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
+        if (!mine)
+            row.Children.Add(EntryToolbar(row, entry, content));
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);
         return content;
+    }
+
+    private System.Speech.Synthesis.SpeechSynthesizer? speech;
+
+    // Appears under an agent reply on hover or keyboard focus: copy, run again, pin, read aloud, quote into the composer, and when it was sent.
+    private StackPanel EntryToolbar(StackPanel row, Entry entry, TextBox content)
+    {
+        var current = entry;
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 4, 0, 0), Opacity = 0 };
+        Button Tool(string path, string tip, Action act, bool active = false)
+        {
+            var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse(path), Width = 16, Height = 16, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Stroke = (Brush)FindResource(active ? "Mint" : "Muted") };
+            var button = new Button { Content = icon, Style = (Style)FindResource("QuietButton"), ToolTip = tip, Padding = new Thickness(6), MinWidth = 28, MinHeight = 28, Margin = new Thickness(0, 0, 2, 0) };
+            System.Windows.Automation.AutomationProperties.SetName(button, tip);
+            button.Click += (_, _) => act();
+            return button;
+        }
+        string Text() => content.Text.Length > 0 ? content.Text : current.Text;
+        bar.Children.Add(Tool("M9,9 H20 V20 H9 Z M5,15 V4 H15", "Copy", () =>
+        {
+            try { Clipboard.SetText(Text()); ComposerStatus.Text = "Copied."; } catch (System.Runtime.InteropServices.ExternalException) { ComposerStatus.Text = "The clipboard is busy. Try again."; }
+        }));
+        bar.Children.Add(Tool("M4,12 A8,8 0 0 1 18,6 M18,2 V6 H14 M20,12 A8,8 0 0 1 6,18 M6,22 V18 H10", "Run this prompt again", () =>
+        {
+            var index = entries.FindIndex(e => ReferenceEquals(e, current) || e == current);
+            var asked = entries.Take(Math.Max(index, 0)).LastOrDefault(e => e.Author == "You");
+            if (asked is null || activeRun is not null) { ComposerStatus.Text = activeRun is not null ? "A run is already in progress." : "No earlier prompt to run again."; return; }
+            Prompt.Text = asked.Text;
+            Submit(this, new RoutedEventArgs());
+        }));
+        Button? pin = null;
+        void PinIcon() => pin!.Content = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "", () => { }, current.Pinned).Content;
+        pin = Tool("M12,16 V22 M8,3 H16 L15,10 L18,13 H6 L9,10 Z", "Pin or unpin", () =>
+        {
+            var index = entries.FindIndex(e => e == current);
+            if (index < 0 || project is null) return;
+            current = current with { Pinned = !current.Pinned };
+            entries[index] = current;
+            store.Save($"entries:{project.Id}", entries);
+            PinIcon();
+        }, current.Pinned);
+        bar.Children.Add(pin);
+        bar.Children.Add(Tool("M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 A4,4 0 0 1 16,15 M18.5,6 A8,8 0 0 1 18.5,18", "Read aloud (click again to stop)", () =>
+        {
+            if (speech is { State: System.Speech.Synthesis.SynthesizerState.Speaking }) { speech.SpeakAsyncCancelAll(); return; }
+            try { (speech ??= new()).SpeakAsync(Smart.Compact(Text(), false)); }
+            catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException) { ComposerStatus.Text = "No Windows voice is available."; }
+        }));
+        bar.Children.Add(Tool("M4,5 H20 V16 H9 L4,20 Z", "Quote in the composer", () =>
+        {
+            var quoted = string.Join("\n", Text().Split('\n').Take(12).Select(l => "> " + l));
+            Prompt.Text = quoted + "\n\n" + Prompt.Text;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            Prompt.Focus();
+        }));
+        bar.Children.Add(new TextBlock { Text = Ago(entry.At), Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+        row.MouseEnter += (_, _) => bar.Opacity = 1;
+        row.MouseLeave += (_, _) => bar.Opacity = row.IsKeyboardFocusWithin ? 1 : 0;
+        row.IsKeyboardFocusWithinChanged += (_, _) => bar.Opacity = row.IsKeyboardFocusWithin || row.IsMouseOver ? 1 : 0;
+        return bar;
+    }
+
+    internal static string Ago(DateTimeOffset? at)
+    {
+        if (at is not { } time) return "";
+        var age = DateTimeOffset.Now - time;
+        return age.TotalSeconds < 60 ? "Just now" : age.TotalMinutes < 60 ? $"{(int)age.TotalMinutes} min ago" : age.TotalHours < 24 ? $"{(int)age.TotalHours} h ago" : time.ToLocalTime().ToString("MMM d, h:mm tt");
     }
 
 

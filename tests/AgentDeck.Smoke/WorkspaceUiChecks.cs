@@ -192,6 +192,9 @@ internal static class WorkspaceUiChecks
         Require(window.TerminalText.Contains("PS> Write-Output") && window.TerminalText.Contains("agentdeck"), "Terminal tab runs PowerShell and shows the output: " + window.TerminalText);
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
+        var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];
+        Require(toolbar.Children.OfType<Button>().Count() == 5 && toolbar.Opacity == 0, "Agent replies carry a hidden toolbar: copy, run again, pin, read aloud, quote");
+        Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
         Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 3, "Settings opens as a panel with three sections (agents, routing, saved logins)");
