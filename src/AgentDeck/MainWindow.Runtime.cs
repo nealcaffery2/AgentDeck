@@ -13,7 +13,7 @@ public partial class MainWindow
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
     private List<WorkPlan> plans = [];
-    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full", "Orchestrate"];
+    private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full", "Orchestrate", "Swarm"];
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
@@ -120,6 +120,7 @@ public partial class MainWindow
         var images = draft.Where(x => x.IsImage).ToArray();
         var mode = RunMode.SelectedItem as string ?? "Ask";
         var orchestrate = mode == "Orchestrate";
+        var swarm = mode == "Swarm";
         var planOnly = mode == "Plan";
         var worktreeRun = mode is "Build" or "Full";
         var delegated = DelegateTask.IsChecked == true || worktreeRun || planOnly;
@@ -142,6 +143,8 @@ public partial class MainWindow
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
+            if (swarm && (SwarmMembers().Length < 2 || images.Length > 0))
+                throw new InvalidOperationException("Swarm needs at least two saved agents (use + under the chat) and text only.");
             if (orchestrate)
             {
                 if (images.Length > 0 || context.Length > 20000)
@@ -202,6 +205,21 @@ public partial class MainWindow
                     cancellation.Token, route.Agent == Agent.Ollama ? route.Model : null);
                 AddPlanCard(prompt, tasks);
                 status = "Plan ready for review";
+            }
+            else if (swarm)
+            {
+                SwarmPost(project.Id, "You", "task", prompt);
+                foreach (var member in SwarmMembers())
+                {
+                    agent = member;
+                    var memberDelegated = false;
+                    route = AgentRoute(member, false, ref memberDelegated);
+                    ClaudeClient.Model.Value = ClaudeModel(member);
+                    var said = "";
+                    await Coordinator.RunAsync(Workspace, route, AgentPrelude(member) + context + SwarmContext(project.Id, member.Name), [], false,
+                        e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, cancellation.Token);
+                    SwarmPost(project.Id, member.Name, "result", said);
+                }
             }
             else if (worktreeRun)
             {
@@ -307,6 +325,7 @@ public partial class MainWindow
         RunModeHint.Text = mode switch
         {
             "Orchestrate" => "Agents plan, delegate and review a text objective",
+            "Swarm" => "Your saved agents answer in turn, each reading the thread",
             "Plan" => "Plan tasks for your approval",
             "Build" => "Workers edit a worktree, you review",
             "Full" => "Workers edit, kept if validation passes",

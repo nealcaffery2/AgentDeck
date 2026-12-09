@@ -140,6 +140,11 @@ internal static class WorkspaceUiChecks
             && window.AgentRoute(felix with { Thinker = "Factory droid", Worker = null }, false, ref delegated).Agent == Agent.Droid
             && window.ModelChoices().Contains("Hermes") && window.ModelChoices().Contains("Factory droid"),
             "Hermes and Factory droid can be an agent's thinker or picked under the chat");
+        window.SwarmPost("swarm-test", "You", "task", "Pick a name");
+        window.SwarmPost("swarm-test", "Felix", "result", "Call it Deck");
+        Require(window.SwarmThread("swarm-test").Count == 2 && window.SwarmContext("swarm-test", "Nova").Contains("[result] Felix: Call it Deck"),
+            "Swarm chat keeps a per-project thread that the next agent reads");
+        File.Delete(window.SwarmFile("swarm-test"));
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");
