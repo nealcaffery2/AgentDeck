@@ -37,9 +37,9 @@ public partial class MainWindow
     }
 
     // Copy and reply under each message; faint until the pointer is over the message.
-    private FrameworkElement MessageActions(Entry entry, HorizontalAlignment side)
+    private FrameworkElement MessageActions(Entry entry)
     {
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = side, Margin = new Thickness(10, 4, 10, 0), Opacity = 0.35 };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal };
         Button Icon(string glyph, string name, Action act)
         {
             var b = new Button { Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), MinHeight = 28, ToolTip = name,

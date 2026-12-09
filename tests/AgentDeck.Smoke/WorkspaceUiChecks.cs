@@ -206,15 +206,15 @@ internal static class WorkspaceUiChecks
             new("Codex · Answer", "Working through it.\n```tasks\n[{\"text\": \"Check why AgentDeck is down\", \"status\": \"done\"}, {\"text\": \"Add admin command cards\", \"status\": \"active\"}, {\"text\": \"Smoke test, commit, relaunch\", \"status\": \"pending\"}]\n```\nRun this:\n```powershell-admin\nGet-Service W32Time | Restart-Service\n```", []) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
-        var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
+        var reply = (StackPanel)((Border)((StackPanel)((StackPanel)rows[1]).Children[1]).Children[0]).Child;
         var replyText = ((TextBox)reply.Children[0]).Text;
         Require(!replyText.Contains("https://") && replyText.Contains("National Weather Service. [1]") && replyText.Contains("weather.gov [2]")
             && ((StackPanel)Details(reply).Single(x => (string?)x.Tag == "sources").Child).Children.Count == 2, "Links become numbered citations with a Sources list");
-        var worker = (StackPanel)((Border)((StackPanel)rows[2]).Children[1]).Child;
+        var worker = (StackPanel)((Border)((StackPanel)((StackPanel)rows[2]).Children[1]).Children[0]).Child;
         Require(((TextBox)worker.Children[0]).Text == "Here is the fix:\n[code 1]"
             && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking", "code0"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed),
             "Thinking and code sit in collapsed sections under the answer");
-        var asking = (StackPanel)((Border)((StackPanel)rows[3]).Children[1]).Child;
+        var asking = (StackPanel)((Border)((StackPanel)((StackPanel)rows[3]).Children[1]).Children[0]).Child;
         var questionCard = asking.Children.OfType<Border>().Single(x => (string?)x.Tag == "question");
         Require(((TextBox)asking.Children[0]).Text == "Two ways to do this." && ((StackPanel)questionCard.Child).Children.OfType<Button>().Count() == 3
             && ((StackPanel)questionCard.Child).Children.OfType<CheckBox>().Any(), "Agent questions render as a card with options, own answer and fresh context");
@@ -241,7 +241,7 @@ internal static class WorkspaceUiChecks
         var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
         Require(withHistory.Contains("Two ways to do this") && !fresh.Contains("Two ways to do this") && fresh.Contains("```question"),
             "Fresh context drops chat history; every agent is told how to ask");
-        var steps = (StackPanel)((Border)((StackPanel)rows[4]).Children[1]).Child;
+        var steps = (StackPanel)((Border)((StackPanel)((StackPanel)rows[4]).Children[1]).Children[0]).Child;
         Require(!((TextBox)steps.Children[0]).Text.Contains("admin command") && !((TextBox)steps.Children[0]).Text.Contains("```")
             && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 3
             && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin") && fresh.Contains("```tasks"),
@@ -314,8 +314,11 @@ internal static class WorkspaceUiChecks
             && BrowserTool.ClaudeAllowed.StartsWith("mcp__agentdeck"), "Codex and Claude get AgentDeck's terminal and browser tools");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
-        var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];
-        Require(toolbar.Children.OfType<Button>().Count() == 5 && toolbar.Opacity == 0, "Agent replies carry a hidden toolbar: copy, run again, pin, read aloud, quote");
+        var strip = (StackPanel)((StackPanel)((StackPanel)rows[1]).Children[1]).Children[1];
+        Require(strip.Opacity == 0 && strip.Children.OfType<StackPanel>().Sum(b => b.Children.OfType<Button>().Count()) == 5,
+            "Beside each agent reply, one hidden strip holds copy and reply plus run again, pin and read aloud (one copy, not two)");
+        Require(((StackPanel)((StackPanel)rows[0]).Children[1]).Children[0] is StackPanel { Opacity: 0 } && System.Windows.Controls.ToolTipService.GetToolTip(((StackPanel)((StackPanel)rows[1]).Children[1]).Children[0]) is null or string,
+            "Your own messages get the same strip on the left, and a bubble hover shows when it was sent");
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");

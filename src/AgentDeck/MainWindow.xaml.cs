@@ -882,14 +882,23 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        row.Children.Add(new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
+        var bubbleBox = new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
             Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
-            CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
-        if (!mine)
-            row.Children.Add(EntryToolbar(row, entry, content));
-        row.Children.Add(MessageActions(entry, row.HorizontalAlignment));
-        row.MouseEnter += (_, _) => row.Children[^1].Opacity = 1;
-        row.MouseLeave += (_, _) => row.Children[^1].Opacity = 0.35;
+            CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
+        // Actions sit beside the bubble, on the side facing the middle of the window, and appear on hover or keyboard focus.
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(mine ? 0 : 6, 0, mine ? 6 : 0, 0), Opacity = 0 };
+        actions.Children.Add(MessageActions(entry));
+        if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
+        if (!mine) actions.Children.Add(EntryToolbar(row, entry, content));
+        var line = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment };
+        if (mine) { line.Children.Add(actions); line.Children.Add(bubbleBox); } else { line.Children.Add(bubbleBox); line.Children.Add(actions); }
+        // Hover anywhere on a message to see exactly when it was sent, like Claude.
+        if (entry.At is { } at) System.Windows.Controls.ToolTipService.SetToolTip(bubbleBox, at.ToLocalTime().ToString("MMM d, yyyy, h:mm tt"));
+        row.Children.Add(line);
+        void Show() => actions.Opacity = row.IsMouseOver || row.IsKeyboardFocusWithin ? 1 : 0;
+        row.MouseEnter += (_, _) => Show();
+        row.MouseLeave += (_, _) => Show();
+        row.IsKeyboardFocusWithinChanged += (_, _) => Show();
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);
@@ -911,7 +920,7 @@ public partial class MainWindow : Window
     private StackPanel EntryToolbar(StackPanel row, Entry entry, TextBox content)
     {
         var current = entry;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 4, 0, 0), Opacity = 0 };
+        var bar = new StackPanel { Orientation = Orientation.Horizontal };
         Button Tool(string path, string tip, Action act, bool active = false)
         {
             var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse(path), Width = 16, Height = 16, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
@@ -922,10 +931,6 @@ public partial class MainWindow : Window
             return button;
         }
         string Text() => content.Text.Length > 0 ? content.Text : current.Text;
-        bar.Children.Add(Tool("M9,9 H20 V20 H9 Z M5,15 V4 H15", "Copy", () =>
-        {
-            try { Clipboard.SetText(Text()); ComposerStatus.Text = "Copied."; } catch (System.Runtime.InteropServices.ExternalException) { ComposerStatus.Text = "The clipboard is busy. Try again."; }
-        }));
         bar.Children.Add(Tool("M4,12 A8,8 0 0 1 18,6 M18,2 V6 H14 M20,12 A8,8 0 0 1 6,18 M6,22 V18 H10", "Run this prompt again", () =>
         {
             var index = entries.FindIndex(e => ReferenceEquals(e, current) || e == current);
@@ -952,17 +957,6 @@ public partial class MainWindow : Window
             try { (speech ??= new()).SpeakAsync(Smart.Compact(Text(), false)); }
             catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException) { ComposerStatus.Text = "No Windows voice is available."; }
         }));
-        bar.Children.Add(Tool("M4,5 H20 V16 H9 L4,20 Z", "Quote in the composer", () =>
-        {
-            var quoted = string.Join("\n", Text().Split('\n').Take(12).Select(l => "> " + l));
-            Prompt.Text = quoted + "\n\n" + Prompt.Text;
-            Prompt.CaretIndex = Prompt.Text.Length;
-            Prompt.Focus();
-        }));
-        bar.Children.Add(new TextBlock { Text = Ago(entry.At), Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
-        row.MouseEnter += (_, _) => bar.Opacity = 1;
-        row.MouseLeave += (_, _) => bar.Opacity = row.IsKeyboardFocusWithin ? 1 : 0;
-        row.IsKeyboardFocusWithinChanged += (_, _) => bar.Opacity = row.IsKeyboardFocusWithin || row.IsMouseOver ? 1 : 0;
         return bar;
     }
 

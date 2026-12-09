@@ -18,39 +18,34 @@ public partial class MainWindow
 
     internal static string VoiceModel => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "ggml-base.en.bin");
 
-    private void MicDown(object sender, MouseButtonEventArgs e)
+    private bool micLatched;   // a quick click starts dictation that keeps going until the next click or the hotkey
+
+    private bool StartMic()
     {
-        e.Handled = true;
-        if (mic is not null) return;
-        held.Restart();
+        if (mic is not null) return true;
         try
         {
             heard = new MemoryStream();
             mic = new WaveInEvent { WaveFormat = new WaveFormat(16000, 16, 1) };
             mic.DataAvailable += (_, a) => heard?.Write(a.Buffer, 0, a.BytesRecorded);
             mic.StartRecording();
-            ((UIElement)sender).CaptureMouse();
-            ComposerStatus.Text = "Listening… release to transcribe";
+            Listening.Show(this, ToggleDictation);
+            return true;
         }
-        catch (NAudio.MmException) { mic = null; ComposerStatus.Text = "No microphone found."; }
+        catch (NAudio.MmException) { mic = null; ComposerStatus.Text = "No microphone found."; return false; }
     }
 
-    private async void MicUp(object sender, MouseButtonEventArgs e)
+    private byte[]? StopMic()
     {
-        e.Handled = true;
-        ((UIElement)sender).ReleaseMouseCapture();
-        if (mic is null) return;
-        mic.StopRecording();
-        mic.Dispose();
-        mic = null;
-        var audio = heard!.ToArray();
-        heard = null;
-        if (held.ElapsedMilliseconds < 400)
-        {
-            ComposerStatus.Text = "";
-            Dictate(sender, e);
-            return;
-        }
+        if (mic is null) return null;
+        mic.StopRecording(); mic.Dispose(); mic = null; micLatched = false;
+        Listening.Hide();
+        var audio = heard!.ToArray(); heard = null;
+        return audio;
+    }
+
+    private async Task<string> TranscribeAsync(byte[] audio)
+    {
         try
         {
             if (!File.Exists(VoiceModel))
@@ -64,19 +59,76 @@ public partial class MainWindow
                 File.Move(part, VoiceModel, true);
             }
             ComposerStatus.Text = "Transcribing…";
-            var text = await Task.Run(() => Transcribe(audio));
-            if (text.Length > 0)
-            {
-                Prompt.Text = Prompt.Text.Length == 0 ? text : Prompt.Text.TrimEnd() + " " + text;
-                Prompt.CaretIndex = Prompt.Text.Length;
-                Prompt.Focus();
-            }
-            ComposerStatus.Text = text.Length == 0 ? "Didn't catch that." : "";
+            return await Task.Run(() => Transcribe(audio));
         }
         catch (Exception ex) when (ex is IOException or System.Net.Http.HttpRequestException or WhisperModelLoadException or WhisperProcessingException or InvalidOperationException)
         {
             ComposerStatus.Text = "Voice: " + ShortError(ex);
+            return "";
         }
+    }
+
+    // Where the words go: the composer when AgentDeck is in front, otherwise typed into whatever app has focus.
+    private async Task DeliverAsync(string text)
+    {
+        if (text.Length == 0) { ComposerStatus.Text = "Didn't catch that."; return; }
+        ComposerStatus.Text = "";
+        if (IsActive)
+        {
+            Prompt.Text = Prompt.Text.Length == 0 ? text : Prompt.Text.TrimEnd() + " " + text;
+            Prompt.CaretIndex = Prompt.Text.Length;
+            Prompt.Focus();
+            return;
+        }
+        string? before = null;
+        try { before = Clipboard.ContainsText() ? Clipboard.GetText() : null; Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { return; }
+        GlobalKeys.Paste();
+        await Task.Delay(600);
+        try { if (before is not null) Clipboard.SetText(before); } catch (System.Runtime.InteropServices.ExternalException) { }
+    }
+
+    // Start or stop dictation from anywhere: the global hotkey, the pill's Stop button, or the mic button.
+    internal async void ToggleDictation()
+    {
+        if (mic is null) { micLatched = true; StartMic(); return; }
+        var audio = StopMic();
+        if (audio is { Length: > 6400 }) await DeliverAsync(await TranscribeAsync(audio));
+    }
+
+    private void MicDown(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        if (mic is not null) { ToggleDictation(); return; }
+        held.Restart();
+        if (!StartMic()) return;
+        ((UIElement)sender).CaptureMouse();
+        ComposerStatus.Text = "Listening… release to type, or click once to keep listening";
+    }
+
+    private async void MicUp(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;
+        ((UIElement)sender).ReleaseMouseCapture();
+        if (mic is null) return;
+        if (held.ElapsedMilliseconds < 400) { micLatched = true; ComposerStatus.Text = "Listening… click the mic or press Ctrl+Alt+D to stop"; return; }
+        if (micLatched) return;
+        var audio = StopMic();
+        if (audio is { Length: > 6400 }) await DeliverAsync(await TranscribeAsync(audio));
+    }
+
+    // Ctrl+Alt+D works in any window while AgentDeck is running.
+    private System.Windows.Interop.HwndSource? hotkeySource;
+    private void StartGlobalDictation()
+    {
+        var handle = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        hotkeySource = System.Windows.Interop.HwndSource.FromHwnd(handle);
+        hotkeySource.AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
+        {
+            if (msg == 0x0312 && w == 0x4447) { handled = true; ToggleDictation(); }
+            return nint.Zero;
+        });
+        if (!GlobalKeys.Register(handle)) ComposerStatus.Text = "Ctrl+Alt+D is taken by another app, so global dictation is off.";
+        Closed += (_, _) => GlobalKeys.Unregister(handle);
     }
 
     internal static async Task<string> Transcribe(byte[] pcm16)

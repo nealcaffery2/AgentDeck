@@ -29,6 +29,7 @@ public partial class MainWindow
         UsagePopup.VerticalOffset = -8;
         RefreshChips();
         BrandSidebarModels();
+        StartGlobalDictation();
     }
 
     // The three provider rows under Models are written in XAML with initials; give them their real logos.
