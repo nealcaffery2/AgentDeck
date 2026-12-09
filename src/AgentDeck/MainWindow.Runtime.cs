@@ -125,6 +125,7 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
+        var agent = ActiveAgent;
         (Agent Agent, LocalModel? Model) route;
         string context;
         try
@@ -147,7 +148,13 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context);
                 return;
             }
-            route = worktreeRun || planOnly
+            if (agent is not null)
+            {
+                route = AgentRoute(agent, worktreeRun || planOnly, ref delegated);
+                ClaudeClient.Model.Value = ClaudeModel(agent);
+                context = AgentPrelude(agent) + context;
+            }
+            else route = worktreeRun || planOnly
                 ? Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now)
                 : Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
             if ((worktreeRun || planOnly) && project.Root is null)
@@ -233,6 +240,7 @@ public partial class MainWindow
         void ShowEvent(RunEvent item)
         {
             var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
+            if (agent is not null) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
@@ -249,6 +257,7 @@ public partial class MainWindow
             Type(streaming, item.Output);
             if (!item.Final) return;
             entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
+            if (agent is not null) Remember(agent, item.Output);
             store.Save($"entries:{run.Project}", entries);
             streaming = null;
         }

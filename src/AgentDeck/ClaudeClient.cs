@@ -21,11 +21,14 @@ internal static class ClaudeClient
             throw new InvalidOperationException("Claude Code did not report a first-party Claude subscription login.");
     }
 
+    // Set per run by an agent profile ("opus", "sonnet"); null keeps Claude Code's default model.
+    public static readonly AsyncLocal<string?> Model = new();
+
     public static async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct)
     {
         await VerifyAsync(workspace, ct);
         using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", BrowserTool.ClaudeConfig,
+            "--include-partial-messages", .. (Model.Value is { } model ? new[] { "--model", model } : []), "--setting-sources", "", "--strict-mcp-config", "--mcp-config", BrowserTool.ClaudeConfig,
             .. (BrowserTool.Enabled ? new[] { "--allowedTools", $"mcp__{BrowserTool.Server}" } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;

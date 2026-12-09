@@ -63,11 +63,59 @@ internal static class WorkspaceUiChecks
         Require(((StackPanel)restored.FindName("Conversation")).Children.Count == 1, "Saved conversation still renders");
         restored.Close();
         CheckChatAndSettings(store, folder);
+        CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
         app.Shutdown();
     }
 
     // Chat bubbles align by author; Settings opens as an in-window panel and Escape closes it.
+    private static void CheckAgentsAndModels(DeckStore store, string folder)
+    {
+        var pc = new Hardware(32, 12, "Test GPU");
+        using var tree = System.Text.Json.JsonDocument.Parse("""
+            [{"path":"Qwen3-8B-Q8_0.gguf","size":8700000000},{"path":"Qwen3-8B-Q4_K_M.gguf","size":5000000000},{"path":"mmproj-F16.gguf","size":900000000},
+             {"path":"big/Big-Q4_K_M-00001-of-00002.gguf","size":9000000000},{"path":"big/Big-Q4_K_M-00002-of-00002.gguf","size":9000000000},{"path":"README.md","size":10}]
+            """);
+        var quants = MainWindow.Quants(tree.RootElement);
+        Require(quants.Length == 2 && quants.Single(q => q.Tag == "Q4_K_M").Bytes == 23_000_000_000 && quants.All(q => q.Tag != "F16"),
+            "GGUF quants are grouped by tag, split files add up, vision projectors are skipped");
+        Require(MainWindow.BestQuant([new("Q8_0", 8_700_000_000), new("Q4_K_M", 5_000_000_000)], pc)!.Tag == "Q8_0"
+            && MainWindow.Fit(8_700_000_000, pc) == "Runs on your GPU" && MainWindow.Fit(16_000_000_000, pc) == "Fits in RAM (slower, CPU)"
+            && MainWindow.Fit(40_000_000_000, pc) == "Too big for this PC", "Model fit picks the best quant that runs on the GPU, then RAM, then too big");
+
+        var felix = new AgentProfile("felix01", "Felix", "Claude Opus", "qwen3.5:9b", "Full-stack coding agent");
+        store.Save("agents", new List<AgentProfile> { felix });
+        store.Save("active-agent", "Felix");
+        store.Save("settings", new Settings(ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true));
+        Directory.CreateDirectory(Path.Combine(folder, "agents", "felix01"));
+        File.WriteAllText(Path.Combine(folder, "agents", "felix01", "SOUL.md"), "Ship small changes.");
+        File.WriteAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md"), "# Memory\n");
+        var window = new MainWindow(store, folder);
+        typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, new Roster(true, true, [new LocalModel("qwen3.5:9b", ["completion", "tools"])]));
+        var rows = ((StackPanel)window.FindName("AgentProfiles")).Children.OfType<Button>().ToArray();
+        Require(rows.Length == 1 && window.ActiveAgent == felix && ((ComboBox)window.FindName("AgentPick")).Items.Count == 2,
+            "Agents list shows Felix with an avatar row, and the composer picker offers smart routing or Felix");
+        var delegated = false;
+        var route = window.AgentRoute(felix, false, ref delegated);
+        Require(route.Agent == Agent.Claude && route.Model?.Name == "qwen3.5:9b" && delegated && MainWindow.ClaudeModel(felix) == "opus",
+            "Felix thinks with Claude Opus and hands work to his Qwen worker");
+        var solo = felix with { Thinker = "Ollama · qwen3.5:9b", Worker = null };
+        delegated = true;
+        Require(window.AgentRoute(solo, false, ref delegated) is (Agent.Ollama, { Name: "qwen3.5:9b" }) && !delegated, "A single local model agent runs on its own");
+        Require(window.AgentPrelude(felix).Contains("You are Felix") && window.AgentPrelude(felix).Contains("Ship small changes"), "The agent's soul and memory open every chat");
+        window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
+        Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
+        ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
+        Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
+        window.EditAgent(felix);
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4,
+            "Agent editor has profile, models, soul and memory sections");
+        window.Close();
+        store.Save("agents", new List<AgentProfile>());
+        store.Save("active-agent", MainWindow.SmartRouting);
+    }
+
     private static void CheckChatAndSettings(DeckStore store, string folder)
     {
         store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),

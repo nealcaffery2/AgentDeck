@@ -31,6 +31,7 @@ public partial class MainWindow : Window
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
+        LoadAgents();
         ProjectsList.ItemsSource = projects;
         ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == store.Load("selected-project", "general")) ?? projects[0];
     }
@@ -333,7 +334,7 @@ public partial class MainWindow : Window
         Question? question = null;
         var admin = new List<string>();
         (string Text, string Status)[]? tasks = null;
-        var answer = TaskBlocks().Replace(TextSafety.Answer(raw), match =>
+        var answer = TaskBlocks().Replace(MemoryBlocks().Replace(TextSafety.Answer(raw), ""), match =>
         {
             try
             {
