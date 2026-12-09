@@ -168,7 +168,7 @@ internal static class WorkspaceUiChecks
         Require(withHistory.Contains("Two ways to do this") && !fresh.Contains("Two ways to do this") && fresh.Contains("```question"),
             "Fresh context drops chat history; every agent is told how to ask");
         var steps = (StackPanel)((Border)((StackPanel)rows[4]).Children[1]).Child;
-        Require(((TextBox)steps.Children[0]).Text.Contains("[admin command 1]")
+        Require(!((TextBox)steps.Children[0]).Text.Contains("admin command") && !((TextBox)steps.Children[0]).Text.Contains("```")
             && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 3
             && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin") && fresh.Contains("```tasks"),
             "Task checklists and admin command cards render; agents are told both formats");

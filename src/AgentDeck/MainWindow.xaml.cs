@@ -111,14 +111,14 @@ public partial class MainWindow : Window
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
         var browser = new CheckBox { Content = new TextBlock { Text = "Let agents use my Chrome (Chrome asks before each connection)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
-        Section(body, "Agents", codex, claude, credits, local, browser);
+        Section(body, "Models", codex, claude, credits, local, browser);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
         var manual = Pick(Enum.GetValues<Agent>(), settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
-        Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
+        Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Model for the Manual assignment mode" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
@@ -348,7 +348,7 @@ public partial class MainWindow : Window
         answer = AdminBlocks().Replace(answer, match =>
         {
             admin.Add(match.Groups[1].Value.Trim());
-            return $"[admin command {admin.Count}]";
+            return "";
         });
         var text = Questions().Replace(answer, match =>
         {

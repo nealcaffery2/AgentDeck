@@ -31,6 +31,8 @@ public partial class MainWindow
         Motion.Install();
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
+        // Projects keep at least ~3 rows; tools, agents and models scroll below them.
+        ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
         Closed += (_, _) => { StopTerminal(); fileWatch?.Dispose(); };
         SettingsPanel.IsVisibleChanged += (_, _) => { if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed; };
@@ -210,9 +212,12 @@ public partial class MainWindow
         return Split(fileTree, bottom);
     }
 
+    private string? treeRoot;
+
     private void LoadTree()
     {
-        if (fileTree is null) return;
+        if (fileTree is null || treeRoot == Root) return;
+        treeRoot = Root;
         fileTree.Items.Clear();
         foreach (var item in Children(Root)) fileTree.Items.Add(item);
     }

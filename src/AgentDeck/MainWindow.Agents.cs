@@ -65,6 +65,12 @@ public partial class MainWindow
     {
         var file = Directory.Exists(folder) ? Directory.GetFiles(folder, "avatar.*").FirstOrDefault() : null;
         if (file is null) return null;
+        try { return Decode(file); }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or InvalidOperationException) { return null; } // unreadable picture: fall back to the initial
+    }
+
+    private static BitmapImage Decode(string file)
+    {
         var image = new BitmapImage();
         image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad; // do not lock the file, so it can be replaced
@@ -80,7 +86,7 @@ public partial class MainWindow
     {
         var grid = new Grid { Width = size, Height = size };
         if (LoadImage(AgentFolder(agent)) is { } image)
-            grid.Children.Add(new Ellipse { Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } });
+            grid.Children.Add(new Ellipse { Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill }, Stroke = new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)), StrokeThickness = 1 });
         else
         {
             var hue = (byte)(Math.Abs(agent.Name.GetHashCode()) % 200 + 40);
@@ -173,8 +179,10 @@ public partial class MainWindow
         {
             var dialog = new OpenFileDialog { Title = "Agent picture", Filter = "Images|*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp" };
             if (dialog.ShowDialog(this) != true) return;
+            BitmapImage image;
+            try { image = Decode(dialog.FileName); }
+            catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException) { MessageBox.Show(this, "AgentDeck cannot read that picture. Try a PNG or JPEG.", "Agent picture"); return; }
             picture = dialog.FileName;
-            var image = new BitmapImage(new Uri(picture));
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Name).ToArray();

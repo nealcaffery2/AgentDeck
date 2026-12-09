@@ -37,7 +37,8 @@ internal static class Motion
     private static void Wheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled) return;
-        for (DependencyObject? node = (ScrollViewer)sender; node is not null; node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node))
+        for (DependencyObject? node = (ScrollViewer)sender; node is not null and not Popup;
+             node = (node is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(node) : null) ?? LogicalTreeHelper.GetParent(node))
         {
             if (node is not ScrollViewer viewer || viewer.ScrollableHeight <= 0) continue;
             var glide = glides.GetOrCreateValue(viewer);
