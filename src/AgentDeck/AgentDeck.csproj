@@ -4,5 +4,12 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <PlatformTarget>x64</PlatformTarget>
+    <ApplicationIcon>AgentDeck.ico</ApplicationIcon>
+    <Product>AgentDeck</Product>
+    <AssemblyTitle>AgentDeck</AssemblyTitle>
+    <Version>0.3.0</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="AgentDeck.ico"/>
+  </ItemGroup>
 </Project>
