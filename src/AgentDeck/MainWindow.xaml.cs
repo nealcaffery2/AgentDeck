@@ -390,12 +390,17 @@ public partial class MainWindow : Window
             }
             return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
         });
-        content.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
+        if (content.Tag is RichTextBox rich)
+        {
+            rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"));
+            rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         var card = (Panel)content.Parent;
-        var open = card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
+        var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
             .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "details").ToArray())
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
             card.Children.Remove(old);
         var details = new StackPanel { Tag = "details", Margin = new Thickness(0, content.Text.Length > 0 ? 10 : 0, 0, 0) };
 
@@ -437,14 +442,14 @@ public partial class MainWindow : Window
         }
         if (details.Children.Count > 0)
             card.Children.Add(details);
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "question").ToArray())
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "question").ToArray())
             card.Children.Remove(old);
         if (question is { Text.Length: > 0 })
             card.Children.Add(QuestionCard(question));
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag is "admin" or "tasks").ToArray())
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string is "admin" or "tasks").ToArray())
             card.Children.Remove(old);
         if (tasks is { Length: > 0 })
-            card.Children.Insert(card.Children.IndexOf(content) + 1, TaskList(tasks));
+            card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, TaskList(tasks));
         foreach (var command in admin.Where(x => x.Length > 0))
             card.Children.Add(AdminCard(command));
     }
@@ -636,7 +641,7 @@ public partial class MainWindow : Window
     private static void ShowWhenText(TextBox content)
     {
         var card = (Panel)content.Parent;
-        var empty = content.Text.Length == 0 && card.Children.Count == 2 && ((Panel)card.Children[1]).Children.Count == 0;
+        var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
         ((UIElement)((FrameworkElement)card.Parent).Parent).Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -652,6 +657,11 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, 24);
         card.Children.Add(content);
+        var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = 15, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
+            Padding = new Thickness(0), Foreground = (Brush)FindResource("Text"), Visibility = Visibility.Collapsed, Focusable = true };
+        System.Windows.Documents.Block.SetLineHeight(rich, 24);
+        content.Tag = rich;
+        card.Children.Add(rich);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));

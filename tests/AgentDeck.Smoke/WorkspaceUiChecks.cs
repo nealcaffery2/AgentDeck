@@ -83,6 +83,10 @@ internal static class WorkspaceUiChecks
             && MainWindow.Fit(8_700_000_000, pc) == "Runs on your GPU" && MainWindow.Fit(16_000_000_000, pc) == "Fits in RAM (slower, CPU)"
             && MainWindow.Fit(40_000_000_000, pc) == "Too big for this PC", "Model fit picks the best quant that runs on the GPU, then RAM, then too big");
 
+        var md = Markdown.Render("Send the **Hugging Face model link** and `nvidia-smi`" + Environment.NewLine + "- **RAM** size", System.Windows.Media.Brushes.Black);
+        var mdInlines = md.Blocks.OfType<System.Windows.Documents.Paragraph>().SelectMany(p => p.Inlines).ToArray();
+        Require(mdInlines.OfType<System.Windows.Documents.Bold>().Count() == 2 && !new System.Windows.Documents.TextRange(md.ContentStart, md.ContentEnd).Text.Contains("**"),
+            "Replies render **bold**, inline code and bullets instead of raw asterisks");
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_HF") is not null)
         {
             var live = MainWindow.SearchModels("coder", MainWindow.DetectHardware(), CancellationToken.None).GetAwaiter().GetResult();
