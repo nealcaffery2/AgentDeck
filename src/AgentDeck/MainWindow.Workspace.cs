@@ -35,7 +35,7 @@ public partial class MainWindow
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
         Closed += (_, _) => toolsStop.Cancel();
-        DeckTools.Host((name, args) => Dispatcher.InvokeAsync(() => AgentTool(name, args)).Task.Unwrap(), toolsStop.Token);
+        DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -45,6 +45,7 @@ public partial class MainWindow
             CompositionTarget.Rendering -= TypeTick;
             typing.Clear(); tickOn = false;
             changeGeneration++; diffGeneration++;
+            workspaceSession?.Dispose();
             StopRemote(); StopMic(); StopTerminal(); fileWatch?.Dispose();
         };
         SettingsPanel.IsVisibleChanged += (_, _) =>
@@ -455,15 +456,17 @@ public partial class MainWindow
             case "terminal_run":
             {
                 var command = Arg("command");
-                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan")
+                var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
+                if (permission is "Ask" or "Plan")
                     Notify(NotifyEvent.Calling, "An agent wants to run a command");
-                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan" &&
+                if (permission is "Ask" or "Plan" &&
                     MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                    return "The user declined to run that command.";
+                    return "Error: the user declined to run that command.";
                 ShowTool("Terminal");
                 Log("Agent ran in Terminal: " + command);
-                return await RunTerminalForAgent(command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+                var root = WorkspaceSession.Current.Value?.Root ?? Root;
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -494,6 +497,12 @@ public partial class MainWindow
             }
             case "browser_run_js":
             {
+                if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl)
+                {
+                    if (MessageBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        return "Error: the user declined browser control for this task.";
+                    scope.BrowserApproved = true;
+                }
                 var web = await AgentBrowser();
                 Log("Agent ran a script in the Browser");
                 return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));

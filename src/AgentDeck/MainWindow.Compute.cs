@@ -1,0 +1,182 @@
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+public partial class MainWindow
+{
+    private List<ComputeNode> computeNodes = [];
+    private ComputeProbe[] computeProbes = [];
+    private ComputeHost? computeHost;
+    private string routeLine = "";
+
+    private void InitCompute()
+    {
+        computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
+        ComputeDevices.Configure(computeNodes);
+        ApplyComputeShare();
+        Closed += (_, _) => computeHost?.Dispose();
+    }
+
+    private void ApplyComputeShare()
+    {
+        computeHost?.Dispose(); computeHost = null;
+        var share = store.Load("compute-share", new ComputeShare());
+        if (!share.On) return;
+        try
+        {
+            var key = Connectors.Unprotect(store.Load("compute-share-key", ""));
+            computeHost = new ComputeHost(share, key)
+            {
+                Tools = (name, args, ct) => Dispatcher.InvokeAsync(async () =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (activeRun is not null || preparing) return "Error: the owner is busy with another task.";
+                    if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct)) return "Error: the owner declined this action.";
+                    await OpenBrowserForAgentAsync();
+                    if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
+                    return await AgentTool(name, args);
+                }).Task.Unwrap()
+            };
+        }
+        catch (Exception ex) { ComposerStatus.Text = "Device sharing: " + ShortError(ex); }
+    }
+
+    private bool ReviewToolAction(string title, string prompt, JsonObject args, CancellationToken ct)
+    {
+        var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+        if (detail.Length > 32000) return false;
+        var body = new StackPanel { Margin = new Thickness(22) };
+        body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 16, Margin = new Thickness(0, 0, 0, 12) });
+        body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var allow = new Button { Content = "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0) };
+        var deny = new Button { Content = "Decline", Style = (Style)FindResource("QuietButton"), IsCancel = true };
+        buttons.Children.Add(allow); buttons.Children.Add(deny); body.Children.Add(buttons);
+        var dialog = new Window { Owner = this, Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel") };
+        allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
+        using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
+        return !ct.IsCancellationRequested && dialog.ShowDialog() == true;
+    }
+
+    private async Task<ComputeProbe[]> RefreshComputeAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        return await Task.WhenAll(computeNodes.Where(n => n.On).Select(n => ComputeDevices.ProbeAsync(n, timeout.Token)));
+    }
+
+    private async Task<string> RemoteWorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
+        var selected = store.Load("compute-tool-target", "");
+        var node = computeNodes.FirstOrDefault(n => n.Id == selected && n.On) ?? throw new InvalidOperationException("Choose a paired tool device in Settings.");
+        using var client = ComputeDevices.Client(node);
+        using var response = await client.PostAsJsonAsync("agentdeck/tools", new { name, arguments = args, task = session.Id, goal = session.Goal }, ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Remote tools refused ({(int)response.StatusCode}). The owner must enable browser sharing and approve the action.");
+        var result = await response.Content.ReadFromJsonAsync<JsonObject>(ct);
+        AgentActivity.Report(ActivityKind.Browser, node.Name + " · " + name);
+        var text = result?["result"]?.GetValue<string>() ?? "Error: no remote tool result.";
+        if (name == "browser_screenshot" && !text.StartsWith("Error:", StringComparison.Ordinal))
+        {
+            var shot = JsonNode.Parse(text);
+            var encoded = shot?["image"]?.GetValue<string>() ?? throw new InvalidOperationException("Remote screenshot contained no image data.");
+            if (encoded.Length > 28 * 1024 * 1024) throw new InvalidOperationException("Remote screenshot is too large.");
+            var folder = System.IO.Path.Combine(data, "browser-shots"); System.IO.Directory.CreateDirectory(folder);
+            var path = System.IO.Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
+            await System.IO.File.WriteAllBytesAsync(path, Convert.FromBase64String(encoded), ct);
+            session.CapturedImage = path; AddCapturedImage(path);
+            return JsonSerializer.Serialize(new { path });
+        }
+        return text;
+    }
+
+    private async Task<string> GenerateImageForTask(JsonObject args, CancellationToken ct)
+    {
+        var provider = store.Load("image-provider", new ImageProvider());
+        var path = await ImageGeneration.GenerateAsync(provider, args["prompt"]?.GetValue<string>() ?? "", System.IO.Path.Combine(data, "generated"), ct);
+        var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
+        var attachment = new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, image.PixelWidth, image.PixelHeight);
+        AddEntry(new Entry("AgentDeck", "Generated image", [attachment]));
+        AgentActivity.Report(ActivityKind.File, path);
+        return JsonSerializer.Serialize(new { path, image.PixelWidth, image.PixelHeight });
+    }
+
+    private void EditCompute()
+    {
+        SettingsTitle.Text = "Devices and generation";
+        var body = SettingsBody; body.Children.Clear();
+        TextBlock Hint(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 6, 0, 10), FontSize = 12 };
+        TextBox Input(string text, string name) { var input = new TextBox { Text = text, MinHeight = 32, Margin = new Thickness(0, 4, 0, 8) }; System.Windows.Automation.AutomationProperties.SetName(input, name); return input; }
+        var state = Hint("");
+        var name = Input("", "Device name"); var url = Input("", "Private HTTPS device URL"); var key = new PasswordBox { MinHeight = 32, Margin = new Thickness(0, 4, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(key, "Pairing key");
+        var add = new Button { Content = "Pair and test device", Style = (Style)FindResource("QuietButton") };
+        add.Click += async (_, _) =>
+        {
+            add.IsEnabled = false;
+            try
+            {
+                if (name.Text.Trim().Length == 0 || key.Password.Length < 32) throw new InvalidOperationException("Provide a device name and its pairing key.");
+                var node = new ComputeNode(Guid.NewGuid().ToString("N"), name.Text.Trim(), ComputeDevices.Endpoint(url.Text).ToString(), Connectors.Protect(key.Password));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7)); var probe = await ComputeDevices.ProbeAsync(node, timeout.Token);
+                if (probe.Manifest is null) throw new InvalidOperationException(probe.Status);
+                computeProbes = computeProbes.Append(probe).ToArray();
+                computeNodes.Add(node); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth(); EditCompute();
+            }
+            catch (Exception ex) { state.Text = ShortError(ex); }
+            finally { add.IsEnabled = true; }
+        };
+        Section(body, "Paired inference devices", Hint("Use models on another consenting computer. Models run there; your project and tools stay here unless you separately select a remote tool device."));
+        foreach (var node in computeNodes)
+        {
+            var on = new CheckBox { Content = new TextBlock { Text = node.Name + " · " + (computeProbes.FirstOrDefault(p => p.Node.Id == node.Id)?.Status ?? "Not checked"), TextWrapping = TextWrapping.Wrap }, IsChecked = node.On };
+            on.Click += (_, _) => { computeNodes = computeNodes.Select(n => n.Id == node.Id ? n with { On = on.IsChecked == true } : n).ToList(); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth(); };
+            body.Children.Add(on);
+        }
+        Section(body, "Add a computer", Hint("Name"), name, Hint("Tailscale Serve HTTPS URL (use port 8443 for compute)"), url, Hint("Pairing key, encrypted for your Windows account"), key, add, state);
+        var target = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = computeNodes.Where(n => n.On).Prepend(new ComputeNode("", "No remote tool device", "", "")).ToArray(), DisplayMemberPath = "Name", SelectedValuePath = "Id", SelectedValue = store.Load("compute-tool-target", "") };
+        target.SelectionChanged += (_, _) => store.Save("compute-tool-target", target.SelectedValue as string ?? "");
+        Section(body, "Remote browser target", target, Hint("Only used when you explicitly request the remote browser. The owner approves actions. Desktop control is not enabled by inference sharing."));
+
+        var share = store.Load("compute-share", new ComputeShare());
+        var sharing = new CheckBox { Content = "Share selected local models", IsChecked = share.On };
+        var browser = new CheckBox { Content = new TextBlock { Text = "Allow paired browser requests, with owner approval", TextWrapping = TextWrapping.Wrap }, IsChecked = share.Browser };
+        var choices = roster.Models.Where(m => m.Source == "local").Select(m => new CheckBox { Content = m.Name, Tag = m.Name, IsChecked = share.Models?.Contains(m.Name) == true }).ToArray();
+        var saveShare = new Button { Content = "Save sharing", Style = (Style)FindResource("QuietButton") };
+        saveShare.Click += (_, _) =>
+        {
+            var models = choices.Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
+            if (sharing.IsChecked == true && models.Length == 0) { state.Text = "Select at least one model to share."; return; }
+            if (store.Load("compute-share-key", "").Length == 0) store.Save("compute-share-key", Connectors.Protect(ComputeHost.NewKey()));
+            store.Save("compute-share", new ComputeShare(sharing.IsChecked == true, models, share.ContextTokens, browser.IsChecked == true)); ApplyComputeShare();
+            state.Text = computeHost is null ? "Sharing stopped or unavailable. Check the status above." : "Host running on loopback. Configure private Tailscale Serve to pair.";
+        };
+        var copy = new Button { Content = "Copy pairing key", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 6, 0, 0) };
+        copy.Click += (_, _) => { var saved = store.Load("compute-share-key", ""); if (saved.Length > 0) Clipboard.SetText(Connectors.Unprotect(saved)); else state.Text = "Save sharing before copying a key."; };
+        var rotate = new Button { Content = "Revoke existing pairing keys", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 6, 0, 0) };
+        rotate.Click += (_, _) => { store.Save("compute-share-key", Connectors.Protect(ComputeHost.NewKey())); ApplyComputeShare(); state.Text = "Previous keys revoked. Pair clients again with the new key."; };
+        Section(body, "Share this computer", [sharing, .. choices, browser, saveShare, copy, rotate, Hint("Private transport setup on this computer: tailscale serve --bg --https=8443 http://127.0.0.1:47822\nAgentDeck must stay open. No public listener or firewall rule is created. Phone access on port 443 is separate.")]);
+
+        var image = store.Load("image-provider", new ImageProvider());
+        var enabled = new CheckBox { Content = new TextBlock { Text = "Enable image generation (provider charges may apply)", TextWrapping = TextWrapping.Wrap }, IsChecked = image.On };
+        var endpoint = Input(image.Url, "Image API base URL"); var model = Input(image.Model, "Image model"); var imageKey = new PasswordBox { MinHeight = 32 };
+        System.Windows.Automation.AutomationProperties.SetName(imageKey, "Image API key");
+        var saveImage = new Button { Content = "Save image provider", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 10, 0, 0) };
+        saveImage.Click += (_, _) =>
+        {
+            try
+            {
+                if (enabled.IsChecked == true && model.Text.Trim().Length == 0) throw new InvalidOperationException("Choose an image model.");
+                var endpointUrl = endpoint.Text.Trim().Length > 0 ? ComputeDevices.Endpoint(endpoint.Text).ToString() : "";
+                if (enabled.IsChecked == true && endpointUrl.Length == 0) throw new InvalidOperationException("Provide an image API base URL.");
+                store.Save("image-provider", new ImageProvider(enabled.IsChecked == true, endpointUrl, model.Text.Trim(), imageKey.Password.Length == 0 ? image.ProtectedKey : Connectors.Protect(imageKey.Password))); state.Text = "Image provider saved.";
+            }
+            catch (Exception ex) { state.Text = ShortError(ex); }
+        };
+        Section(body, "Image generation", enabled, Hint("OpenAI-compatible API base URL, including /v1/ if required. The provider must support images/generations with PNG base64 output."), endpoint, Hint("Model"), model, Hint("API key (leave blank to keep saved key)"), imageKey, saveImage);
+        SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
+    }
+}

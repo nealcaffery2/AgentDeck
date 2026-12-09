@@ -12,12 +12,14 @@ namespace AgentDeck;
 internal static class DeckTools
 {
     public const string Server = "agentdeck";
-    private static readonly string Pipe = "AgentDeck.Tools." + Environment.UserName;
+    private static readonly string Pipe = "AgentDeck.Tools." + Environment.UserName + "." + Guid.NewGuid().ToString("N");
     // Resolve the app, even when this assembly is loaded by a smoke-test host or dotnet.exe.
     private static string Exe => Path.Combine(AppContext.BaseDirectory, "AgentDeck.exe").Replace("\\", "\\\\");
 
-    public static string ClaudeServers => $"\"{Server}\":{{\"command\":\"{Exe}\",\"args\":[\"--mcp\"]}}";
-    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 600 }}";
+    private static string Session => WorkspaceSession.Current.Value?.Id ?? "";
+    private static string Caps => JsonSerializer.Serialize(WorkspaceSession.Current.Value?.Allowed);
+    public static string ClaudeServers => $"\"{Server}\":{{\"command\":\"{Exe}\",\"args\":[\"--mcp\"],\"env\":{{\"AGENTDECK_TOOL_PIPE\":\"{Pipe}\",\"AGENTDECK_TOOL_SESSION\":\"{Session}\",\"AGENTDECK_TOOL_CAPS\":{JsonSerializer.Serialize(Caps)}}}}}";
+    public static string CodexServer => $"{Server} = {{ command = \"{Exe}\", args = [\"--mcp\"], env = {{ AGENTDECK_TOOL_PIPE = \"{Pipe}\", AGENTDECK_TOOL_SESSION = \"{Session}\", AGENTDECK_TOOL_CAPS = {JsonSerializer.Serialize(Caps)} }}, enabled = true, startup_timeout_sec = 30, tool_timeout_sec = 600 }}";
 
     private static readonly JsonArray Tools =
     [
@@ -32,17 +34,30 @@ internal static class DeckTools
             """{"type":"object","properties":{"max_chars":{"type":"integer","description":"Default 20000."}}}"""),
         Tool("browser_run_js", "Run JavaScript in the page open in AgentDeck's Browser tab and return the JSON result. Use it to click, type, scroll or query the DOM.",
             """{"type":"object","properties":{"script":{"type":"string"}},"required":["script"]}"""),
+        Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
+        Tool("files_list", "List bounded project files in the active task's project, without reading private configuration.", """{"type":"object","properties":{"folder":{"type":"string"}}}"""),
+        Tool("file_read", "Read a supported project text file under 20 KB. Credentials and paths outside the task project are denied.", """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"""),
+        Tool("image_generate", "Generate an actual image using the user's explicitly enabled image provider. Returns the saved image artifact.", """{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}"""),
+        Tool("routine_create", "Create a recurring task in this project, using Smart routing or a saved agent. An interval or a daily/weekly local time and time zone is required. Return the confirmed schedule to the user.", """{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":"string","description":"HH:mm local time"},"timezone":{"type":"string","description":"IANA or Windows time zone"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string","description":"Smart routing or a saved agent name"}},"required":["title","prompt"]}"""),
+        Tool("routine_list", "List the user's saved routines and their next run, status and recent result.", """{"type":"object","properties":{}}"""),
+        Tool("routine_update", "Pause, resume, run now, or change a saved routine. No routine is deleted by this tool.", """{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["edit","pause","resume","run_now"]},"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":["string","null"]},"timezone":{"type":"string"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string"}},"required":["id","action"]}"""),
     ];
+    internal static JsonArray Definitions(string[]? names = null) => names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
 
-    private static JsonObject Tool(string name, string description, string schema) =>
-        new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema) };
+    private static JsonObject Tool(string name, string description, string schema)
+    {
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list";
+        return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update",
+                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "image_generate" } };
+    }
 
     // ---- window side ----
-    public static void Host(Func<string, JsonObject, Task<string>> handle, CancellationToken stop) => _ = Task.Run(async () =>
+    public static void Host(Func<string, JsonObject, string?, Task<string>> handle, CancellationToken stop) => _ = Task.Run(async () =>
     {
         while (!stop.IsCancellationRequested)
         {
-            var pipe = new NamedPipeServerStream(Pipe, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            var pipe = new NamedPipeServerStream(Pipe, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             try { await pipe.WaitForConnectionAsync(stop); }
             catch (OperationCanceledException) { pipe.Dispose(); return; }
             catch (IOException) { pipe.Dispose(); await Task.Delay(1000, stop); continue; }
@@ -58,7 +73,7 @@ internal static class DeckTools
                         try
                         {
                             var call = JsonNode.Parse(line)!.AsObject();
-                            reply = await handle(call["tool"]!.GetValue<string>(), call["args"] as JsonObject ?? []);
+                            reply = await handle(call["tool"]!.GetValue<string>(), call["args"] as JsonObject ?? [], call["session"]?.GetValue<string>());
                         }
                         catch (Exception ex) { reply = "Error: " + TextSafety.Clean(ex.Message); }
                         await writer.WriteLineAsync(JsonSerializer.Serialize(reply));
@@ -90,11 +105,13 @@ internal static class DeckTools
                     {
                         ["protocolVersion"] = request["params"]?["protocolVersion"]?.GetValue<string>() ?? "2025-06-18",
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
-                        ["serverInfo"] = new JsonObject { ["name"] = Server, ["version"] = "0.3" },
+                        ["serverInfo"] = new JsonObject { ["name"] = Server, ["version"] = typeof(DeckTools).Assembly.GetName().Version!.ToString(3) },
                         ["instructions"] = "These tools drive the Terminal and Browser tabs inside AgentDeck, which the user can see.",
                     });
                     break;
-                case "tools/list": Send(id, new JsonObject { ["tools"] = Tools.DeepClone() }); break;
+                case "tools/list":
+                    var caps = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_CAPS");
+                    Send(id, new JsonObject { ["tools"] = Definitions(caps is null ? null : JsonSerializer.Deserialize<string[]>(caps)) }); break;
                 case "tools/call":
                     string text;
                     var failed = false;
@@ -103,12 +120,13 @@ internal static class DeckTools
                         if (pipe is not { IsConnected: true })
                         {
                             pipe?.Dispose();
-                            pipe = new NamedPipeClientStream(".", Pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
+                            var target = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_PIPE") ?? throw new IOException("No AgentDeck tool host was selected for this task.");
+                            pipe = new NamedPipeClientStream(".", target, PipeDirection.InOut, PipeOptions.Asynchronous);
                             pipe.Connect(3000);
                             fromDeck = new StreamReader(pipe, new UTF8Encoding(false));
                             toDeck = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
                         }
-                        toDeck!.WriteLine(new JsonObject { ["tool"] = request["params"]?["name"]?.GetValue<string>(), ["args"] = request["params"]?["arguments"]?.DeepClone() }.ToJsonString());
+                        toDeck!.WriteLine(new JsonObject { ["tool"] = request["params"]?["name"]?.GetValue<string>(), ["args"] = request["params"]?["arguments"]?.DeepClone(), ["session"] = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_SESSION") }.ToJsonString());
                         text = JsonSerializer.Deserialize<string>(fromDeck!.ReadLine() ?? "\"AgentDeck closed the connection.\"")!;
                         failed = text.StartsWith("Error: ", StringComparison.Ordinal);
                     }
@@ -119,7 +137,19 @@ internal static class DeckTools
                         pipe?.Dispose();
                         pipe = null;
                     }
-                    Send(id, new JsonObject { ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }), ["isError"] = failed });
+                    var blocks = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
+                    if (!failed && request["params"]?["name"]?.GetValue<string>() == "browser_screenshot")
+                    {
+                        try
+                        {
+                            var path = JsonNode.Parse(text)?["path"]?.GetValue<string>();
+                            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "browser-shots") + Path.DirectorySeparatorChar;
+                            if (path is not null && Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length <= 20 * 1024 * 1024)
+                                blocks.Add(new JsonObject { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(File.ReadAllBytes(path)) });
+                        }
+                        catch (Exception ex) when (ex is JsonException or IOException or ArgumentException or UnauthorizedAccessException) { }
+                    }
+                    Send(id, new JsonObject { ["content"] = blocks, ["isError"] = failed });
                     break;
                 case "ping": Send(id, new JsonObject()); break;
                 default:

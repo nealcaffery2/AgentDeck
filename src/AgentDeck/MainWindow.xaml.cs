@@ -32,6 +32,7 @@ public partial class MainWindow : Window
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         InitWorkspace();
+        InitCompute();
         LoadConnectors();
         InitChat();
         StartTeam();
@@ -165,11 +166,14 @@ public partial class MainWindow : Window
             new TextBlock { Text = "My message color" }, userBubble, new TextBlock { Text = "Agent message color" }, agentBubble,
             new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         Section(body, "Notifications", NotifySettingsUi(out var readNotify));
+        var devices = new Button { Content = "Manage devices and image generation…", Style = (Style)FindResource("QuietButton") };
+        devices.Click += (_, _) => EditCompute();
+        Section(body, "Devices and tools", devices);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
         var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
-        var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
+        var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var library = new TextBox { Text = settings.LibraryPath ?? "", Margin = new Thickness(0, 4, 0, 6), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
         var browse = new Button { Content = "Choose folder…", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
@@ -303,7 +307,7 @@ public partial class MainWindow : Window
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
-                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel,
+                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
             settings = applyLlm(settings);
             this.notify = readNotify();

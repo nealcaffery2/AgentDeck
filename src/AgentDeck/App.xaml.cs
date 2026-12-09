@@ -6,6 +6,7 @@ namespace AgentDeck;
 public partial class App : Application
 {
     private DeckStore? store;
+    private Mutex? desktopInstance;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -25,6 +26,8 @@ public partial class App : Application
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         try
         {
+            desktopInstance = new Mutex(true, "Local\\AgentDeck.Desktop." + Environment.UserName, out var first);
+            if (!first) { desktopInstance.Dispose(); desktopInstance = null; Shutdown(0); return; }
             var home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             var data = Path.Combine(home, "AgentDeck");
             Directory.CreateDirectory(data);
@@ -42,6 +45,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         store?.Dispose();
+        desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
         base.OnExit(e);
     }
 }

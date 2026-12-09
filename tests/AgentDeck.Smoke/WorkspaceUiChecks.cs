@@ -466,7 +466,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 8, "Settings opens as a panel with eight sections (agents, you and appearance, notifications, library, routing, updates, saved logins, API keys)");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 9, "Settings includes device and generation controls alongside the existing eight sections");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

@@ -1,0 +1,52 @@
+using AgentDeck;
+
+internal static class CapabilityChecks
+{
+    public static void Run()
+    {
+        void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+        Check(CodexClient.ApprovalPolicy == "never", "Noninteractive Codex checks keep approvals disabled");
+        CodexClient.UserInput.Value = (_, _) => Task.FromResult(System.Text.Json.JsonSerializer.SerializeToElement(new { answers = new { } }));
+        Check(CodexClient.ApprovalPolicy == "on-request", "An interactive approval handler is required before Codex may request user decisions");
+        CodexClient.UserInput.Value = null;
+        var needs = TaskNeeds.Analyze("Scrape the top YouTube channels in real estate for this week", null, false);
+        using var raw = System.Text.Json.JsonDocument.Parse("""{"capabilities":["completion","tools"],"template":"{{ .Prompt }}"}""");
+        Check(!OllamaClient.Capabilities(raw.RootElement).Contains("tools"), "A raw custom prompt template cannot advertise working native function calls");
+        Check(needs.Browser && !needs.Edits, "Current YouTube research requires a live browser and does not become a worktree edit");
+        Check(TaskNeeds.Analyze("Try again", "Find current real estate YouTube videos", false).Browser, "A follow-up retains the goal's browser requirement");
+        Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
+        foreach (var prompt in new[] { "Research competitors for a bakery", "Look up current travel availability", "Browse the city permit website", "Check online for the latest package documentation" })
+            Check(TaskNeeds.Analyze(prompt, null, false).Browser, "General research uses real browsing: " + prompt);
+        var combined = TaskNeeds.Analyze("Research the latest documentation, fix the code in this repo and run tests", null, false);
+        Check(combined.Browser && combined.Files && combined.Edits && combined.Terminal, "A mixed research and coding task retains each required capability");
+        Check(TaskNeeds.Analyze("Schedule a routine to research competitors every day", null, false) is { Routines: true, Browser: false }, "Creating a research routine defers browsing until the scheduled task runs");
+        Check(TaskNeeds.Analyze("Build a routine scheduler in this app", null, false) is { Routines: false, Edits: true }, "Coding a routine feature is different from scheduling a routine");
+        Check(TaskNeeds.Analyze("Create a routine to inspect code and run tests every day", null, false) is { Routines: true, Edits: false, Terminal: false }, "Scheduled code checks execute later instead of editing or running commands during creation");
+        Check(MainWindow.ChatMode("Full", "C:/project", edits: false) == "Ask", "A folder does not force general work into a coding worktree");
+        var settings = new Settings(CodexPaused: true, ClaudePaused: true);
+        var text = new LocalModel("tiny", ["completion"], Bytes: 1_000_000_000, Parameters: 2);
+        var tool = new LocalModel("worker", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 9);
+        var roster = new Roster(false, false, [text, tool]);
+        var available = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, Routines: true);
+        Check(CapabilityRouter.Select(settings, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "Browser work excludes a cheaper text-only model");
+        Check(CapabilityRouter.Select(settings, roster, TaskNeeds.Analyze("Translate hello", null, false), available, [], DateTimeOffset.Now).Model == text, "Routine text uses the smaller eligible model");
+        try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
+        catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
+        var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);
+        Check(CapabilityRouter.Select(settings, roster with { Models = [text, vision] }, TaskNeeds.Analyze("Describe this", null, true), available, [], DateTimeOffset.Now).Model == vision, "Image input routes only to a vision-capable model");
+        var image = TaskNeeds.Analyze("Generate an image of a house", null, false);
+        Check(image.ImageGeneration && !TaskNeeds.Analyze("Write code for an image generation API", null, false).ImageGeneration, "Generation and coding about generation are different requirements");
+        try { CapabilityRouter.Select(settings, roster, image, available, [], DateTimeOffset.Now); Check(false, "image setup"); }
+        catch (InvalidOperationException ex) { Check(ex.Message.Contains("image", StringComparison.OrdinalIgnoreCase), "Image generation never falls through to text without a generator"); }
+        var home = tool with { Name = "large", Source = "home", Device = "Home PC", Bytes = 15_000_000_000, Parameters = 27, ContextTokens = 32768 };
+        Check(CapabilityRouter.Select(settings, roster with { Models = [text, home] }, TaskNeeds.Analyze("Investigate and debug a race condition across the codebase", null, false), available, [], DateTimeOffset.Now).Model == home, "An eligible stronger remote model can perform a heavy task");
+        var pinned = new Settings(Mode: "GPT only", CodexPaused: true);
+        try { CapabilityRouter.Select(pinned, roster, needs, available, [], DateTimeOffset.Now); Check(false, "provider policy"); }
+        catch (InvalidOperationException) { Check(true, "Capability switching respects explicit provider restrictions and paused providers"); }
+        var email = TaskNeeds.Analyze("Search Gmail for the weekly inventory email", null, false);
+        var cloud = new Settings(CodexPaused: false, ClaudePaused: true);
+        Check(CapabilityRouter.Select(cloud, roster with { Codex = true }, email, available with { Connectors = true }, [], DateTimeOffset.Now).Agent == Agent.Codex, "Connected-app work selects an adapter with connector tools instead of an unconnected local worker");
+        var manual = settings with { Mode = "Manual assignment", ManualAgent = Agent.Ollama, LocalModel = "worker" };
+        Check(CapabilityRouter.Select(manual, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "A compatible explicit local model remains selectable");
+    }
+}

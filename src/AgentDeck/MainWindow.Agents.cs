@@ -196,7 +196,7 @@ public partial class MainWindow
             picture = dialog.FileName;
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
-        var local = roster.Models.Where(m => m.Completion).Select(m => m.Name).ToArray();
+        var local = roster.Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
         var thinkers = Thinkers.Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
         var workers = local.Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
@@ -269,7 +269,7 @@ public partial class MainWindow
     {
         var settings = Effective();
         var roster = EffectiveRoster();
-        LocalModel Local(string name) => roster.Models.FirstOrDefault(m => m.Name == name)
+        LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         var worker = agent.Worker is null ? null : Local(agent.Worker);
         if (agent.Thinker.StartsWith("Ollama · "))
@@ -287,7 +287,7 @@ public partial class MainWindow
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
             throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, LLMs.");
-        worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => m.Name == settings.LocalModel) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
+        worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => (m.Id == settings.LocalModel || m.Name == settings.LocalModel)) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
         if ((delegated || worktree) && worker is null)
             throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");
         delegated = delegated || worker is not null;

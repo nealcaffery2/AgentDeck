@@ -1,0 +1,127 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+public partial class MainWindow
+{
+    private WorkspaceSession? workspaceSession;
+    private bool CodexMcpApproval(JsonElement request, CancellationToken ct)
+    {
+        if (workspaceSession is not { Active: true } session || ct.IsCancellationRequested) return false;
+        var server = request.Str("serverName") ?? "";
+        var metadata = request.Get("_meta");
+        var tool = metadata.Str("tool_name") ?? "";
+        var allowed = server == DeckTools.Server ? session.Allowed.Contains(tool) :
+            session.Needs.Connector && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
+        if (!allowed) return false;
+        var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
+            ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
+        Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
+        return ReviewToolAction("Codex tool request", "Codex requests approval to run " + tool + ". Review this action before allowing it once.", details, ct);
+    }
+    private JsonElement CodexUserInput(JsonElement request, CancellationToken ct)
+    {
+        var answers = new Dictionary<string, object>();
+        if (workspaceSession is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
+        foreach (var question in request.Get("questions").Items().Take(3))
+        {
+            if (ct.IsCancellationRequested || question.True("isSecret") || question.Str("id") is not { } id) break;
+            var selected = "";
+            var body = new StackPanel { Margin = new Thickness(22) };
+            var goal = TextSafety.Clean(session.Goal);
+            body.Children.Add(new TextBlock { Text = "Current task: " + goal[..Math.Min(500, goal.Length)], TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 12) });
+            body.Children.Add(new TextBlock { Text = TextSafety.Clean(question.Str("question") ?? "Codex needs your decision."), TextWrapping = TextWrapping.Wrap, MaxHeight = 240, FontSize = 15 });
+            var dialog = new Window { Owner = this, Title = "AgentDeck · Codex decision", Width = 500, MaxHeight = 700, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel"), Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+            foreach (var option in question.Get("options").Items().Take(5))
+            {
+                var label = option.Str("label") ?? "";
+                if (label.Length == 0) continue;
+                var button = new Button { Content = new TextBlock { Text = TextSafety.Clean(label + "\n" + option.Str("description")), TextWrapping = TextWrapping.Wrap }, Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 10, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Left };
+                button.Click += (_, _) => { selected = label; dialog.Close(); };
+                body.Children.Add(button);
+            }
+            var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 12, 0, 0), IsCancel = true };
+            cancel.Click += (_, _) => dialog.Close(); body.Children.Add(cancel);
+            using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
+            Notify(NotifyEvent.Calling, "Codex needs your decision");
+            dialog.ShowDialog();
+            answers[id] = new { answers = selected.Length == 0 ? Array.Empty<string>() : new[] { selected } };
+            if (selected.Length == 0) break;
+        }
+        return JsonSerializer.SerializeToElement(new { answers });
+    }
+    private WorkspaceAccess WorkspaceAccessFor(string? root)
+    {
+        var remote = computeProbes.FirstOrDefault(p => p.Node.Id == store.Load("compute-tool-target", ""))?.Manifest;
+        return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On,
+            Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0);
+    }
+    private Task<string> SessionTool(string name, JsonObject args, string? session)
+    {
+        if (workspaceSession is not { Active: true } active || session != active.Id) return Task.FromResult("Error: this task session has ended or is not authorized.");
+        return active.CallAsync(name, args, active.Stop);
+    }
+    private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
+        if (session.ProjectId != project?.Id || session.Root != project.Root) throw new UnauthorizedAccessException("The active project changed. Restart the task before using workspace tools.");
+        var previous = WorkspaceSession.Current.Value; WorkspaceSession.Current.Value = session;
+        try
+        {
+            if (session.Needs.Target == ToolTarget.RemoteComputer && name.StartsWith("browser_", StringComparison.Ordinal))
+                return await RemoteWorkspaceTool(name, args, session, ct);
+            switch (name)
+            {
+                case "files_list":
+                {
+                    var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
+                    var folder = Path.GetFullPath(Path.Combine(root, args["folder"]?.GetValue<string>() ?? "."));
+                    var relative = Path.GetRelativePath(root, folder);
+                    if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar) || !CapabilityRegistry.SafePath(folder)) throw new UnauthorizedAccessException("Choose a direct path inside this task's project.");
+                    AgentActivity.Report(ActivityKind.File, relative);
+                    ShowTool("Files");
+                    return string.Join('\n', Directory.EnumerateFileSystemEntries(folder).Where(p => !Path.GetFileName(p).StartsWith('.') && !Path.GetFileName(p).Contains("secret", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(p).Contains("credential", StringComparison.OrdinalIgnoreCase)).Take(200).Select(p => Path.GetRelativePath(root, p) + (Directory.Exists(p) ? "/" : "")));
+                }
+                case "file_read":
+                {
+                    var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");
+                    var path = ProjectFiles.VerifyTextFile(root, Path.Combine(root, args["path"]?.GetValue<string>() ?? ""));
+                    AgentActivity.Report(ActivityKind.File, Path.GetRelativePath(root, path)); ShowTool("Files"); OpenFile(path);
+                    return await File.ReadAllTextAsync(path, ct);
+                }
+                case "browser_screenshot":
+                {
+                    return await CaptureBrowserToolAsync(false);
+                }
+                case "image_generate": return await GenerateImageForTask(args, ct);
+                case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
+                default: return await AgentTool(name, args);
+            }
+        }
+        finally { WorkspaceSession.Current.Value = previous; }
+    }
+
+    private async Task<string> CaptureBrowserToolAsync(bool remote)
+    {
+        var web = await OpenBrowserForAgentAsync();
+        var folder = Path.Combine(data, "browser-shots"); Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
+        await using (var file = File.Create(path)) await web.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, file);
+        AgentActivity.Report(ActivityKind.Browser, "Captured current page");
+        if (remote) return JsonSerializer.Serialize(new { image = Convert.ToBase64String(await File.ReadAllBytesAsync(path)) });
+        if (WorkspaceSession.Current.Value is { } session) session.CapturedImage = path;
+        AddCapturedImage(path);
+        return JsonSerializer.Serialize(new { path });
+    }
+
+    private void AddCapturedImage(string path)
+    {
+        var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
+        AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+    }
+}

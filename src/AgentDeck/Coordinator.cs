@@ -20,7 +20,7 @@ internal static class Coordinator
         bool vision, bool simple, bool delegateLocally, DateTimeOffset now)
     {
         var models = roster.Models.Where(m => m.Completion && (!vision || m.Vision)).ToArray();
-        var local = settings.LocalPaused ? null : models.FirstOrDefault(m => m.Name == settings.LocalModel) ??
+        var local = settings.LocalPaused ? null : models.FirstOrDefault(m => (m.Id == settings.LocalModel || m.Name == settings.LocalModel)) ??
             models.FirstOrDefault(m => m.Name == "qwen3.5:9b") ?? models.FirstOrDefault();
         var codex = !settings.CodexPaused && roster.Codex;
         var claude = !settings.ClaudePaused && settings.ClaudeCreditsOff && roster.Claude && !vision;
@@ -63,7 +63,9 @@ internal static class Coordinator
         IReadOnlyList<Assignment> usage, bool vision, DateTimeOffset now)
     {
         var name = settings.LocalModel ?? "qwen3.5:9b";
-        var worker = roster.Models.FirstOrDefault(m => m.Name == name && LocalWorker.Supports(m) && (!vision || m.Vision));
+        var compatible = roster.Models.Where(m => LocalWorker.Supports(m) && (!vision || m.Vision) && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        var worker = compatible.FirstOrDefault(m => m.Id == name || m.Name == name);
+        if (worker is null && settings.Mode != "Manual assignment") worker = compatible.OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault();
         if (settings.LocalPaused || worker is null)
             throw new InvalidOperationException("Select an available Ollama model with the capabilities required by the worktree run.");
         var capable = roster with { Models = [worker] };
@@ -346,7 +348,9 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
-                    result = schema is null && images.Length == 0 && LocalBrowser.Applies(localModel)
+                    result = schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)
+                        : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
                         ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)
                         : await OllamaClient.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;

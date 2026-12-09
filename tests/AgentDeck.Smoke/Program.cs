@@ -7,11 +7,21 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        if (args.Contains("--routing"))
+        {
+            CapabilityChecks.Run();
+            await GeneralWorkspaceChecks.RunAsync();
+            await ComputeChecks.RunAsync();
+            return 0;
+        }
         WorkspaceUiChecks.Run();
         ConnectorChecks.Run();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        CapabilityChecks.Run();
+        await GeneralWorkspaceChecks.RunAsync();
+        await ComputeChecks.RunAsync();
         VaultChecks.Run();
         KeyChecks.Run();
         BrowserControlChecks.Run();

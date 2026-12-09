@@ -84,6 +84,7 @@ internal static class Connectors
     private static readonly Dictionary<string, string[]> OAuth = [];
 
     private static bool Available(string id, string provider) => !OAuth.TryGetValue(id, out var providers) || providers.Contains(provider);
+    internal static bool AvailableTo(string provider) => Active.Any(a => Available(a.Id, provider));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 

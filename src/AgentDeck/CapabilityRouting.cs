@@ -1,0 +1,83 @@
+using System.Text.RegularExpressions;
+
+namespace AgentDeck;
+
+internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
+internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false)
+{
+    public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || Target == ToolTarget.RemoteComputer;
+    public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
+    {
+        var text = prompt.Trim();
+        if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
+        bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
+        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
+        var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+            || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
+        var files = edit || Has(@"\b(read|inspect|list|open|review)\b.{0,50}\b(files?|folders?|repo|directory|codebase)\b");
+        var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
+        var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
+        if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
+        var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
+        var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
+        var desktop = Has(@"\b(remote into|control my (computer|desktop)|use my (computer|desktop)|click.{0,35}desktop|open.{0,35}desktop app)\b");
+        // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
+        if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; }
+        var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
+            : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
+        var tier = Smart.Heuristic(prompt).Item1;
+        if (browser || files || terminal || routines || generate || connector) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector,
+            !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop);
+    }
+    public string Describe() => string.Join(", ", new[] { Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+}
+internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
+internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
+{
+    public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
+    public string Describe() => $"{(Model is { } m ? m.Name + " · " + m.Device : Agent + " · subscription")} · {Reason}";
+}
+
+internal static class CapabilityRouter
+{
+    public static CapabilityRoute Select(Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history, DateTimeOffset now)
+    {
+        if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
+        if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
+        if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
+        if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
+        if (needs.Files && !access.Files) throw new InvalidOperationException("Choose a project folder before reading or editing its files.");
+        if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
+        if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
+        if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
+        if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
+
+        var local = roster.Models.Where(m => !needs.Connector && m.Completion && (!needs.Vision || m.Vision) && (!needs.Tools || m.Capabilities.Contains("tools"))
+            && (m.ContextTokens == 0 ? 8192 : m.ContextTokens) >= needs.ContextTokens + 2048
+            && (needs.Target != ToolTarget.PersonalBrowser) && (!settings.LocalPaused)
+            && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
+        var candidate = qualified.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)).FirstOrDefault();
+        var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
+        if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
+        {
+            var pinned = local.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);
+            if (pinned is null) throw new InvalidOperationException("The manually selected model lacks a required capability, is disabled, or is unavailable. Choose a compatible model or Smart routing.");
+            return new(Agent.Ollama, pinned, needs.Describe() + "; explicit compatible model");
+        }
+        if (!strict && settings.Mode != "Quality-first" && candidate is not null && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
+            return new(Agent.Ollama, candidate, $"{needs.Describe()}; smallest eligible available model");
+        try
+        {
+            var chosen = Coordinator.Route(settings, roster with { Models = [] }, history, needs.Vision, false, false, now);
+            return new(chosen.Agent, null, $"{needs.Describe()}; {needs.Tier.ToString().ToLowerInvariant()} task or required tool capability");
+        }
+        catch (InvalidOperationException) when (!strict && local.Length > 0)
+        {
+            candidate ??= local.OrderByDescending(m => m.Parameters).First();
+            return new(Agent.Ollama, candidate, $"{needs.Describe()}; best eligible available model, quality review recommended");
+        }
+    }
+}

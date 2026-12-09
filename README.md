@@ -2,6 +2,22 @@
 
 AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It supports resumable multi-provider text objectives and Qwen-powered edits in isolated Git worktrees.
 
+## Smart routing, devices and routines
+
+The router works from the task's required capabilities, not a particular business niche. Research, writing, coding, file analysis, connected-app actions, generated images and routines share the same workspace. Mixed research/code requests retain both requirements. Full mode uses ordinary chat for requests that do not edit code, even when the chat has a project folder.
+
+Eligible models must support the requested images, tools and context. Selection uses model size, loaded state and measured device latency as cost estimates; this is a heuristic, not a quality benchmark. Provider pauses, subscription limits, credits restrictions, manual assignments and Quality-first remain binding. Custom Ollama templates containing only `{{ .Prompt }}` are excluded from tool work even if their metadata advertises tools. An unexecuted local-model action claim is corrected once, then rejected. Automatic fallback is limited to attempts that have not executed any tool.
+
+**Overview → Routines** shows saved schedules across projects. Create a routine in chat or with **Add a routine**, choose Smart routing or a saved agent, and set an interval or local time, time zone and weekdays. Open a routine to edit it, pause/resume, run once or review its history. Each routine belongs to its original project. Scheduled runs preserve the current chat draft. AgentDeck must remain open; overdue schedules execute once, without replaying every missed interval. Native desktop control and a scheduler that runs after AgentDeck exits are not included in this preview.
+
+**Settings → Devices and tools → Manage devices and image generation** pairs consenting computers with HTTPS URLs and encrypted pairing keys. The owner explicitly enables sharing, chooses models and can revoke the key. The loopback host uses port 47822; configure private Tailscale Serve on port 8443 to expose it to your tailnet. Phone access on port 443 remains separate. Remote inventory reports model capabilities, context, available RAM, loaded state and availability. Remote memory checks are conservative estimates. Inference runs a complete model on one selected computer; RAM is not pooled across devices.
+
+Inference sharing and browser sharing are separate grants. Tools stay on this computer unless the task explicitly requests the paired remote browser. The remote owner reviews each browser action. **My Chrome** uses the existing browser access setting and Chrome's own connection approval. The embedded browser, files and terminal are tied to an expiring task/project session, with activity visible in the right panel. Codex can surface approval questions in AgentDeck; headless checks keep approvals disabled. A live Codex routine-creation check was rejected by automatic approval review under that noninteractive policy, so the interactive approval path still needs a manual check.
+
+Image generation is off until you configure and enable an OpenAI-compatible image provider. It must return PNG base64 output from `images/generations`. Generated images are saved and previewed as real attachments. Provider charges may apply. Verification uses a local fixture and makes no paid image request.
+
+The device protocol has been verified over loopback, including authentication, revocation, model allowlists and limits. Actual home/work pairing still requires setup and a live check on both computers. See [the implementation ledger](docs/plans/capability-compute-routing.md).
+
 Open [the preview release site](site/index.html) locally for the illustrated workflow and version-specific downloads. The static site includes its font, 3D film, and poster and needs no build step.
 
 ## Open the app
@@ -48,7 +64,7 @@ codex mcp add agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
 
 - **Codex** uses the installed app-server over stdio. Sign in with `codex login` using ChatGPT. The app checks reported subscription windows before a turn and keeps work read-only. Official percentages are shown when available.
 - **Ollama** uses the loopback HTTP service and discovers completion, vision, and other metadata through the installed model inventory. Start Ollama if the service is unavailable. Cloud model entries are excluded.
-- **Claude Code** uses the unmodified installed CLI. When ready, sign in via `claude auth login`, verify in Claude Code that usage credits are off, then unpause Claude in AgentDeck and confirm the corresponding Settings checkbox. The preview adapter streams text with tool access disabled. Live Claude execution still needs verification with an active login.
+- **Claude Code** uses the unmodified installed CLI. When ready, sign in via `claude auth login`, verify in Claude Code that usage credits are off, then unpause Claude in AgentDeck and confirm the corresponding Settings checkbox. Built-in CLI tools are disabled; the adapter explicitly allows configured AgentDeck MCP tools and eligible connectors. Live Claude execution still needs verification with an active login.
 
 Provider references are [Codex app-server](https://learn.chatgpt.com/docs/app-server), [Claude Code CLI automation](https://code.claude.com/docs/en/headless), [Anthropic authentication and usage policy](https://code.claude.com/docs/en/legal-and-compliance), [Ollama chat API](https://docs.ollama.com/api/chat), and the [Agent Skills specification](https://agentskills.io/specification).
 

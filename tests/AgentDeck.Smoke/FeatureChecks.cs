@@ -61,6 +61,7 @@ internal static class FeatureChecks
     }
     private static async Task RunAsync(string folder)
     {
+        await GeneralWorkspaceChecks.UiAsync(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");

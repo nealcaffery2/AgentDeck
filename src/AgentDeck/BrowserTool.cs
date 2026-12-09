@@ -28,23 +28,26 @@ internal static class BrowserTool
         }
     }
 
-    private static string Arg => Control ? "--browserUrl=" + BrowserDriver.Url : "--autoConnect";
-    private static string Env => Control ? ",\"env\":{\"AGENTDECK_BROWSER_URL\":\"" + BrowserDriver.Url + "\"}" : "";
+    internal static bool AttachChrome => WorkspaceSession.Current.Value is { } session ? session.Needs.Target == ToolTarget.PersonalBrowser && Enabled : Active;
+    internal static bool IncludeConnectors => WorkspaceSession.Current.Value?.Needs.Connector != false;
+    private static bool Embedded => Control && WorkspaceSession.Current.Value?.Needs.Target != ToolTarget.PersonalBrowser;
+    private static string Arg => Embedded ? "--browserUrl=" + BrowserDriver.Url : "--autoConnect";
+    private static string Env => Embedded ? ",\"env\":{\"AGENTDECK_BROWSER_URL\":\"" + BrowserDriver.Url + "\"}" : "";
 
-    private static string ClaudeChrome => !Active ? ""
+    private static string ClaudeChrome => !AttachChrome ? ""
         : Proxy is { } proxy
             ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]" + Env + "}"
             : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"" + Arg + "\"]}";
 
-    private static string CodexChrome => !Active ? ""
+    private static string CodexChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ", " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Control ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
+            ? ", " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Embedded ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
             : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
 
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
-    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + Connectors.ClaudeServers + "}}";
+    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
 
-    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (Active ? ",mcp__" + Server : "") + Connectors.ClaudeAllowed;
+    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 
-    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + Connectors.CodexServers + " }";
+    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + (IncludeConnectors ? Connectors.CodexServers : "") + " }";
 }

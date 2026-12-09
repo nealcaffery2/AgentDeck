@@ -104,7 +104,7 @@ public partial class MainWindow
     internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster)
     {
         var model = settings.LocalPaused ? null : roster.Models.FirstOrDefault(m => m.Completion &&
-            m.Name == (settings.LocalModel ?? "qwen3.5:9b"));
+            (m.Id == (settings.LocalModel ?? "qwen3.5:9b") || m.Name == (settings.LocalModel ?? "qwen3.5:9b")));
         var providers = new List<ObjectiveProvider>();
         if (roster.Codex && !settings.CodexPaused) providers.Add(new(Agent.Codex, "Codex"));
         if (roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) providers.Add(new(Agent.Claude, "Claude Code"));

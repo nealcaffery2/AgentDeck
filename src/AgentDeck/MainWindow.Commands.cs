@@ -20,7 +20,7 @@ public partial class MainWindow
         ("/clear", "Start fresh: the next message ignores earlier ones"),
         ("/finish", "Wrap up this task, compact and archive the chat"),
         ("/goal", "Set or change this chat's end goal"),
-        ("/routine", "Add a routine for the selected agent"),
+        ("/routine", "Add a routine with Smart routing or the selected agent"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
     ];
@@ -145,8 +145,7 @@ public partial class MainWindow
                 else AskGoal();
                 break;
             case "/routine":
-                if (ActiveAgent is { Id: not "model" } agent) AddRoutine(agent);
-                else Note("Pick a saved agent under the chat first; routines belong to an agent.");
+                AddRoutine(ActiveAgent is { Id: not "model" } saved ? saved : null);
                 break;
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;
@@ -233,7 +232,7 @@ public partial class MainWindow
         choices.Children.Add(Choice("Recurring agent", () =>
         {
             SetGoal(new ChatGoal("recurring", null));
-            if (ActiveAgent is { Id: not "model" } agent) AddRoutine(agent);
+            AddRoutine(ActiveAgent is { Id: not "model" } saved ? saved : null);
         }));
         card.Children.Add(choices);
         var box = new Border { Child = card, Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1),

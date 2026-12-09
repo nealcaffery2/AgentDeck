@@ -215,7 +215,7 @@
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="24,20,16,4">
             <Button x:Name="SettingsClose" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Close" Padding="10,6" Click="CloseSettings" AutomationProperties.Name="Close settings"/>
-            <TextBlock x:Name="SettingsTitle" Text="Settings" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <TextBlock x:Name="SettingsTitle" Text="Settings" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
           </DockPanel>
           <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SettingsBody" Margin="24,8,24,24"/></ScrollViewer>
         </DockPanel>
