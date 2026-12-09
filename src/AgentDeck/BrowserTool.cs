@@ -1,3 +1,5 @@
+using System.IO;
+
 namespace AgentDeck;
 
 // Chrome DevTools MCP in --autoConnect mode: agents attach to the user's running Chrome (remote debugging on at
@@ -5,15 +7,44 @@ namespace AgentDeck;
 internal static class BrowserTool
 {
     public static bool Enabled { get; set; }
+    // Control: agents drive the in-app browser through its local debugging port instead of the user's Chrome.
+    public static bool Control { get; set; }
+    public static bool Active => Enabled || Control;
     public const string Server = "agentdeck_chrome";
     private const string Package = "chrome-devtools-mcp@1.15.0";
 
-    // AgentDeck's own Terminal and Browser tools are always on; the user's Chrome only when Settings allows it.
-    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + (Enabled
-        ? ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"--autoConnect\"]}" : "") + Connectors.ClaudeServers + "}}";
+    // Saved logins in the vault. When there are any and the proxy is installed, Chrome is reached through it so {{vault:...}} placeholders work.
+    public static int VaultEntries { get; set; }
 
-    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (Enabled ? ",mcp__" + Server : "") + Connectors.ClaudeAllowed;
+    static string? Proxy
+    {
+        get
+        {
+            if (VaultEntries == 0) return null;
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+                foreach (var candidate in new[] { Path.Combine(dir.FullName, "AgentDeck.Mcp.exe"), Path.Combine(dir.FullName, "artifacts", "mcp", "AgentDeck.Mcp.exe") })
+                    if (File.Exists(candidate)) return candidate;
+            return null;
+        }
+    }
 
-    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + (Enabled
-        ? ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"--autoConnect\"], startup_timeout_sec = 60 }" : "") + Connectors.CodexServers + " }";
+    private static string Arg => Control ? "--browserUrl=" + BrowserDriver.Url : "--autoConnect";
+    private static string Env => Control ? ",\"env\":{\"AGENTDECK_BROWSER_URL\":\"" + BrowserDriver.Url + "\"}" : "";
+
+    private static string ClaudeChrome => !Active ? ""
+        : Proxy is { } proxy
+            ? ",\"" + Server + "\":{\"command\":" + System.Text.Json.JsonSerializer.Serialize(proxy) + ",\"args\":[\"--browser-proxy\"]" + Env + "}"
+            : ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"" + Arg + "\"]}";
+
+    private static string CodexChrome => !Active ? ""
+        : Proxy is { } proxy
+            ? ", " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Control ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
+            : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
+
+    // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
+    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + Connectors.ClaudeServers + "}}";
+
+    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (Active ? ",mcp__" + Server : "") + Connectors.ClaudeAllowed;
+
+    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + Connectors.CodexServers + " }";
 }

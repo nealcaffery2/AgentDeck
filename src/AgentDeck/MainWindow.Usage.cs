@@ -41,6 +41,7 @@ public partial class MainWindow
         var codexWindows = codexUsage?.Windows ?? [];
         var claudeWindows = ClaudeClient.Limits.Values.OrderBy(x => x.Label).ToArray();
         var codexMax = codexWindows.Max(x => x.UsedPercent);
+        UpdateRing(new[] { codexMax, claudeWindows.Max(x => x.UsedPercent) }.Max());
         UsageButton.Content = codexMax is double m ? $"Usage · Codex {m:0}%" : "Usage";
 
         UsageRows.Children.Clear();

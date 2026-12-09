@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null)
 {
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
@@ -13,9 +13,11 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
     public bool IsImage => Width > 0 && Height > 0;
     public string Detail => IsImage ? $"{Width} × {Height} px" : $"{Bytes:N0} bytes";
 }
-internal sealed record Entry(string Author, string Text, Attachment[] Attachments);
+internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
-    string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null);
+    string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
+    bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
+    string UserName = "Trevor Rice", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "");
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

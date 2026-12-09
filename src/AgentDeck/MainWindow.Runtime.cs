@@ -140,8 +140,27 @@ public partial class MainWindow
             var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
             context = BuildContext(prompt, draft);
             freshContext = false;
+            if (BrowserTool.Active && BrowserTool.VaultEntries > 0)
+                context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
+            if (settings.AutoSkills && selectedSkills.Length < 3 && images.Length == 0)
+            {
+                // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
+                var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
+                var matched = AutoSkills.Pick(prompt, await AutoSkills.CatalogAsync(project.Root), selectedSkills, room);
+                var used = new List<string>();
+                foreach (var skill in matched)
+                    try
+                    {
+                        var text = CapabilityRegistry.Instructions(skill);
+                        if (context.Length + text.Length > 28000) continue;
+                        context += (used.Count == 0 ? "\n\nSkills matched to this task:\n" : "\n\n") + text;
+                        used.Add(skill.Name);
+                    }
+                    catch (InvalidOperationException) { } // changed or unreadable since discovery: skip it, the run goes on
+                if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
+            }
             contextParts.Add(("Skills", skillText.Sum(s => s.Length)));
             if (agent is not null) contextParts.Add(("Agent profile and memory", AgentPrelude(agent).Length));
             RefreshOverview();
@@ -162,9 +181,23 @@ public partial class MainWindow
                 ClaudeClient.Model.Value = ClaudeModel(agent);
                 context = AgentPrelude(agent) + context;
             }
-            else route = worktreeRun || planOnly
-                ? Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now)
-                : Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            else if (worktreeRun || planOnly)
+                route = Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now);
+            else
+            {
+                // Smart modes: judge the task first (Jev if enabled, local rules otherwise), then route and size the model to it.
+                SmartPlan? plan = null;
+                if (Smart.Active(settings))
+                {
+                    using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
+                    ComposerStatus.Text = plan.Describe();
+                    var localReady = !settings.LocalPaused && roster.Models.Any(m => m.Completion && images.Length == 0);
+                    delegated = delegated || (plan.Mechanical && plan.Tier != Tier.Heavy && localReady);
+                }
+                Smart.Current.Value = plan;
+                route = Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now);
+            }
             if (SwitchNotice() is { } notice) Log(notice);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
@@ -193,6 +226,7 @@ public partial class MainWindow
         SetBusy(true);
         TextBox? streaming = null;
         var status = "Completed";
+        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => ShowActivity(item));
         try
         {
             UpdateRun(run);
@@ -284,18 +318,19 @@ public partial class MainWindow
                 if (!item.Final)
                 {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
-                    Motion.Enter(Conversation.Children[^1]);
+                    Motion.Enter(liveRow = Conversation.Children[^1]);
                 }
                 return;
             }
             if (streaming is null) return;
             Type(streaming, item.Output);
             if (!item.Final) return;
-            entries.Add(new Entry($"{label} · {item.Stage}", item.Output, []));
+            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [])));
             if (agent is not null) Remember(agent, item.Output);
             Learn(item.Output);
-            store.Save($"entries:{run.Project}", entries);
+            SaveEntries(run.Project);
             streaming = null;
+            liveRow = null;
         }
     }
 
@@ -357,8 +392,8 @@ public partial class MainWindow
             $"{t.Id}{(t.DependsOn.Length > 0 ? $" (after {string.Join(", ", t.DependsOn)})" : "")} · {t.Title}\n{t.Objective}\nDone when: {t.Acceptance}"));
         var entry = new Entry("AgentDeck · Plan for review", text, []);
         if (project is null) return;
-        entries.Add(entry);
-        store.Save($"entries:{project.Id}", entries);
+        entries.Add(entry = Stamp(entry));
+        SaveEntries();
         var card = (StackPanel)RenderEntry(entry).Parent;
         var build = new Button { Content = "Build this plan in a worktree" };
         build.Click += (_, _) =>
@@ -396,8 +431,8 @@ public partial class MainWindow
     private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed)
     {
         if (project is null) return;
-        entries.Add(entry);
-        store.Save($"entries:{project.Id}", entries);
+        entries.Add(entry = Stamp(entry));
+        SaveEntries();
         var card = (StackPanel)RenderEntry(entry).Parent;
         var keep = new Button { Content = "Keep changes (commit to worktree branch)" };
         var discard = new Button { Content = "Discard changes" };
@@ -508,6 +543,8 @@ public partial class MainWindow
         ResumeButton.IsEnabled = !busy;
         thinkingClock?.Stop();
         ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        SetShimmer(busy);
+        if (busy) activities.Clear();
         if (!busy)
             return;
         var start = DateTime.Now;

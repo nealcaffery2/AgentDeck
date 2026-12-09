@@ -10,13 +10,13 @@ namespace AgentDeck;
 // Chat extras: the "Used X, ran N commands" line, copy and reply on every message, and cards for files agents hand back.
 public partial class MainWindow
 {
-    private readonly List<ActivityItem> runActivity = [];
-    internal readonly List<ActivityItem> sessionActivity = [];
+    private readonly List<AgentUse> runActivity = [];
+    internal readonly List<AgentUse> sessionActivity = [];
     private TextBlock? activityLine;
 
     private void InitChat() => AgentActivity.Used += item => Dispatcher.InvokeAsync(() => OnActivity(item));
 
-    internal void OnActivity(ActivityItem item)
+    internal void OnActivity(AgentUse item)
     {
         runActivity.Add(item);
         sessionActivity.Add(item);

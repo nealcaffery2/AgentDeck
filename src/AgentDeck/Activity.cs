@@ -6,14 +6,14 @@ namespace AgentDeck;
 // as one quiet line in the chat ("Used AgentMail, ran 2 commands") and in the right panel's Outputs and Connectors.
 internal enum ActivityKind { Connector, Command, File, Skill, Browser }
 
-internal sealed record ActivityItem(ActivityKind Kind, string Detail, DateTimeOffset Time);
+internal sealed record AgentUse(ActivityKind Kind, string Detail, DateTimeOffset Time);
 
 internal static class AgentActivity
 {
-    public static event Action<ActivityItem>? Used;
+    public static event Action<AgentUse>? Used;
 
     public static void Report(ActivityKind kind, string detail) =>
-        Used?.Invoke(new ActivityItem(kind, detail.Length > 300 ? detail[..300] : detail, DateTimeOffset.Now));
+        Used?.Invoke(new AgentUse(kind, detail.Length > 300 ? detail[..300] : detail, DateTimeOffset.Now));
 
     // Codex app-server item/completed payloads.
     public static void FromCodex(JsonElement item)
@@ -46,7 +46,7 @@ internal static class AgentActivity
         }
     }
 
-    public static string Summary(IReadOnlyCollection<ActivityItem> items)
+    public static string Summary(IReadOnlyCollection<AgentUse> items)
     {
         if (items.Count == 0) return "";
         var parts = new List<string>();

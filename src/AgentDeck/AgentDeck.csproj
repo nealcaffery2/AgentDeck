@@ -7,8 +7,11 @@
     <ApplicationIcon>AgentDeck.ico</ApplicationIcon>
     <Product>AgentDeck</Product>
     <AssemblyTitle>AgentDeck</AssemblyTitle>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
   </PropertyGroup>
+  <ItemGroup>
+    <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="AgentDeck.ico" />
   </ItemGroup>
@@ -17,5 +20,7 @@
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <PackageReference Include="Whisper.net" Version="1.9.1" />
     <PackageReference Include="Whisper.net.Runtime" Version="1.9.1" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="System.Speech" Version="8.0.0" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="xterm.css">
+<style>html,body,#t{height:100%;margin:0;background:#141719}.xterm{padding:8px 10px;height:100%}.xterm-viewport{background:#141719!important}</style>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+  // Palette matches AgentDeck: Canvas, Text, Mint.
+  const term = new Terminal({ fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: 13, cursorBlink: true, allowProposedApi: true, scrollback: 10000,
+    theme: { background: '#141719', foreground: '#E7EFEC', cursor: '#91E6BC', selectionBackground: '#384145' } });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById('t'));
+  const send = (o) => window.chrome.webview.postMessage(o);
+  const refit = () => { try { fit.fit(); send({ t: 'resize', c: term.cols, r: term.rows }); } catch (e) {} };
+  term.onData((d) => send({ t: 'data', d }));
+  // Ctrl+C copies when text is selected (otherwise it interrupts); Ctrl+V pastes.
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== 'keydown') return true;
+    if (e.ctrlKey && e.key === 'c' && term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()); return false; }
+    if (e.ctrlKey && e.key === 'v') { navigator.clipboard.readText().then((t) => term.paste(t)); return false; }
+    return true;
+  });
+  window.chrome.webview.addEventListener('message', (e) => {
+    const bin = atob(e.data); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    term.write(bytes);
+  });
+  new ResizeObserver(refit).observe(document.getElementById('t'));
+  window.addEventListener('focus', () => term.focus());
+  refit(); term.focus(); send({ t: 'ready' });
+</script>

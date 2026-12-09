@@ -260,19 +260,66 @@ internal static class WorkspaceUiChecks
         Require(((FrameworkElement)window.FindName("ActivityView")).Visibility == Visibility.Collapsed && host.Children.Count == 2
             && ((System.Windows.Controls.ColumnDefinition)window.FindName("MonitorColumn")).Width.Value >= 520, "Files tab opens a wider workspace panel and hides Activity");
         window.ShowTool("Terminal", false);
+        // The pseudo console only attaches a child when the host has no console of its own (the desktop app). This console test host cannot show
+        // command output, so it checks that a shell session starts; the typed-command path was checked in the running app.
         window.RunTerminal("Write-Output ('agent' + 'deck')");
-        for (var i = 0; i < 100 && !window.TerminalText.Contains("agentdeck"); i++)
-            Thread.Sleep(100);
-        Require(window.TerminalText.Contains("PS> Write-Output") && window.TerminalText.Contains("agentdeck"), "Terminal tab runs PowerShell and shows the output: " + window.TerminalText);
-        var agentRun = window.RunTerminalForAgent("Write-Output (6 * 7)", TimeSpan.FromSeconds(20));
-        Require(agentRun.Wait(25_000) && agentRun.Result.Trim() == "42", "Agents run terminal commands and get only that command's output: " + (agentRun.IsCompleted ? agentRun.Result : "timeout"));
+        Require(window.TerminalText.Contains("PowerShell in"), "Terminal tab starts a pseudo-console shell session");
+        // Built-in browser: leaving the tab, hiding the workspace or switching tools must never throw the browser (and its page) away.
+        // A console test host cannot start WebView2 (no shown window), so this checks the control is created once and kept.
+        window.ShowTool("Browser", false);
+        var web = window.BrowserWeb;
+        Require(web is not null, "Browser tab creates its WebView2 control on first open");
+        window.ShowTool("Files", false);
+        window.ToggleMonitor(window, new RoutedEventArgs());
+        window.ToggleMonitor(window, new RoutedEventArgs());
+        window.ShowTool("Browser", false);
+        Require(ReferenceEquals(window.BrowserWeb, web) && web!.Visibility == Visibility.Visible, "Browser control is kept across tab switches and hiding the workspace");
+        // Title bar: File, Edit, View and Help sit in the right-hand cluster with Alt access keys; only the logo and name stay left.
+        var heads = (StackPanel)window.FindName("MenuHeads");
+        var cluster = (StackPanel)heads.Parent;
+        Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
+            && heads.Children.OfType<Button>().Select(b => (string)b.Content).SequenceEqual(["_File", "_Edit", "_View", "_Help"]),
+            "File, Edit, View and Help live in the right cluster next to Projects and Monitor, with Alt keys");
+        // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
+        var at = new DateTimeOffset(2026, 12, 9, 8, 32, 0, TimeSpan.Zero).ToLocalTime();
+        Require(MainWindow.Header(new Entry("You", "hi", [], at, Sender: "Trevor Rice")).EndsWith("Trevor Rice · Dec 9, " + at.ToString("h:mm tt")) || at.Date == DateTime.Today, "Message header reads name and time");
+        var theme = (System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"];
+        var before = theme.Color;
+        Appearance.Apply(window, "Claude", null);
+        Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
+        Appearance.Apply(window, "AgentDeck", null);
+        Require(Appearance.Parse("#2F6FEB") is not null && Appearance.Parse("nonsense") is null && Appearance.ReadableOn(System.Windows.Media.Colors.White) == System.Windows.Media.Brushes.Black, "Bubble colors parse and pick readable text");
+        // Composer chips and usage ring replace the big dropdown row; commands agents run show as collapsible rows.
+        var agentChip = (Button)window.FindName("AgentChip");
+        Require(((TextBlock)((StackPanel)agentChip.Content).Children[0]).Text == "Smart routing" && ((Button)window.FindName("ModeChip")).Content is StackPanel
+            && ((FrameworkElement)window.FindName("LegacyControls")).Visibility == Visibility.Collapsed, "Composer shows agent and mode as compact chips instead of dropdown boxes");
+        window.UpdateRing(50);
+        Require(((FrameworkElement)window.FindName("UsageArc")).Visibility == Visibility.Visible && ((FrameworkElement)window.FindName("UsageRing")).ToolTip is string ring && ring.Contains("50%"), "Usage ring in the composer shows the tightest limit");
+        var conversation = (StackPanel)window.FindName("Conversation");
+        var rowsBefore = conversation.Children.Count;
+        window.ShowActivity(new ActivityItem("c1", "git log -4 --oneline", null, null, false));
+        window.ShowActivity(new ActivityItem("c1", "git log -4 --oneline", "abc123 fix", 0, true));
+        var activity = (StackPanel)conversation.Children[^1];
+        var title = (DockPanel)activity.Children[0];
+        var output = (TextBox)((StackPanel)((Border)activity.Children[1]).Child).Children[1];
+        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Ran git log -4 --oneline" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
+            && output.Text.Contains("$ git log -4 --oneline") && output.Text.Contains("abc123 fix"), "Command activity is one collapsed row that opens to the shell output");
+        // A console test host gives ConPTY no pseudo-console, so the agent run is only checked when the shell is live.
+        if (window.TerminalText.Contains("PS "))
+        {
+            var agentRun = window.RunTerminalForAgent("Write-Output (6 * 7)", TimeSpan.FromSeconds(20));
+            Require(agentRun.Wait(25_000) && agentRun.Result.Trim() == "42", "Agents run terminal commands and get only that command's output: " + (agentRun.IsCompleted ? agentRun.Result : "timeout"));
+        }
         Require(BrowserTool.CodexConfig.Contains("agentdeck = { command") && BrowserTool.CodexConfig.Contains("--mcp") && BrowserTool.ClaudeConfig.Contains("\"agentdeck\"")
             && BrowserTool.ClaudeAllowed.StartsWith("mcp__agentdeck"), "Codex and Claude get AgentDeck's terminal and browser tools");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
+        var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];
+        Require(toolbar.Children.OfType<Button>().Count() == 5 && toolbar.Opacity == 0, "Agent replies carry a hidden toolbar: copy, run again, pin, read aloud, quote");
+        Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4, "Settings opens as a panel with models, notifications, library and routing sections");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 8, "Settings opens as a panel with eight sections (agents, you and appearance, notifications, library, routing, updates, saved logins, API keys)");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

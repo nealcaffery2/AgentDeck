@@ -79,6 +79,9 @@ internal sealed class CodexClient : IDisposable
         return (canRun, string.Join(" · ", percentages), parsed.ToArray());
     }
 
+    // Set per run by Smart routing; null keeps the old fixed medium effort.
+    public static readonly AsyncLocal<string?> Effort = new();
+
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
         Action<string> delta, CancellationToken ct)
     {
@@ -96,7 +99,7 @@ internal sealed class CodexClient : IDisposable
         int? outputTokens = null;
         string? failure = null;
         string? turnId = null;
-        var request = await SendAsync("turn/start", new { threadId = id, input, effort = "medium",
+        var request = await SendAsync("turn/start", new { threadId = id, input, effort = Effort.Value ?? "medium",
             approvalPolicy = "never", sandboxPolicy = new { type = "readOnly", networkAccess = false }, outputSchema = schema }, ct);
         while (true)
         {
@@ -122,9 +125,16 @@ internal sealed class CodexClient : IDisposable
                         delta(chunk);
                     }
                     break;
+                case "item/started":
+                    if (p.Get("item") is { } begun && begun.Str("type") == "commandExecution")
+                        ActivityFeed.Current.Value?.Invoke(new ActivityItem(begun.Str("id") ?? "", TextSafety.Clean(begun.Str("command") ?? ""), null, null, false));
+                    break;
                 case "item/completed":
                     var item = p.Get("item");
                     AgentActivity.FromCodex(item);
+                    if (item.Str("type") == "commandExecution")
+                        ActivityFeed.Current.Value?.Invoke(new ActivityItem(item.Str("id") ?? "", TextSafety.Clean(item.Str("command") ?? ""),
+                            TextSafety.Clean((item.Str("aggregatedOutput") ?? "")[..Math.Min((item.Str("aggregatedOutput") ?? "").Length, 6000)]), item.Int("exitCode"), true));
                     if (item.Str("type") == "agentMessage" && item.Str("text") is string answer)
                         finalMessages.Add(answer);
                     break;
