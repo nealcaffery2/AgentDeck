@@ -141,6 +141,23 @@ public partial class MainWindow
                 context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
+            if (settings.AutoSkills && selectedSkills.Length < 3 && images.Length == 0)
+            {
+                // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
+                var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
+                var matched = AutoSkills.Pick(prompt, await AutoSkills.CatalogAsync(project.Root), selectedSkills, room);
+                var used = new List<string>();
+                foreach (var skill in matched)
+                    try
+                    {
+                        var text = CapabilityRegistry.Instructions(skill);
+                        if (context.Length + text.Length > 28000) continue;
+                        context += (used.Count == 0 ? "\n\nSkills matched to this task:\n" : "\n\n") + text;
+                        used.Add(skill.Name);
+                    }
+                    catch (InvalidOperationException) { } // changed or unreadable since discovery: skip it, the run goes on
+                if (used.Count > 0) ComposerStatus.Text = "Skills: " + string.Join(", ", used);
+            }
             if (context.Length > 30000)
                 throw new InvalidOperationException("Selected skills and attachments exceed the context limit.");
             if (orchestrate)

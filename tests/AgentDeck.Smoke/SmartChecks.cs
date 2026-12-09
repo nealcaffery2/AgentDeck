@@ -30,6 +30,19 @@ internal static class SmartChecks
         var trimmed = Smart.Compact(log, true);
         Require(trimmed.Contains("[580 lines omitted") && trimmed.EndsWith("line 899") && trimmed.StartsWith("line 0"), "Token-max trims the middle of long logs and says so");
         Require(Smart.Compact(log, false).Split('\n').Length == 900, "Normal compaction keeps every distinct line");
+        static Capability Skill(string name, string description, string compatibility = "Portable") => new(name, description, "Claude user", "Skill", compatibility, "", "None", "None");
+        var catalog = new[]
+        {
+            Skill("seo-audit", "Audit a website for technical SEO problems, crawlability and schema markup."),
+            Skill("pdf-reading", "Extract text and tables from PDF documents."),
+            Skill("commit-notes", "Write a clear git commit message from a diff."),
+            Skill("seo-native", "Audit a website for technical SEO problems, crawlability and schema markup.", "Native"),
+        };
+        var picked = AutoSkills.Pick("Run a technical SEO audit of my website and check crawlability.", catalog, [], 2);
+        Require(picked.Count == 1 && picked[0].Name == "seo-audit", "Auto-pick finds the matching portable skill and skips native ones");
+        Require(AutoSkills.Pick("Write a poem about autumn leaves.", catalog, [], 2).Count == 0, "Auto-pick adds nothing when no skill fits");
+        Require(AutoSkills.Pick("Run a technical SEO audit of my website.", catalog, [catalog[0]], 2).Count == 0, "Auto-pick never repeats a skill the user already chose");
+        Require(AutoSkills.Pick("Run a technical SEO audit", catalog, [], 0).Count == 0, "Zero room picks nothing");
         Require(Smart.WithStyle("q", "Terse").StartsWith("q\n\n") && Smart.WithStyle("q", "Normal") == "q", "Output style only appends to the prompt");
     }
 

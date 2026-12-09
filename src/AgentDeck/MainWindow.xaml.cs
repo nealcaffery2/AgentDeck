@@ -124,9 +124,11 @@ public partial class MainWindow : Window
         var jev = new CheckBox { Content = new TextBlock { Text = Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to TypeSafe)"
             : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.JevRouting,
             ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
+        var autoSkills = new CheckBox { Content = new TextBlock { Text = "Use matching skills from Claude, Codex and shared folders automatically", TextWrapping = TextWrapping.Wrap },
+            IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-            new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev);
+            new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills);
         // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
         var vaultList = new StackPanel();
         var vaultLabel = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
@@ -222,7 +224,7 @@ public partial class MainWindow : Window
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
-                OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true,
+                OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
