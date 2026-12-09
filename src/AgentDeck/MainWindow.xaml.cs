@@ -303,52 +303,130 @@ public partial class MainWindow : Window
     [System.Text.RegularExpressions.GeneratedRegex(@"\[([^\]\r\n]{1,200})\]\((https?://[^\s)]+)\)|(?<![(\[])\bhttps?://[^\s<>()\]]+")]
     private static partial System.Text.RegularExpressions.Regex Links();
 
-    // Markdown links and bare URLs become numbered citations, listed as source cards under the reply.
+    [System.Text.RegularExpressions.GeneratedRegex(@"```([\w+#.-]*)[^\n]*\n([\s\S]*?)```")]
+    private static partial System.Text.RegularExpressions.Regex CodeBlocks();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"!\[([^\]\r\n]{0,200})\]\(([^)\s]+)\)")]
+    private static partial System.Text.RegularExpressions.Regex Images();
+
+    // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
     private void ShowAnswer(TextBox content, string raw)
     {
+        var code = new List<(string Language, string Body)>();
+        var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
-        content.Text = Links().Replace(TextSafety.Answer(raw), match =>
+        var text = CodeBlocks().Replace(TextSafety.Answer(raw), match =>
+        {
+            code.Add((match.Groups[1].Value, match.Groups[2].Value.TrimEnd()));
+            return $"[code {code.Count}]";
+        });
+        text = Images().Replace(text, match =>
+        {
+            var source = match.Groups[2].Value;
+            if (!Uri.TryCreate(source, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "file"))
+                return match.Value;
+            images.Add((match.Groups[1].Value, uri));
+            return $"[image {images.Count}]";
+        });
+        content.Text = Links().Replace(text, match =>
         {
             var url = match.Groups[2].Success ? match.Groups[2].Value : match.Value.TrimEnd('.', ',', ';', ':');
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
                 return match.Value;
+            var label = match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", "");
             var index = sources.FindIndex(x => x.Url == uri);
             if (index < 0)
             {
-                sources.Add((match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", ""), uri));
+                sources.Add((label, uri));
                 index = sources.Count - 1;
             }
-            var label = match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", "");
             return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
         });
+        content.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
         var card = (Panel)content.Parent;
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "sources").ToArray())
+        var open = card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
+            .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "details").ToArray())
             card.Children.Remove(old);
-        if (sources.Count == 0)
-            return;
-        var list = new StackPanel { Tag = "sources", Margin = new Thickness(0, 12, 0, 0) };
-        list.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 0, 10) });
-        list.Children.Add(new TextBlock { Text = "Sources", Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
-        for (var i = 0; i < sources.Count; i++)
+        var details = new StackPanel { Tag = "details", Margin = new Thickness(0, content.Text.Length > 0 ? 10 : 0, 0, 0) };
+
+        if (TextSafety.Thinking(raw) is { Length: > 0 } thinking)
+            AddSection(details, "thinking", "Thinking", $"{thinking.Split(' ', '\n').Length} words", open,
+                new TextBox { Text = thinking, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = (Brush)FindResource("Muted"),
+                    Background = Brushes.Transparent, BorderThickness = new Thickness(0), MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        for (var i = 0; i < code.Count; i++)
         {
-            var (title, url) = sources[i];
-            var line = new DockPanel();
-            line.Children.Add(new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = (Brush)FindResource("Control"), Margin = new Thickness(0, 0, 10, 0),
-                Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 11, Foreground = (Brush)FindResource("Mint"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
-            var text = new StackPanel();
-            text.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold, FontSize = 13 });
-            text.Children.Add(new TextBlock { Text = (url.Host.Replace("www.", "") + url.AbsolutePath).TrimEnd('/'), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
-            line.Children.Add(text);
-            var open = new Button { Content = line, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 6, 10, 6), ToolTip = url.AbsoluteUri };
-            System.Windows.Automation.AutomationProperties.SetName(open, $"Open source {i + 1}: {title}");
-            open.Click += (_, _) =>
-            {
-                try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
-                catch (Exception ex) { ComposerStatus.Text = ex.Message; }
-            };
-            list.Children.Add(open);
+            var (language, body) = code[i];
+            AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} lines", open,
+                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+                    Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         }
-        card.Children.Add(list);
+        if (sources.Count > 0)
+        {
+            var list = new StackPanel();
+            for (var i = 0; i < sources.Count; i++)
+                list.Children.Add(SourceRow(i + 1, sources[i].Title, sources[i].Url));
+            AddSection(details, "sources", "Sources", sources.Count.ToString(), open, list);
+        }
+        if (images.Count > 0)
+        {
+            var strip = new WrapPanel();
+            foreach (var (alt, source) in images)
+            {
+                var picture = new BitmapImage();
+                picture.BeginInit();
+                picture.UriSource = source;
+                picture.DecodePixelWidth = 480;
+                picture.CacheOption = BitmapCacheOption.OnLoad;
+                picture.EndInit();
+                var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
+                System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
+                strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
+            }
+            AddSection(details, "images", "Images", images.Count.ToString(), open, strip);
+        }
+        if (details.Children.Count > 0)
+            card.Children.Add(details);
+    }
+
+    private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)
+    {
+        var holder = new Border { Child = body, Tag = key, Margin = new Thickness(22, 4, 0, 8), Visibility = open.Contains(key) ? Visibility.Visible : Visibility.Collapsed };
+        var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 14 };
+        var header = new StackPanel { Orientation = Orientation.Horizontal };
+        header.Children.Add(chevron);
+        header.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = (Brush)FindResource("Text") });
+        header.Children.Add(new TextBlock { Text = summary, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 1, 0, 0) });
+        var toggle = new Button { Content = header, Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(4, 4, 8, 4), MinHeight = 28, Margin = new Thickness(0) };
+        System.Windows.Automation.AutomationProperties.SetName(toggle, $"{title}, {summary}");
+        toggle.Click += (_, _) =>
+        {
+            holder.Visibility = holder.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            chevron.Text = holder.Visibility == Visibility.Visible ? "⌄" : "›";
+        };
+        details.Children.Add(toggle);
+        details.Children.Add(holder);
+    }
+
+    private Button SourceRow(int number, string title, Uri url)
+    {
+        var line = new DockPanel();
+        line.Children.Add(new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = (Brush)FindResource("Control"), Margin = new Thickness(0, 0, 10, 0),
+            Child = new TextBlock { Text = number.ToString(), FontSize = 11, Foreground = (Brush)FindResource("Mint"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        var text = new StackPanel();
+        text.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+        text.Children.Add(new TextBlock { Text = (url.Host.Replace("www.", "") + url.AbsolutePath).TrimEnd('/'), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+        line.Children.Add(text);
+        var row = new Button { Content = line, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 6, 10, 6), ToolTip = url.AbsoluteUri };
+        System.Windows.Automation.AutomationProperties.SetName(row, $"Open source {number}: {title}");
+        row.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+            catch (Exception ex) { ComposerStatus.Text = ex.Message; }
+        };
+        return row;
     }
 
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.

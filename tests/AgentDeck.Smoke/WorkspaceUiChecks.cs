@@ -18,7 +18,7 @@ internal static class WorkspaceUiChecks
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
-        if (failure is not null) throw new InvalidOperationException("Workspace UI checks failed.", failure);
+        if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure.Message}", failure);
     }
 
     private static void CheckWorkspace()
@@ -72,13 +72,18 @@ internal static class WorkspaceUiChecks
     {
         store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),
             new("Codex · Answer", "I can't verify live conditions for San Antonio right now. [See the current temperature and today's forecast from the National Weather Service.](https://forecast.weather.gov/MapClick.php?lat=29.4241&lon=-98.4936) Background: https://www.weather.gov/ewx/.",
-                [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]) });
+                [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]),
+            new("Ollama · Delegated worker", "<think>Check the field name first.</think>Here is the fix:\n```cs\nvar tier = \"flex\";\n```", []) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
         var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
         var replyText = ((TextBox)reply.Children[0]).Text;
         Require(!replyText.Contains("https://") && replyText.Contains("National Weather Service. [1]") && replyText.Contains("weather.gov [2]")
-            && reply.Children.OfType<StackPanel>().Single(x => (string?)x.Tag == "sources").Children.OfType<Button>().Count() == 2, "Links become numbered citations with a Sources list");
+            && ((StackPanel)Details(reply).Single(x => (string?)x.Tag == "sources").Child).Children.Count == 2, "Links become numbered citations with a Sources list");
+        var worker = (StackPanel)((Border)((StackPanel)rows[2]).Children[1]).Child;
+        Require(((TextBox)worker.Children[0]).Text == "Here is the fix:\n[code 1]"
+            && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking", "code0"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed),
+            "Thinking and code sit in collapsed sections under the answer");
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
@@ -180,6 +185,9 @@ internal static class WorkspaceUiChecks
         }
         window.Close();
     }
+
+    private static IEnumerable<Border> Details(StackPanel card) =>
+        card.Children.OfType<StackPanel>().Single(x => (string?)x.Tag == "details").Children.OfType<Border>();
 
     private static void Require(bool condition, string message)
     {
