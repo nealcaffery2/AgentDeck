@@ -28,6 +28,20 @@ public partial class MainWindow
         UsagePopup.HorizontalOffset = -330;
         UsagePopup.VerticalOffset = -8;
         RefreshChips();
+        BrandSidebarModels();
+    }
+
+    // The three provider rows under Models are written in XAML with initials; give them their real logos.
+    private void BrandSidebarModels()
+    {
+        foreach (var panel in ((Panel)SidebarBottom.Content).Children.OfType<DockPanel>().ToList())
+            if (panel.Children.OfType<Border>().FirstOrDefault(b => b.Width == 30 && b.Child is TextBlock) is { } circle)
+            {
+                var label = ((TextBlock)circle.Child).Text switch { "Cx" => "Codex", "Cl" => "Claude Code", "O" => "Ollama", var other => other };
+                var logo = Brand.Badge(label, 30);
+                logo.Margin = circle.Margin; logo.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(logo, Dock.Left);
+                var at = panel.Children.IndexOf(circle); panel.Children.RemoveAt(at); panel.Children.Insert(at, logo);
+            }
     }
 
     private void RefreshChips()
@@ -51,7 +65,7 @@ public partial class MainWindow
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
         foreach (var item in source.Items.OfType<string>())
         {
-            var entry = new MenuItem { Header = item, IsChecked = Equals(source.SelectedItem, item) };
+            var entry = new MenuItem { Header = item, Icon = Brand.Badge(item, 18), IsChecked = Equals(source.SelectedItem, item) };
             entry.Click += (_, _) => source.SelectedItem = item;
             menu.Items.Add(entry);
         }

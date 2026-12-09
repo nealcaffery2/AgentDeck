@@ -99,16 +99,12 @@ public partial class MainWindow
                 Foreground = (Brush)FindResource("Canvas"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         }
         // The thinking model's mark sits on the avatar, like a status badge.
-        var (mark, color) = Provider(agent.Thinker);
         var badge = size * 0.46;
-        grid.Children.Add(new Border
-        {
-            Width = badge, Height = badge, CornerRadius = new CornerRadius(badge / 2), Background = (Brush)new BrushConverter().ConvertFromString(color)!,
-            BorderBrush = (Brush)FindResource("Panel"), BorderThickness = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2), ToolTip = agent.Thinker,
-            Child = new TextBlock { Text = mark, FontSize = badge * 0.42, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("Canvas"),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-        });
+        var logo = Brand.Badge(agent.Thinker, badge);
+        logo.HorizontalAlignment = HorizontalAlignment.Right; logo.VerticalAlignment = VerticalAlignment.Bottom;
+        logo.Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2); logo.ToolTip = agent.Thinker;
+        if (logo is Border b) { b.BorderBrush = (Brush)FindResource("Panel"); b.BorderThickness = new Thickness(1.5); }
+        grid.Children.Add(logo);
         return grid;
     }
 

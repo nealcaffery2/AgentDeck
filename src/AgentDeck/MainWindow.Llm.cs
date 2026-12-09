@@ -45,7 +45,7 @@ public partial class MainWindow
             Text = $"Now: Codex {(CodexUsedPercent is double c ? $"{c:0}%" : "not read")} · Claude {(ClaudeUsedPercent is double l ? $"{l:0}%" : "not read")}" };
         var local = new StackPanel();
         foreach (var model in roster.Models.Where(m => m.Completion))
-            local.Children.Add(new CheckBox { Content = model.Name, Tag = model.Name, IsChecked = settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
+            local.Children.Add(new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Name, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Name, IsChecked = settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
         if (local.Children.Count == 0)
             local.Children.Add(new TextBlock { Text = "Start Ollama and refresh health to list local models.", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
         apply = s => s with

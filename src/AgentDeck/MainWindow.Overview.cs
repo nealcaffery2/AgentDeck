@@ -64,7 +64,7 @@ public partial class MainWindow
     {
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         if (right is not null) { DockPanel.SetDock(right, Dock.Right); row.Children.Add(right); }
-        var icon = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Width = 22, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        FrameworkElement icon = glyph.StartsWith("brand:") ? Brand.Badge(glyph[6..], 22) : new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 14, Width = 22, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
@@ -148,7 +148,7 @@ public partial class MainWindow
             var on = Connectors.Active.Any(a => a.Id == def.Id);
             var state = new TextBlock { Text = on ? used.Contains(def.Id) ? "Used" : "On" : "Connect", FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
                 Foreground = (Brush)FindResource(on ? "Mint" : "Blue") };
-            connectorList.Children.Add(Line(def.Name[..1], def.Name, null, () => ShowConnectors(this, new RoutedEventArgs()), state));
+            connectorList.Children.Add(Line("brand:" + def.Name, def.Name, null, () => ShowConnectors(this, new RoutedEventArgs()), state));
         }
         body.Children.Add(Card(connectorList));
 

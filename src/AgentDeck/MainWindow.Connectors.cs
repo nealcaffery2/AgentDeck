@@ -92,6 +92,7 @@ public partial class MainWindow
                     DockPanel.SetDock(connect, Dock.Right);
                     row.Children.Add(connect);
                     var words = new StackPanel();
+                    var logo = Brand.Badge(name, 30); logo.Margin = new Thickness(0, 0, 12, 0); DockPanel.SetDock(logo, Dock.Left); row.Children.Add(logo);
                     words.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold });
                     words.Children.Add(new TextBlock { Text = description, FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextTrimming = TextTrimming.CharacterEllipsis });
                     row.Children.Add(words);
@@ -182,7 +183,7 @@ public partial class MainWindow
         foreach (var def in Connectors.All)
         {
             var saved = connectors.FirstOrDefault(c => c.Id == def.Id);
-            var on = new CheckBox { Content = new TextBlock { Text = def.Name, FontWeight = FontWeights.SemiBold }, IsChecked = saved?.On == true };
+            var on = new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(def.Name, 22), new TextBlock { Text = def.Name, FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, IsChecked = saved?.On == true };
             var key = new PasswordBox { Margin = new Thickness(0, 4, 0, 4), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = def.KeyLabel };
             System.Windows.Automation.AutomationProperties.SetName(key, def.KeyLabel);
             rows.Add((def, on, key));
