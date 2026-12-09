@@ -426,6 +426,7 @@ public partial class MainWindow
         context.AppendLine(AdminFormat);
         context.AppendLine(TasksFormat);
         context.AppendLine(DeckToolsHint);
+        context.Append(MainContext());
         foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;

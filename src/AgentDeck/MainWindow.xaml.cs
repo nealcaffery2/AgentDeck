@@ -118,6 +118,16 @@ public partial class MainWindow : Window
         var manual = Pick(Enum.GetValues<Agent>(), settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
+        var library = new TextBox { Text = settings.LibraryPath ?? "", Margin = new Thickness(0, 4, 0, 6), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
+        var browse = new Button { Content = "Choose folder…", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        browse.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Library folder (an Obsidian vault works)" };
+            if (dialog.ShowDialog(this) == true) library.Text = dialog.FolderName;
+        };
+        Section(body, "Library", new TextBlock { Text = "Markdown library folder", TextWrapping = TextWrapping.Wrap }, library,
+            new TextBlock { Text = "Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects.", TextWrapping = TextWrapping.Wrap,
+                Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) }, browse);
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Model for the Manual assignment mode" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
@@ -128,7 +138,8 @@ public partial class MainWindow : Window
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
-                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
+                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel,
+                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
             CloseSettings(this, new RoutedEventArgs());

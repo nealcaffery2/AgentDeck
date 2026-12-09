@@ -114,13 +114,23 @@ internal static class WorkspaceUiChecks
         delegated = true;
         Require(window.AgentRoute(solo, false, ref delegated) is (Agent.Ollama, { Name: "qwen3.5:9b" }) && !delegated, "A single local model agent runs on its own");
         Require(window.AgentPrelude(felix).Contains("You are Felix") && window.AgentPrelude(felix).Contains("Ship small changes"), "The agent's soul and memory open every chat");
+        var lib = window.Library;
+        File.WriteAllText(Path.Combine(lib, "MAIN.md"), "Always use wrangler for Cloudflare.");
+        Directory.CreateDirectory(Path.Combine(lib, "clozr"));
+        File.WriteAllText(Path.Combine(lib, "clozr", "deploy.md"), "Clozr deploys from main.");
+        File.WriteAllText(Path.Combine(folder, "agents", "felix01", "STYLE.md"), "Terse replies.");
+        var reader = felix with { Files = [Path.Combine("clozr", "deploy.md"), Path.Combine("..", "secret.md")] };
+        var knowledge = window.AgentPrelude(reader);
+        Require(window.MainContext().Contains("wrangler") && window.LibraryFiles().Contains(Path.Combine("clozr", "deploy.md"))
+            && knowledge.Contains("Clozr deploys from main") && knowledge.Contains("Terse replies"),
+            "MAIN.md reaches every run; agents read their attached library files and extra notes in their folder");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
-        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 4,
-            "Agent editor has profile, models, soul and memory sections");
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 6,
+            "Agent editor has profile, models, soul, memory, skills and library sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());
         store.Save("active-agent", MainWindow.SmartRouting);
@@ -202,7 +212,7 @@ internal static class WorkspaceUiChecks
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 2, "Settings opens as a panel with two sections");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 3, "Settings opens as a panel with models, library and routing sections");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

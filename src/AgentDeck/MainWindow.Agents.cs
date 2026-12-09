@@ -11,7 +11,7 @@ using Microsoft.Win32;
 namespace AgentDeck;
 
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
-internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "");
+internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -192,6 +192,20 @@ public partial class MainWindow
         var worker = Pick(workers, draftAgent.Worker ?? "None");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
         var memory = Field(Read("MEMORY.md", "# Memory\n"), true);
+        StackPanel Checks(IEnumerable<(string Label, string Key)> items, string[]? chosen, string empty)
+        {
+            var list = new StackPanel { Margin = new Thickness(0, 4, 0, 12) };
+            foreach (var (label, key) in items)
+                list.Children.Add(new CheckBox { Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap }, Tag = key, Margin = new Thickness(0, 0, 0, 6),
+                    IsChecked = chosen?.Contains(key, StringComparer.OrdinalIgnoreCase) == true });
+            if (list.Children.Count == 0) list.Children.Add(Hint(empty));
+            return list;
+        }
+        string[] Chosen(StackPanel list) => list.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
+        var skills = Checks(AttachableSkills().Select(s => (s.Name + "  ·  " + s.Ecosystem, s.Path)), draftAgent.Skills, "No portable skills found. Open Skills in the header to see what AgentDeck can use.");
+        var files = Checks(LibraryFiles().Select(f => (f, f)), draftAgent.Files, "The library has no notes yet besides MAIN.md. Add .md files to it.");
+        var openLibrary = new Button { Content = "Open library folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        openLibrary.Click += (_, _) => OpenLibrary();
 
         Section(body, "Profile", new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 12), Children = { preview, choose } },
             Label("Name"), name, Label("Role"), role, Hint("One line, for example: full-stack coding agent for Clozr."));
@@ -201,6 +215,9 @@ public partial class MainWindow
                 : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
         Section(body, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
         Section(body, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
+        Section(body, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        Section(body, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
+            new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
         var save = new Button { Content = existing is null ? "Create agent" : "Save agent", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
@@ -213,7 +230,8 @@ public partial class MainWindow
                 return;
             }
             var saved = draftAgent with { Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.SelectedItem,
-                Worker = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem };
+                Worker = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem,
+                Skills = Chosen(skills), Files = Chosen(files) };
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
             File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), memory.Text);
@@ -270,6 +288,7 @@ public partial class MainWindow
         }
         return $"You are {agent.Name}, an AgentDeck agent.{(agent.Role.Length > 0 ? " Role: " + agent.Role : "")}\n\nYour soul:\n{Read("SOUL.md", 4000)}\n\n" +
             $"Your memory (facts saved in earlier chats):\n{Read("MEMORY.md", 4000)}\n\n" +
+            AgentKnowledge(agent) +
             "To remember something for future chats, add one ```memory block with one short line per fact. Save only durable facts the user would want kept.\n\n";
     }
 
