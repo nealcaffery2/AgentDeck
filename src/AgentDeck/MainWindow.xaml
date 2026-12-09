@@ -38,6 +38,7 @@
             </Border>
           </Popup>
           <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ShowConnectors"/>
+          <Button Style="{StaticResource QuietButton}" Content="GitHub" Click="ShowGitHub"/>
           <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
           <Border Width="1" Margin="8,16,4,16" Background="{DynamicResource Line}"/>
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>

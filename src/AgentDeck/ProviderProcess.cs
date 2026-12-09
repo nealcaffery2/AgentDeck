@@ -10,7 +10,7 @@ internal sealed class ProviderProcess : IDisposable
     private readonly Process process;
     private readonly Task<string> error;
 
-    public ProviderProcess(string command, string cwd, IEnumerable<string> args)
+    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null)
     {
         var start = new ProcessStartInfo(ToolPath.Find(command) ?? throw new InvalidOperationException($"{command} executable was not found."))
         {
@@ -31,6 +31,8 @@ internal sealed class ProviderProcess : IDisposable
             start.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";
             start.Environment["DISABLE_AUTOUPDATER"] = "1";
         }
+        if (environment is not null)
+            foreach (var (key, value) in environment) start.Environment[key] = value;
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {command}.");

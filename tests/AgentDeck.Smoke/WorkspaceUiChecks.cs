@@ -248,7 +248,7 @@ internal static class WorkspaceUiChecks
         typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Roster(true, true, [new LocalModel("qwen3.5:9b", ["completion", "tools"])]));
         var rows = ((StackPanel)window.FindName("AgentProfiles")).Children.OfType<Button>().ToArray();
-        Require(rows.Length == 1 && window.ActiveAgent == felix && ((ComboBox)window.FindName("AgentPick")).Items.Cast<string>().Take(3).SequenceEqual(new[] { MainWindow.SmartRouting, "Felix", "Claude Opus" }),
+        Require(rows.Length == 1 && window.ActiveAgent?.Id == felix.Id && window.ActiveAgent.Thinker == felix.Thinker && ((ComboBox)window.FindName("AgentPick")).Items.Cast<string>().Take(3).SequenceEqual(new[] { MainWindow.SmartRouting, "Felix", "Auto" }),
             "Agents list shows Felix with an avatar row, and the composer picker offers smart routing or Felix");
         var delegated = false;
         var route = window.AgentRoute(felix, false, ref delegated);
@@ -333,8 +333,8 @@ internal static class WorkspaceUiChecks
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
-        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 6,
-            "Agent editor has profile, models, soul, memory, skills and library sections");
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 9,
+            "Agent editor includes Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());
         store.Save("active-agent", MainWindow.SmartRouting);

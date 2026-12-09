@@ -144,6 +144,8 @@ public partial class MainWindow
             body.Children.Add(Card(list));
         }
 
+        body.Children.Add(Head("GitHub"));
+        body.Children.Add(Line("brand:GitHub", ChatRepository?.Repo ?? "Connect a repository", ChatRepository is { } github ? github.Account + " · " + github.Folder : "Link this chat to a personal or work repository", () => ShowGitHub(this, new RoutedEventArgs())));
         body.Children.Add(Head("Routines"));
         var routineList = new StackPanel();
         foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title))

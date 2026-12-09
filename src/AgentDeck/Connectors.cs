@@ -84,21 +84,22 @@ internal static class Connectors
     private static readonly Dictionary<string, string[]> OAuth = [];
 
     private static bool Available(string id, string provider) => !OAuth.TryGetValue(id, out var providers) || providers.Contains(provider);
-    internal static bool AvailableTo(string provider) => Active.Any(a => Available(a.Id, provider));
+    internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
+    private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
-    public static string ClaudeServers => string.Concat(Active.Where(a => Available(a.Id, "Claude")).Select(a =>
+    public static string ClaudeServers => string.Concat(ForTask.Where(a => Available(a.Id, "Claude")).Select(a =>
         $",\"{a.Id}\":{{\"type\":\"http\",\"url\":{JsonSerializer.Serialize(a.Url)}" +
         (a.Headers.Length == 0 ? "" : $",\"headers\":{{{string.Join(",", a.Headers.Select(h => $"{JsonSerializer.Serialize(h.Name)}:\"${{{h.Env}}}\""))}}}") + "}"));
 
-    public static string ClaudeAllowed => string.Concat(Active.Where(a => Available(a.Id, "Claude")).Select(a => ",mcp__" + a.Id));
+    public static string ClaudeAllowed => string.Concat(ForTask.Where(a => Available(a.Id, "Claude")).Select(a => ",mcp__" + a.Id));
 
-    public static string CodexServers => string.Concat(Active.Where(a => Available(a.Id, "Codex")).Select(a =>
+    public static string CodexServers => string.Concat(ForTask.Where(a => Available(a.Id, "Codex")).Select(a =>
         $", {a.Id} = {{ url = {JsonSerializer.Serialize(a.Url)}" +
         (a.Headers.Length == 0 ? "" : $", env_http_headers = {{ {string.Join(", ", a.Headers.Select(h => $"{JsonSerializer.Serialize(h.Name)} = \"{h.Env}\""))} }}") + ", enabled = true, startup_timeout_sec = 30 }"));
 
-    internal static IEnumerable<string> CodexIds => Active.Where(a => Available(a.Id, "Codex")).Select(a => a.Id);
+    internal static IEnumerable<string> CodexIds => ForTask.Where(a => Available(a.Id, "Codex")).Select(a => a.Id);
 
     internal static async Task<int> VerifyCodexAsync(string id, string url, string workspace, CancellationToken ct)
     {

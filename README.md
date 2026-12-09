@@ -4,6 +4,8 @@ AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It s
 
 ## Smart routing, devices and routines
 
+Preview 0.6 adds [GitHub accounts and repository sync](docs/GITHUB_SYNC.md), Auto choices for agent thinkers/workers, conversational agent setup, Markdown import/drop, baseline skills, and cancellable Hugging Face downloads that select the installed model after checking Ollama's capabilities. [Model and agent setup notes](docs/MODELS_AND_AGENTS.md) describe fit estimates, researched model families and remaining runtime limitations.
+
 The router works from the task's required capabilities, not a particular business niche. Research, writing, coding, file analysis, connected-app actions, generated images and routines share the same workspace. Mixed research/code requests retain both requirements. Full mode uses ordinary chat for requests that do not edit code, even when the chat has a project folder.
 
 Eligible models must support the requested images, tools and context. Selection uses model size, loaded state and measured device latency as cost estimates; this is a heuristic, not a quality benchmark. Provider pauses, subscription limits, credits restrictions, manual assignments and Quality-first remain binding. Custom Ollama templates containing only `{{ .Prompt }}` are excluded from tool work even if their metadata advertises tools. An unexecuted local-model action claim is corrected once, then rejected. Automatic fallback is limited to attempts that have not executed any tool.

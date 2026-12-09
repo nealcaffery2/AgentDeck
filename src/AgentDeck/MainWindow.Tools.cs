@@ -17,7 +17,7 @@ public partial class MainWindow
         var metadata = request.Get("_meta");
         var tool = metadata.Str("tool_name") ?? "";
         var allowed = server == DeckTools.Server ? session.Allowed.Contains(tool) :
-            session.Needs.Connector && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
+            session.Needs.Connector && (session.ConnectionIds is null || session.ConnectionIds.Contains(server)) && Connectors.CodexIds.Contains(server) || session.Needs.Target == ToolTarget.PersonalBrowser && settings.BrowserAccess && server == BrowserTool.Server;
         if (!allowed) return false;
         var details = new JsonObject { ["task"] = session.Goal, ["project"] = session.ProjectId, ["server"] = server, ["tool"] = tool,
             ["arguments"] = metadata.Get("tool_params").ValueKind == JsonValueKind.Object ? JsonNode.Parse(metadata.Get("tool_params").GetRawText()) : null };
@@ -97,6 +97,20 @@ public partial class MainWindow
                 case "browser_screenshot":
                 {
                     return await CaptureBrowserToolAsync(false);
+                }
+                case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
+                case "github_status" or "github_sync":
+                {
+                    var link = session.Repository ?? throw new InvalidOperationException("Link this chat to a repository in the GitHub panel first, then start a new task.");
+                    if (ChatRepository != link) throw new UnauthorizedAccessException("The repository or account changed. Start a new task before syncing.");
+                    if (link.Folder != session.Root) throw new UnauthorizedAccessException("This task is outside the linked repository.");
+                    if (name == "github_status") return JsonSerializer.Serialize(await GitHubSync.State(link, ct));
+                    var action = args["action"]?.GetValue<string>() ?? "";
+                    if (action is not ("fetch" or "pull" or "push")) throw new InvalidOperationException("Choose fetch, pull or push.");
+                    if (action != "fetch" && session.Permission != "Full" && !ReviewToolAction("GitHub " + action, $"{action} {link.Repo} with account {link.Account} in {link.Folder}", args, ct)) return "Error: GitHub action was declined.";
+                    var account = GitAccounts.FirstOrDefault(a => a.Login == link.Account) ?? throw new InvalidOperationException("Reconnect the repository's GitHub account first.");
+                    AgentActivity.Report(ActivityKind.File, "GitHub " + action + " · " + link.Repo);
+                    var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview(); return JsonSerializer.Serialize(state);
                 }
                 case "image_generate": return await GenerateImageForTask(args, ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);

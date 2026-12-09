@@ -24,9 +24,9 @@ public partial class MainWindow
 
     internal string ConnectorHint()
     {
-        var on = Connectors.Active.Select(a => Connectors.NameOf(a.Id)).ToList();
+        var on = Connectors.Active.Where(a => ActiveAgent?.Connections is not { } ids || ids.Contains(a.Id)).Select(a => Connectors.NameOf(a.Id)).ToList();
         var hint = on.Count == 0 ? "" : $"Configured MCP services for Codex and Claude (each needs its own login): {string.Join(", ", on)}. Use available tools when the task needs them.\n";
-        if (store.Load("phone-harness", false))
+        if (store.Load("phone-harness", false) && (ActiveAgent?.Connections is not { } ids || ids.Contains(Connectors.PhoneHarness)))
             hint += "The user's Android phone is reachable with the phone-harness CLI (run it with terminal_run; start with `phone-harness doctor`). Ask before sending messages or calls from the phone.\n";
         return hint;
     }
@@ -201,6 +201,8 @@ public partial class MainWindow
         }
         body.Children.Add(Muted("Codex and Claude receive the services you turn on. Sign in separately for each (no key) or paste an API key. Local models do not use these hosted MCP servers. Keys stay encrypted for your Windows account."));
         var rows = new List<(ConnectorDef Def, CheckBox On, PasswordBox Key)>();
+        var github = new Button { Content = "Manage GitHub accounts and repository sync…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12) };
+        github.Click += ShowGitHub; body.Children.Add(github);
         foreach (var def in Connectors.All)
         {
             var saved = connectors.FirstOrDefault(c => c.Id == def.Id);

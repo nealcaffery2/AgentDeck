@@ -67,10 +67,10 @@ public partial class MainWindow
         body.Children.Clear();
         ComboBox Pick(string[] items, string selected) => new() { ItemsSource = items, SelectedItem = selected, Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 4) };
         TextBlock Hint(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
-        var choices = ModelChoices();
+        var choices = ModelChoices().Prepend(AgentKit.Auto).ToArray();
         var local = EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
-        var planner = Pick(choices, choices.Contains("Claude Opus") ? "Claude Opus" : choices[0]);
-        var worker = Pick(local.Prepend("None").ToArray(), local.FirstOrDefault(m => m.StartsWith("qwen")) ?? local.FirstOrDefault() ?? "None");
+        var planner = Pick(choices, AgentKit.Auto);
+        var worker = Pick(local.Prepend(AgentKit.Auto).Prepend("None").ToArray(), AgentKit.Auto);
         Section(body, "Roles",
             new TextBlock { Text = "Planner / orchestrator" }, planner,
             Hint("Breaks the work down, decides the design, reviews. Never writes the code itself. Few tokens, so a strong model pays off here."),

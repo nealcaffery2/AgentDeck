@@ -363,7 +363,7 @@ public partial class MainWindow : Window
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
             return;
-        DropOverlay.Visibility = Visibility.Visible;
+        DropOverlay.Visibility = agentMarkdownTarget?.IsDescendantOf(SettingsBody) == true && SettingsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
     }
@@ -380,7 +380,7 @@ public partial class MainWindow : Window
         DropOverlay.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             return;
-        ImportFiles(paths);
+        if (!ImportAgentDrop(paths)) ImportFiles(paths);
         e.Handled = true;
     }
 

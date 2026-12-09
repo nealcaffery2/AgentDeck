@@ -23,6 +23,11 @@ internal static class DeckTools
 
     private static readonly JsonArray Tools =
     [
+        Tool("github_status", "Read branch, local changes and last-fetched ahead/behind counts for this chat's linked repository and account.", """{"type":"object","properties":{}}"""),
+        Tool("github_sync", "Fetch, fast-forward pull, or push existing commits for this chat's linked GitHub repository using its selected account. Does not create commits, overwrite changes, stash, resolve conflicts or force-push.", """{"type":"object","properties":{"action":{"type":"string","enum":["fetch","pull","push"]}},"required":["action"]}"""),
+        Tool("agent_update", "Update this saved agent's name or role and match role skills. Applies only to the active task's own agent.", """{"type":"object","properties":{"name":{"type":"string"},"role":{"type":"string"}}}"""),
+        Tool("agent_add_skill", "Attach an existing portable catalog skill by exact name, or import a Markdown attachment supplied with this task. This does not install executable dependencies.", """{"type":"object","properties":{"skill":{"type":"string"}},"required":["skill"]}"""),
+        Tool("agent_connect", "Select an available connection for this agent and report actual setup status. For github, supply an exact connected repository id to set the agent's default for new chats; omit repository to list choices. Selecting does not authenticate an account.", """{"type":"object","properties":{"connection":{"type":"string"},"repository":{"type":"string"}},"required":["connection"]}"""),
         Tool("terminal_run", "Run a PowerShell command in AgentDeck's Terminal tab (the project folder, visible to the user) and return its output. " +
             "In Ask and Plan modes the user approves each command first.",
             """{"type":"object","properties":{"command":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 120, max 600."}},"required":["command"]}"""),
@@ -46,10 +51,10 @@ internal static class DeckTools
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
-            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update",
-                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "image_generate" } };
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update" or "github_sync",
+                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "image_generate" or "github_sync" } };
     }
 
     // ---- window side ----

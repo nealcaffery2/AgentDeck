@@ -138,7 +138,7 @@ public partial class MainWindow
             return;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
-        if (RunCommand(prompt)) return;
+        if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
@@ -228,7 +228,7 @@ public partial class MainWindow
             {
                 access = WorkspaceAccessFor(project.Root);
                 var inventory = EffectiveRoster();
-                if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex"), Claude = inventory.Claude && Connectors.AvailableTo("Claude") };
+                if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
@@ -264,7 +264,7 @@ public partial class MainWindow
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         activeRun = cancellation;
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
+        session = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -320,7 +320,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
+                    research = new WorkspaceSession { Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";
@@ -602,6 +602,7 @@ public partial class MainWindow
         contextParts.Add(("Library, field guide, decisions", context.Length - mark));
         mark = context.Length;
         context.Append(ConnectorHint());
+        if (ChatRepository is { } repository) context.Append($"\nThis chat is linked to GitHub repository {repository.Repo}, account {repository.Account}, checkout {repository.Folder}. Use this checkout for the task. Credentials are managed by AgentDeck; never request or print them. GitHub sync is available in the GitHub panel.\n");
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
         if (!routineRunning) { context.Append(GoalContext()); context.Append(CompactedSummary()); }

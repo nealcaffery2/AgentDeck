@@ -7,6 +7,15 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
+        if (args.Contains("--github-live"))
+        {
+            using var liveDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var accounts = await GitHubSync.Import(liveDeadline.Token);
+            Require(accounts.Length > 0, "Live GitHub CLI account discovery and API identity validation");
+            foreach (var account in accounts) { var repos = await GitHubSync.Repos(account, liveDeadline.Token); Require(repos.Length > 0, "Live repository listing for " + account.Login + " (" + repos.Length + " repositories)"); }
+            return 0;
+        }
+        if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
@@ -15,6 +24,8 @@ static async Task<int> RunAsync(string[] args)
             return 0;
         }
         WorkspaceUiChecks.Run();
+        await GitHubChecks.RunAsync();
+        await ModelInstallChecks.RunAsync();
         ConnectorChecks.Run();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();

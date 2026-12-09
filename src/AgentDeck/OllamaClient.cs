@@ -33,6 +33,26 @@ internal static class OllamaClient
         return await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
     }
 
+    internal static async Task PullAsync(string model, Action<string> report, CancellationToken ct, HttpClient? client = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };
+        using var response = await (client ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Ollama download returned {(int)response.StatusCode}. Start Ollama, check the model's access requirements, and retry.");
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.Trim().Length == 0) continue;
+            using var json = JsonDocument.Parse(line); var item = json.RootElement;
+            if (item.Str("error") is { } error) throw new InvalidOperationException(TextSafety.Clean(error));
+            var status = item.Str("status") ?? "Downloading…";
+            var total = item.Get("total"); var completed = item.Get("completed");
+            if (total.ValueKind == JsonValueKind.Number && total.TryGetInt64(out var bytes) && bytes > 0 && completed.ValueKind == JsonValueKind.Number && completed.TryGetInt64(out var done)) status += $" · {Math.Clamp(done * 100d / bytes, 0, 100):0}% · {done / 1073741824d:0.0}/{bytes / 1073741824d:0.0} GiB";
+            report(status);
+            if (item.Str("status") == "success") return;
+        }
+        throw new InvalidOperationException("Ollama's download stream ended without confirming success. Retry to resume cached layers.");
+    }
+
     public static async Task<string> ResidentStatusAsync(CancellationToken ct)
     {
         var state = await Http.GetFromJsonAsync<JsonElement>("api/ps", ct);

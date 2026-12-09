@@ -15,7 +15,7 @@ public partial class MainWindow
         var picker = new OpenFolderDialog { Title = "Choose the folder this chat works in", InitialDirectory = project.Root };
         if (picker.ShowDialog(this) != true) return false;
         var current = projects.First(p => p.Id == project.Id);
-        var next = current with { Root = picker.FolderName };
+        var next = current with { Root = picker.FolderName, Repository = current.Root == picker.FolderName ? current.Repository : null };
         projects[projects.IndexOf(current)] = next;
         store.Save("projects", projects);
         ProjectsList.Items.Refresh();

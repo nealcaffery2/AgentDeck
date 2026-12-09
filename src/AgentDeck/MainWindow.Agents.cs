@@ -11,14 +11,15 @@ using Microsoft.Win32;
 namespace AgentDeck;
 
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
-internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null);
+internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
+    string[]? Connections = null, bool Onboarding = false, string? Repository = null);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
 public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
-    private static readonly string[] Thinkers = ["Claude Opus", "Claude Sonnet", "Claude", "Codex"];
+    private static readonly string[] Thinkers = [AgentKit.Auto, "Claude Opus", "Claude Sonnet", "Claude", "Codex"];
     private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes"];
     private List<AgentProfile> agentProfiles = [];
 
@@ -31,7 +32,8 @@ public partial class MainWindow
 
     private void LoadAgents()
     {
-        agentProfiles = store.Load<List<AgentProfile>>("agents", []);
+        agentProfiles = store.Load<List<AgentProfile>>("agents", []).Select(PrepareAgent).ToList();
+        store.Save("agents", agentProfiles);
         RefreshAgents(store.Load("active-agent", SmartRouting));
     }
 
@@ -56,7 +58,7 @@ public partial class MainWindow
         store.Save("active-agent", name);
         foreach (var row in AgentProfiles.Children.OfType<Button>())
             row.Background = (Brush)FindResource((string)row.Tag == name ? "Control" : "Panel");
-        ComposerStatus.Text = ActiveAgent is { } agent ? agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
+        ComposerStatus.Text = ActiveAgent is { } agent ? agent.Thinker == AgentKit.Auto ? $"Smart routing for {agent.Name}: models are chosen for each task." : agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
     }
 
     private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
@@ -178,7 +180,7 @@ public partial class MainWindow
         TextBlock Label(string text) => new() { Text = text };
         TextBlock Hint(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, -6, 0, 12) };
 
-        var draftAgent = existing ?? new AgentProfile(Guid.NewGuid().ToString("N")[..12], "Felix", "Claude Opus", roster.Models.FirstOrDefault(m => m.Name.StartsWith("qwen"))?.Name);
+        var draftAgent = existing ?? new AgentProfile(Guid.NewGuid().ToString("N")[..12], agentProfiles.Any(a => a.Name == "New agent") ? "New agent " + (agentProfiles.Count + 1) : "New agent", AgentKit.Auto, AgentKit.Auto, Connections: AgentKit.Connections, Onboarding: true);
         var folder = AgentFolder(draftAgent);
         string Read(string file, string fallback) => File.Exists(System.IO.Path.Combine(folder, file)) ? File.ReadAllText(System.IO.Path.Combine(folder, file)) : fallback;
         var name = Field(draftAgent.Name);
@@ -197,8 +199,8 @@ public partial class MainWindow
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
-        var thinkers = Thinkers.Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
-        var workers = local.Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
+        var thinkers = Thinkers.Concat(ExtraThinkers).Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
+        var workers = local.Prepend(AgentKit.Auto).Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
         var worker = Pick(workers, draftAgent.Worker ?? "None");
         var soul = Field(Read("SOUL.md", $"# {draftAgent.Name}\n\n## Who you are\nA senior engineer who ships small, working changes.\n\n## How you work\n- Say what you will do in one line, then do it.\n- Prefer the simplest change that works.\n- Ask when a decision is really the user's.\n\n## Never\n- Invent facts. Say when you are unsure.\n"), true);
@@ -213,7 +215,7 @@ public partial class MainWindow
             return list;
         }
         string[] Chosen(StackPanel list) => list.Children.OfType<CheckBox>().Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToArray();
-        var skills = Checks(AttachableSkills().Select(s => (s.Name + "  ·  " + s.Ecosystem, s.Path)), draftAgent.Skills, "No portable skills found. Open Skills in the header to see what AgentDeck can use.");
+        var skills = Checks(AgentSkills(draftAgent).Select(s => (s.Name + "  ·  " + s.Ecosystem, s.Path)), draftAgent.Skills, "No portable skills found. Open Skills in the header to see what AgentDeck can use.");
         var files = Checks(LibraryFiles().Select(f => (f, f)), draftAgent.Files, "The library has no notes yet besides MAIN.md. Add .md files to it.");
         var openLibrary = new Button { Content = "Open library folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
         openLibrary.Click += (_, _) => OpenLibrary();
@@ -224,25 +226,60 @@ public partial class MainWindow
             Label("Worker model"), worker, Hint(local.Length == 0
                 ? "Start Ollama and refresh health to pick a local worker."
                 : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
+        var importedSkills = new List<string>();
+        var importStatus = Hint("Drop .md files here, or choose files. SOUL.md and MEMORY.md fill their fields; other documents become agent notes or skills.");
+        var import = new Button { Content = "Import Markdown or skills…", Style = (Style)FindResource("QuietButton") };
+        void Import(string[] paths)
+        {
+            try
+            {
+                foreach (var path in paths)
+                {
+                    var text = AgentKit.ReadMarkdown(path);
+                    var file = System.IO.Path.GetFileName(path);
+                    if (file.Equals("SOUL.md", StringComparison.OrdinalIgnoreCase)) soul.Text = text;
+                    else if (file.Equals("MEMORY.md", StringComparison.OrdinalIgnoreCase)) memory.Text = text;
+                    else
+                    {
+                        var isSkill = file.Equals("SKILL.md", StringComparison.OrdinalIgnoreCase) || text.TrimStart().StartsWith("---", StringComparison.Ordinal);
+                        var target = AgentKit.Import(folder, path, isSkill);
+                        if (isSkill) importedSkills.Add(target);
+                    }
+                }
+                importStatus.Text = $"Imported {paths.Length} Markdown file(s). Save this agent to apply them.";
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException) { importStatus.Text = ShortError(ex); }
+        }
+        import.Click += (_, _) => { var picker = new OpenFileDialog { Filter = "Markdown|*.md", Multiselect = true }; if (picker.ShowDialog(this) == true) Import(picker.FileNames); };
+        agentMarkdownDrop = Import; agentMarkdownTarget = import;
+        Section(body, "Import", importStatus, import);
+        var connections = Checks(Connectors.All.Select(c => (c.Name + (Connectors.Active.Any(a => a.Id == c.Id) ? " · Enabled" : " · Needs setup"), c.Id)).Append(("Phone harness" + (Connectors.OnPath(Connectors.PhoneHarness) ? " · Installed" : " · Needs installation"), Connectors.PhoneHarness)), draftAgent.Connections ?? AgentKit.Connections, "No connections available.");
+        var connect = new Button { Content = "Save and manage account sign-ins…", Style = (Style)FindResource("QuietButton") };
+        Section(body, "Connections", connections, Hint("Selecting a connection makes it available to this agent after the account is connected. Email and phone require their own account access."), connect);
+        var repository = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new object[] { "No default repository" }.Concat(GitLinks), Margin = new Thickness(0, 4, 0, 12) };
+        repository.SelectedItem = (object?)GitLinks.FirstOrDefault(r => r.Id == draftAgent.Repository) ?? "No default repository";
+        System.Windows.Automation.AutomationProperties.SetName(repository, "Agent default GitHub repository");
+        Section(body, "GitHub repository", repository, Hint("New chats with this agent use this checkout. Existing chats keep their own repository. Add accounts and repositories from GitHub in the menu."));
         Section(body, "Soul (SOUL.md)", Hint("Personality, standards and rules. Sent at the start of every chat with this agent."), soul);
         Section(body, "Memory (MEMORY.md)", Hint("Facts the agent keeps between chats. It can add lines itself; you can edit them here."), memory);
         Section(body, "Skills", Hint("Skills this agent always gets, on top of any you pick for one run."), new ScrollViewer { MaxHeight = 220, Content = skills, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         Section(body, "Library files", Hint("Notes from the shared library this agent always reads. Extra .md files in its own folder are read too. MAIN.md goes to every agent."),
             new ScrollViewer { MaxHeight = 220, Content = files, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, openLibrary);
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
-        var save = new Button { Content = existing is null ? "Create agent" : "Save agent", Background = (Brush)FindResource("Mint"),
+        var save = new Button { Content = existing is null ? "Create and chat" : "Save agent", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
-        save.Click += (_, _) =>
+        bool SaveDraft(bool beginChat)
         {
             var title = name.Text.Trim();
             if (title.Length == 0 || title == SmartRouting || agentProfiles.Any(a => a.Id != draftAgent.Id && string.Equals(a.Name, title, StringComparison.OrdinalIgnoreCase)))
             {
                 error.Text = "Give the agent a unique name.";
-                return;
+                return false;
             }
             var saved = draftAgent with { Name = title, Role = role.Text.Trim(), Thinker = (string)thinker.SelectedItem,
+                Onboarding = (existing?.Onboarding ?? true) && (role.Text.Trim().Length == 0 || title.StartsWith("New agent", StringComparison.OrdinalIgnoreCase)),
                 Worker = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem,
-                Skills = Chosen(skills), Files = Chosen(files) };
+                Skills = Chosen(skills).Concat(importedSkills).ToArray(), Files = Chosen(files), Connections = Chosen(connections), Repository = (repository.SelectedItem as GitHubLink)?.Id };
             Directory.CreateDirectory(folder);
             File.WriteAllText(System.IO.Path.Combine(folder, "SOUL.md"), soul.Text);
             File.WriteAllText(System.IO.Path.Combine(folder, "MEMORY.md"), memory.Text);
@@ -251,12 +288,13 @@ public partial class MainWindow
                 foreach (var old in Directory.GetFiles(folder, "avatar.*")) File.Delete(old);
                 File.Copy(picture, System.IO.Path.Combine(folder, "avatar" + System.IO.Path.GetExtension(picture).ToLowerInvariant()));
             }
-            var index = agentProfiles.FindIndex(a => a.Id == saved.Id);
-            if (index >= 0) agentProfiles[index] = saved; else agentProfiles.Add(saved);
-            store.Save("agents", agentProfiles);
-            RefreshAgents(saved.Name);
+            saved = PrepareAgent(saved); SaveAgent(saved);
             CloseSettings(this, new RoutedEventArgs());
-        };
+            if (existing is null && beginChat) BeginAgentChat(saved);
+            return true;
+        }
+        save.Click += (_, _) => SaveDraft(true);
+        connect.Click += (_, _) => { if (SaveDraft(false)) ShowConnectors(this, new RoutedEventArgs()); };
         body.Children.Add(save);
         body.Children.Add(error);
         SettingsPanel.Visibility = Visibility.Visible;
@@ -271,7 +309,12 @@ public partial class MainWindow
         var roster = EffectiveRoster();
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
-        var worker = agent.Worker is null ? null : Local(agent.Worker);
+        if (agent.Thinker == AgentKit.Auto)
+        {
+            delegated = false;
+            return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
+        }
+        var worker = agent.Worker == AgentKit.Auto ? roster.Models.Where(LocalWorker.Supports).OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault() : agent.Worker is null ? null : Local(agent.Worker);
         if (agent.Thinker.StartsWith("Ollama · "))
         {
             if (settings.LocalPaused) throw new InvalidOperationException("Ollama is paused in Settings.");

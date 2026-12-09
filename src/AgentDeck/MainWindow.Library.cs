@@ -81,6 +81,12 @@ public partial class MainWindow
     internal string AgentKnowledge(AgentProfile agent)
     {
         var parts = new List<string>();
+        if (agent.Skills is { Length: > 0 } wanted)
+            foreach (var skill in AgentSkills(agent).Where(s => wanted.Contains(s.Path, StringComparer.OrdinalIgnoreCase)))
+            {
+                try { parts.Add($"Your skill {skill.Name}:\n{Cap(CapabilityRegistry.Instructions(skill), 6000)}"); }
+                catch (InvalidOperationException) { }
+            }
         foreach (var file in agent.Files ?? [])
         {
             var full = Path.GetFullPath(Path.Combine(Library, file));
@@ -89,14 +95,8 @@ public partial class MainWindow
         }
         var folder = AgentFolder(agent);
         if (Directory.Exists(folder))
-            foreach (var note in Directory.GetFiles(folder, "*.md").Where(f => Path.GetFileName(f) is not ("SOUL.md" or "MEMORY.md")).Order())
+            foreach (var note in Directory.EnumerateFiles(folder, "*.md").Concat(Directory.Exists(Path.Combine(folder, "notes")) ? Directory.EnumerateFiles(Path.Combine(folder, "notes"), "*.md") : []).Where(CapabilityRegistry.SafePath).Where(f => Path.GetFileName(f) is not ("SOUL.md" or "MEMORY.md")).Order())
                 parts.Add($"Your note {Path.GetFileName(note)}:\n{Cap(File.ReadAllText(note).Trim(), 6000)}");
-        if (agent.Skills is { Length: > 0 } wanted)
-            foreach (var skill in AttachableSkills().Where(s => wanted.Contains(s.Path, StringComparer.OrdinalIgnoreCase)))
-            {
-                try { parts.Add($"Your skill {skill.Name}:\n{Cap(CapabilityRegistry.Instructions(skill), 6000)}"); }
-                catch (InvalidOperationException) { }
-            }
         return parts.Count == 0 ? "" : Cap(string.Join("\n\n", parts), 16000) + "\n\n";
     }
 

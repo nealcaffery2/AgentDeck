@@ -46,15 +46,15 @@ internal static class FeatureChecks
             foreach (var nested in Children(child)) yield return nested;
         }
     }
-    private static void Capture(MainWindow window, string name)
+    private static void Capture(MainWindow window, string name, int width = 1440)
     {
         var root = (FrameworkElement)window.Content;
-        root.Measure(new Size(1440, 900)); root.Arrange(new Rect(0, 0, 1440, 900)); root.UpdateLayout();
+        root.Measure(new Size(width, 900)); root.Arrange(new Rect(0, 0, width, 900)); root.UpdateLayout();
         if (Environment.GetEnvironmentVariable("AGENTDECK_AUDIT_IMAGES") is not { Length: > 0 } folder) return;
         Directory.CreateDirectory(folder);
-        var bitmap = new RenderTargetBitmap(1440, 900, 96, 96, PixelFormats.Pbgra32);
+        var bitmap = new RenderTargetBitmap(width, 900, 96, 96, PixelFormats.Pbgra32);
         var background = new DrawingVisual();
-        using (var dc = background.RenderOpen()) dc.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, new Rect(0, 0, 1440, 900));
+        using (var dc = background.RenderOpen()) dc.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, new Rect(0, 0, width, 900));
         bitmap.Render(background); bitmap.Render(root);
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(Path.Combine(folder, name + ".png")); encoder.Save(file);
@@ -171,6 +171,47 @@ internal static class FeatureChecks
         while (previewImages.Any(i => i.Source is null) && DateTime.UtcNow < waitUntil) await Task.Delay(30);
         Check(previewImages.Count > 0 && previewImages.All(i => i.Source is not null), "Draft attachment controls load visible image and video thumbnails asynchronously");
         Capture(window, "attachment-previews");
+        var link = new GitHubLink("fixture", "personal-account", "example/long-repository-name-for-responsive-testing", repo);
+        store.Save("github-accounts", new List<GitHubAccount> { new("personal-account", Connectors.Protect("fixture-personal")), new("work-account", Connectors.Protect("fixture-work")) });
+        store.Save("github-repositories", new List<GitHubLink> { link });
+        window.LinkChatRepository(link);
+        Check(store.Load<List<Project>>("projects", []).Single(p => p.Id == "general").Repository == link.Id, "GitHub repository and account binding persists with the chat");
+        await Git(repo, "remote", "add", "origin", link.Url);
+        WorkspaceSession? githubSession = null;
+        using (githubSession = new WorkspaceSession { Root = repo, ProjectId = "general", Repository = link, Needs = TaskNeeds.Analyze("git status", null, false),
+            Invoke = (name, arguments, ct) => (Task<string>)typeof(MainWindow).GetMethod("WorkspaceTool", Flags)!.Invoke(window, [name, arguments, githubSession!, ct])! })
+        {
+            var actualStatus = await githubSession.CallAsync("github_status", [], CancellationToken.None);
+            using var parsedStatus = JsonDocument.Parse(actualStatus);
+            Check(parsedStatus.RootElement.Str("Branch") == "review", "A chat's GitHub status tool executes the real native repository handler");
+            store.Save("github-repositories", new List<GitHubLink> { link with { Account = "work-account" } });
+            var mismatchDenied = false;
+            try { await githubSession.CallAsync("github_status", [], CancellationToken.None); } catch (UnauthorizedAccessException) { mismatchDenied = true; }
+            Check(mismatchDenied, "An in-flight chat cannot silently switch its GitHub account binding");
+            store.Save("github-repositories", new List<GitHubLink> { link });
+        }
+        typeof(MainWindow).GetMethod("ShowGitHub", Flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+        var body = (StackPanel)window.FindName("SettingsBody");
+        Check(body.Children.OfType<Border>().Count() == 4, "GitHub panel includes accounts, repository connection, sync and reviewed commits");
+        foreach (var width in new[] { 960, 1440, 3440 })
+        {
+            Capture(window, "github-" + width, width);
+            Check(Children(body).OfType<Button>().All(b => b.ActualWidth <= body.ActualWidth + 1), "GitHub controls fit without horizontal overlap at " + width + " DIP");
+        }
+        var setupAgent = new AgentProfile("setup-fixture", "New agent", "Auto", "Auto", Onboarding: true, Repository: link.Id);
+        store.Save("agents", new List<AgentProfile> { setupAgent }); store.Save("active-agent", "New agent");
+        typeof(MainWindow).GetMethod("LoadAgents", Flags)!.Invoke(window, null);
+        window.NewChat();
+        Check(store.Load<List<Project>>("projects", []).First() is { Repository: "fixture" } chat && chat.Root == repo, "New agent chats inherit their configured repository and checkout");
+        var setup = typeof(MainWindow).GetMethod("HandleAgentSetup", Flags)!;
+        setup.Invoke(window, ["Call you Searchlight"]);
+        Check(window.ActiveAgent is { Name: "Searchlight", Onboarding: true, Role: "" }, "A name-only onboarding reply asks for the agent's role next");
+        setup.Invoke(window, ["My SEO and AEO agent for evidence-based search optimization"]);
+        Check(window.ActiveAgent is { Onboarding: false, Thinker: "Auto", Worker: "Auto", Skills.Length: >= 4 } ready && window.AgentKnowledge(ready).Contains("Use routine_create"), "Conversational agent setup saves the role, Auto model choices and actual baseline instructions");
+        window.EditAgent(window.ActiveAgent);
+        var importedNote = Path.Combine(folder, "agent-role-note.md"); File.WriteAllText(importedNote, "Remember to cite search evidence.");
+        Check((bool)typeof(MainWindow).GetMethod("ImportAgentDrop", Flags)!.Invoke(window, [new[] { importedNote }])!, "Markdown drops are handled by the open agent editor");
+        Capture(window, "agent-setup");
         window.Close();
     }
 }

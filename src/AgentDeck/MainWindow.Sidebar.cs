@@ -56,6 +56,7 @@ public partial class MainWindow
     {
         if (preparing || activeRun is not null) return;
         var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
+        if (GitLinks.FirstOrDefault(r => r.Id == ActiveAgent?.Repository) is { } repository) chat = chat with { Repository = repository.Id, Root = repository.Folder };
         projects.Insert(0, chat);
         store.Save("projects", projects);
         RefreshSidebar();
