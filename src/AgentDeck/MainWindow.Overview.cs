@@ -165,8 +165,8 @@ public partial class MainWindow
         }
 
         body.Children.Add(Head("Changes"));
-        body.Children.Add(Card(Line("", changesLine.Length > 0 ? changesLine : "No uncommitted changes", project?.Root is null ? "Set a project folder to track changes" : "Open the diff",
-            () => { if (project?.Root is null) { if (ChooseFolder()) ShowTool("Changes"); } else ShowTool("Changes"); })));
+        body.Children.Add(Card(Line("", project?.Root is { } changeRoot ? Path.GetFileName(changeRoot) + " · " + environmentLine : "No project folder", changesLine.Length > 0 ? changesLine : project?.Root is null ? "Set a project folder to track changes" : "Working tree is clean",
+            () => { if (project?.Root is null && !ChooseFolder()) return; ShowTool("Changes"); if (ChangesOverlay.Visibility != Visibility.Visible) ToggleChangesExpanded(); })));
     }
 
     private FrameworkElement ContextSection()
@@ -214,18 +214,22 @@ public partial class MainWindow
     // Branch, repository and a diff summary for the project folder; cheap git calls, refreshed after each run.
     internal async Task RefreshEnvironmentAsync()
     {
-        if (project?.Root is not { } root || !Directory.Exists(Path.Combine(root, ".git")))
+        if (project?.Root is not { } root)
         {
             (environmentLine, changesLine) = ("", "");
             RefreshOverview();
             return;
         }
-        var branch = (await Git(root, "branch", "--show-current")).Trim();
-        var remote = (await Git(root, "remote", "get-url", "origin")).Trim();
-        var repo = remote.Contains("github.com") ? remote.Split("github.com")[1].Trim(':', '/').Replace(".git", "") : "";
-        environmentLine = branch + (repo.Length > 0 ? "  ·  " + repo : "");
-        var stat = (await Git(root, "diff", "--shortstat", "HEAD")).Trim();
-        changesLine = stat.Replace(" changed", "").Replace("insertions(+)", "+").Replace("insertion(+)", "+").Replace("deletions(-)", "-").Replace("deletion(-)", "-");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var snapshot = await GitChanges.ReadAsync(root, false, timeout.Token);
+            if (project?.Root != root) return;
+            environmentLine = snapshot.Branch;
+            changesLine = snapshot.Files.Length > 0 ? snapshot.Summary : "";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        { environmentLine = "Git unavailable"; changesLine = ShortError(ex); }
         RefreshOverview();
     }
 

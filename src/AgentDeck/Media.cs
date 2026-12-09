@@ -1,4 +1,5 @@
 using System.IO;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -14,11 +15,52 @@ internal static class Media
     private static readonly HashSet<string> ImageTypes = new(StringComparer.OrdinalIgnoreCase)
         { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".tif" };
 
+    public static bool VideoType(string extension) => extension.ToLowerInvariant() is ".mp4" or ".mov" or ".m4v" or ".webm" or ".mkv" or ".avi" or ".wmv";
+
+    public static async Task<BitmapSource?> ThumbnailAsync(Attachment attachment)
+    {
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                using var buffer = new MemoryStream();
+                if (attachment.IsVideo)
+                {
+                    var exe = ToolPath.Find("ffmpeg");
+                    if (exe is null) return null;
+                    var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                    foreach (var arg in new[] { "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", attachment.Path, "-frames:v", "1", "-vf", "scale=480:270:force_original_aspect_ratio=decrease", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1" }) start.ArgumentList.Add(arg);
+                    using var process = Process.Start(start)!;
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    var error = process.StandardError.ReadToEndAsync(timeout.Token);
+                    try
+                    {
+                        await Task.WhenAll(process.StandardOutput.BaseStream.CopyToAsync(buffer, timeout.Token), process.WaitForExitAsync(timeout.Token), error);
+                        if (process.ExitCode != 0) return null;
+                    }
+                    finally { if (!process.HasExited) process.Kill(true); }
+                }
+                else if (attachment.IsImage)
+                {
+                    using var file = File.OpenRead(attachment.Path);
+                    await file.CopyToAsync(buffer);
+                }
+                else return null;
+                buffer.Position = 0;
+                var image = new BitmapImage();
+                image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad; image.DecodePixelWidth = 480; image.StreamSource = buffer; image.EndInit(); image.Freeze();
+                return (BitmapSource)image;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or OperationCanceledException or FormatException) { return null; }
+    }
+
     public static Attachment Import(string path, string data)
     {
         var file = new FileInfo(path);
-        if (file.Length > MaximumBytes)
-            throw new InvalidOperationException($"{file.Name} exceeds the 12 MB attachment limit.");
+        var maximum = VideoType(file.Extension) ? 200 * 1024 * 1024 : MaximumBytes;
+        if (file.Length > maximum)
+            throw new InvalidOperationException($"{file.Name} exceeds the {maximum / 1024 / 1024} MB attachment limit.");
         var width = 0;
         var height = 0;
         if (ImageTypes.Contains(file.Extension))
@@ -116,5 +158,24 @@ internal static class Media
         }
         window.Content = grid;
         window.Show();
+    }
+
+    public static void PreviewVideo(Window owner, Attachment attachment)
+    {
+        var window = new Window { Owner = owner, Title = attachment.Name, Width = 960, Height = 640, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var player = new MediaElement { Source = new Uri(attachment.Path), Volume = 0, LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, Stretch = Stretch.Uniform, ScrubbingEnabled = true };
+        var body = new DockPanel { Margin = new Thickness(16) };
+        var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+        var play = new Button { Content = "Play / pause" }; var restart = new Button { Content = "Restart" };
+        var status = new TextBlock { Text = "Local video preview", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        var playing = false;
+        play.Click += (_, _) => { if (playing) player.Pause(); else { player.Volume = 1; player.Play(); } playing = !playing; };
+        restart.Click += (_, _) => { player.Position = TimeSpan.Zero; player.Volume = 1; player.Play(); playing = true; };
+        player.MediaOpened += (_, _) => { player.Pause(); playing = false; };
+        player.MediaEnded += (_, _) => { player.Pause(); playing = false; };
+        player.MediaFailed += (_, _) => status.Text = "This video codec cannot play here. Open the original file in your video player.";
+        controls.Children.Add(play); controls.Children.Add(restart); controls.Children.Add(status);
+        DockPanel.SetDock(controls, Dock.Bottom); body.Children.Add(controls); body.Children.Add(player);
+        window.Content = body; window.Closed += (_, _) => player.Close(); window.Show(); player.Play();
     }
 }

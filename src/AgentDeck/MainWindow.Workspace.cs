@@ -21,9 +21,8 @@ public partial class MainWindow
     private string tool = "Activity";
     private TextBox? lastText;
     private TreeView? fileTree;
-    private TextBox? fileView, changeView;
-    private TextBlock? fileTitle, changeTitle;
-    private ListBox? changeList;
+    private TextBox? fileView;
+    private TextBlock? fileTitle;
     private FileSystemWatcher? fileWatch;
     private string? terminalRoot;
 
@@ -45,9 +44,14 @@ public partial class MainWindow
             routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop();
             CompositionTarget.Rendering -= TypeTick;
             typing.Clear(); tickOn = false;
+            changeGeneration++; diffGeneration++;
             StopRemote(); StopMic(); StopTerminal(); fileWatch?.Dispose();
         };
-        SettingsPanel.IsVisibleChanged += (_, _) => { if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed; };
+        SettingsPanel.IsVisibleChanged += (_, _) =>
+        {
+            if (SettingsPanel.IsVisible && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
+            if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed;
+        };
     }
 
     private void ResizeChat(double width)
@@ -58,13 +62,19 @@ public partial class MainWindow
         ConversationContent.MaxWidth = Math.Max(80, (width - 28) * 0.94 / scale);
         ComposerPanel.MaxWidth = Math.Max(80, width);
         Prompt.FontSize = ChatSize * scale;
+        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 100);
         bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
+        foreach (var attachment in DraftAttachments.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => b.Tag is Attachment))
+            attachment.MaxWidth = Math.Min(280, BubbleText);
         foreach (var row in Conversation.Children.OfType<Panel>())
             foreach (var line in row.Children.OfType<Panel>())
                 foreach (var bubble in line.Children.OfType<Border>())
                     if (bubble.Tag is TextBox content)
                     {
                         bubble.MaxWidth = bubbleMax;
+                        if (content.Parent is Panel card)
+                            foreach (var attachments in card.Children.OfType<WrapPanel>())
+                                foreach (var button in attachments.Children.OfType<Button>()) button.MaxWidth = Math.Min(280, BubbleText);
                         ShowWhenText(content);
                     }
     }
@@ -105,6 +115,7 @@ public partial class MainWindow
     // Keyboard shortcuts never animate: they run hundreds of times a day.
     private void WorkspaceKeys(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && ChangesOverlay.Visibility == Visibility.Visible) { ToggleChangesExpanded(); e.Handled = true; return; }
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
         switch (e.Key)
         {
@@ -185,6 +196,7 @@ public partial class MainWindow
 
     internal void ShowTool(string name, bool animate = true)
     {
+        if (name != "Changes" && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
@@ -340,48 +352,6 @@ public partial class MainWindow
             }
             catch (IOException) { } // mid-write; the next change event reloads it
         });
-    }
-
-    private FrameworkElement ChangesView()
-    {
-        if (project?.Root is null)
-        {
-            var choose = new Button { Content = "Choose a folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
-            choose.Click += (_, _) => { if (ChooseFolder()) ShowTool("Changes"); };
-            return new StackPanel { Margin = new Thickness(16), Children = { new TextBlock { Text = "No folder yet", FontWeight = FontWeights.SemiBold, FontSize = 15 },
-                new TextBlock { Text = "Choose the folder this chat works in to see what the agent changed.", Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }, choose } };
-        }
-        changeList = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
-        changeList.SelectionChanged += async (_, _) =>
-        {
-            if (changeList.SelectedItem is not string line || changeView is null || changeTitle is null) return;
-            var path = line[3..].Split(" -> ")[^1].Trim('"');
-            changeTitle.Text = path;
-            changeView.Text = line.StartsWith("??") ? Preview(Path.Combine(Root, path)) : await Git(Root, "diff", "HEAD", "--", path);
-        };
-        var refresh = new Button { Content = "Refresh", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Right };
-        refresh.Click += async (_, _) => await LoadChanges();
-        changeTitle = Caption("Select a change to see its diff.");
-        changeView = CodeBox();
-        var top = new DockPanel();
-        DockPanel.SetDock(refresh, Dock.Top);
-        top.Children.Add(refresh);
-        top.Children.Add(changeList);
-        var bottom = new DockPanel();
-        DockPanel.SetDock(changeTitle, Dock.Top);
-        bottom.Children.Add(changeTitle);
-        bottom.Children.Add(changeView);
-        _ = LoadChanges();
-        return Split(top, bottom);
-    }
-
-    private async Task LoadChanges()
-    {
-        if (changeList is null) return;
-        var status = await Git(Root, "status", "--porcelain=v1", "-uall");
-        changeList.ItemsSource = status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(x => x.Length > 3).ToArray();
-        if (changeTitle is not null && changeList.Items.Count == 0)
-            changeTitle.Text = status.Contains("not a git repository") ? "This project is not a git repository." : "No changes.";
     }
 
     private static async Task<string> Git(string root, params string[] args)

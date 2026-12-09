@@ -16,6 +16,10 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 ## Run a task
 
+Dropped images and pasted screenshots show thumbnails before sending and in saved messages. Click a thumbnail for a larger preview. Video attachments show a frame and open a local player on click; they are labeled preview only because video content is not sent to the model. Video frame extraction uses an installed FFmpeg; native playback uses Windows codecs.
+
+Open **Changes** to filter modified files and review a colored, line-numbered diff. **Expand** opens the full review workspace. Choose working changes or compare the branch and working changes with its configured upstream. The Overview Changes card opens the same expanded review.
+
 1. Choose a project, or add one with **+ Add project**. Set or change its directory in **Project tools**.
 2. Open **Settings** to choose a routing mode or Ollama model. **Automatic balanced** uses a rolling seven-day frontier workload estimate and a 50/50 target. **Favor GPT** and **Favor Claude** shift that target to 75/25. Pause switches remove providers from routing. The monitor shows assignments and reported token counts separately.
 3. Attach a PNG or JPEG for model input. Other supported image types can be previewed. Paste screenshots from Windows Snipping Tool with Ctrl+V. A text attachment can add bounded context. **Attach project file** checks the chosen path against the project root and screens common credential files.

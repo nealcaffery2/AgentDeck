@@ -27,6 +27,7 @@ internal static class WorkspaceUiChecks
         app.InitializeComponent();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        FeatureChecks.Run(folder);
         using var store = new DeckStore(Path.Combine(folder, "test.db"));
         store.Save("settings", new Settings(SetupComplete: true));
         var window = new MainWindow(store, folder);

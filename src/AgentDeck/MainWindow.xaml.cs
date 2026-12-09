@@ -444,19 +444,44 @@ public partial class MainWindow : Window
 
     private Button AttachmentButton(Attachment attachment)
     {
-        var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = attachment.IsImage ? "IMG" : "FILE", FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        var media = attachment.IsImage || attachment.IsVideo;
+        var label = new StackPanel { Orientation = media ? Orientation.Vertical : Orientation.Horizontal };
+        var image = new Image { Stretch = Stretch.Uniform };
+        var placeholder = new TextBlock { Text = "Loading preview…", Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (media)
+        {
+            var preview = new Grid { Height = 128, Background = (Brush)FindResource("Canvas"), Margin = new Thickness(0, 0, 0, 8) };
+            preview.Children.Add(image); preview.Children.Add(placeholder);
+            if (attachment.IsVideo)
+                preview.Children.Add(new Border { Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(22), Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    Child = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L0,16 L13,8 Z"), Fill = (Brush)FindResource("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) } });
+            label.Children.Add(preview);
+        }
+        else label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
+            Child = new TextBlock { Text = "FILE", FontSize = 9, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 });
-        name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0) });
+        name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         label.Children.Add(name);
-        var button = new Button { Content = label, ToolTip = attachment.Path, MaxWidth = 300, Padding = new Thickness(10, 8, 14, 8), Margin = new Thickness(0, 8, 8, 0),
-            HorizontalContentAlignment = HorizontalAlignment.Left };
+        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.Name, MaxWidth = Math.Min(280, BubbleText), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
+        if (media)
+        {
+            var started = false;
+            button.Loaded += async (_, _) =>
+            {
+                if (started) return;
+                started = true;
+                image.Source = await Media.ThumbnailAsync(attachment);
+                placeholder.Text = "Preview unavailable";
+                placeholder.Visibility = image.Source is null ? Visibility.Visible : Visibility.Collapsed;
+            };
+        }
         if (attachment.IsImage)
             button.Click += (_, _) => ShowImages([attachment]);
+        else if (attachment.IsVideo)
+            button.Click += (_, _) => Media.PreviewVideo(this, attachment);
         else
             button.Click += (_, _) =>
             {
@@ -517,6 +542,8 @@ public partial class MainWindow : Window
     // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
     private void ShowAnswer(TextBox content, string raw)
     {
+        var plan = ReadPlan(raw);
+        if (plan is not null) raw = "";
         var code = new List<(string Language, string Body)>();
         var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
@@ -587,6 +614,8 @@ public partial class MainWindow : Window
         }
 
         var card = (Panel)content.Parent;
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "work-plan").ToArray()) card.Children.Remove(old);
+        if (plan is not null) card.Children.Add(WorkPlanCard(plan));
         var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
             .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
@@ -876,7 +905,7 @@ public partial class MainWindow : Window
             row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
                 HorizontalAlignment = row.HorizontalAlignment });
         else
-            row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
+            row.Children.Add(new TextBlock { Text = DisplayAuthor(entry.Author), Foreground = (Brush)FindResource("Muted"), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };

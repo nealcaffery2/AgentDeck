@@ -326,12 +326,12 @@ public partial class MainWindow
         void ShowEvent(RunEvent item)
         {
             var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
-            if (agent is not null) label = $"{agent.Name} · {label}";
+            if (agent is { Id: not "model" } && agent.Name != label) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
-                ExecutionStatus.Text = item.Stage;
-                ThinkingLabel.Text = item.Stage;
+                ExecutionStatus.Text = DisplayAuthor(item.Stage);
+                ThinkingLabel.Text = DisplayAuthor(item.Stage);
                 if (!item.Final)
                 {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
@@ -340,7 +340,13 @@ public partial class MainWindow
                 return;
             }
             if (streaming is null) return;
-            Type(streaming, item.Output);
+            if (item.Stage == "Worktree plan")
+            {
+                if (!item.Final) return;
+                ShowAnswer(streaming, item.Output);
+                ShowWhenText(streaming);
+            }
+            else Type(streaming, item.Output);
             if (!item.Final) return;
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [])));
             if (agent is not null) Remember(agent, item.Output);
@@ -542,7 +548,9 @@ public partial class MainWindow
         context.AppendLine($"Current user request:\n{prompt}");
         contextParts.Add(("Your request", context.Length - mark));
         mark = context.Length;
-        foreach (var attachment in attachments.Where(x => !x.IsImage))
+        foreach (var video in attachments.Where(x => x.IsVideo))
+            context.AppendLine($"Attached video: {video.Name} (local preview only; the video content has not been sent to the model).");
+        foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
                 (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))
