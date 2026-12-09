@@ -156,6 +156,8 @@ public partial class MainWindow
             env.Children.Add(Line("", project.Name, project.Root ?? "No folder yet", project.Root is { } root ? () => Process.Start("explorer.exe", $"\"{root}\"") : null));
         if (environmentLine.Length > 0) env.Children.Add(Line("", environmentLine));
         env.Children.Add(Line("", "Library", Library, OpenLibrary));
+        if (project is not null) env.Children.Add(Line("", "Project file sync", ProjectSync.Name(project.FileSync),
+            () => ShowProjectSync(this, new RoutedEventArgs())));
         if (IsTeam) env.Children.Add(Line("", "Team workers", "Send or review a local-model request", ShowTeamWorkers));
         body.Children.Add(Card(env));
 

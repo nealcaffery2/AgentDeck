@@ -7,7 +7,7 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
-        WorkspaceUiChecks.Run(args.Contains("--composer-local"));
+        WorkspaceUiChecks.Run(args.Contains("--composer-local"), args.Contains("--browser-local"));
         LocalSkillChecks.Run();
         SmartChecks.Run();
         VaultChecks.Run();
@@ -66,6 +66,7 @@ static async Task<int> RunAsync(string[] args)
         Require(Coordinator.RouteWorktree(new Settings(), localOnly, [], false, now).Agent == Agent.Ollama,
             "Build routes to a tool-capable local planner when cloud providers are unavailable");
 
+        await CheckProjectSync(directory, repo, ct);
         var worktree = await GitWorkspace.CreateAsync(repo, "main", Path.Combine(directory, "worktrees"), ct);
         await File.WriteAllTextAsync(Path.Combine(worktree, "test.txt"), "isolated", ct);
         Require(await File.ReadAllTextAsync(file, ct) == "tracked", "Worktree changes leave main checkout untouched");
@@ -253,6 +254,40 @@ static async Task<int> RunAsync(string[] args)
         Console.Error.WriteLine(TextSafety.Clean(ex.Message));
         return 1;
     }
+}
+
+static async Task CheckProjectSync(string directory, string repo, CancellationToken ct)
+{
+    var remote = Path.Combine(directory, "sync-remote.git");
+    var author = Path.Combine(directory, "sync-author");
+    var peer = Path.Combine(directory, "sync-peer");
+    await Git(directory, ct, "clone", "--bare", repo, remote);
+    await Git(directory, ct, "clone", remote, author);
+    await Git(directory, ct, "clone", remote, peer);
+    var authorTarget = await GitWorkspace.TrackingTargetAsync(author, ct);
+    var peerTarget = await GitWorkspace.TrackingTargetAsync(peer, ct);
+    Require(authorTarget == peerTarget && authorTarget.Branch == "main", "Project sync resolves the checked-out branch's upstream");
+    var authorFile = Path.Combine(author, "test.txt");
+    var peerFile = Path.Combine(peer, "test.txt");
+    await File.WriteAllTextAsync(authorFile, "shared change", ct);
+    await Git(author, ct, "add", "test.txt");
+    await Git(author, ct, "-c", "user.name=AgentDeck Smoke", "-c", "user.email=smoke@example.invalid",
+        "-c", "commit.gpgSign=false", "commit", "-m", "project sync fixture");
+    await File.WriteAllTextAsync(authorFile, "uncommitted local edit", ct);
+    await GitWorkspace.SyncTrackedAsync(author, authorTarget, true, ct);
+    await File.WriteAllTextAsync(peerFile, "uncommitted peer edit", ct);
+    var rejected = false;
+    try { await GitWorkspace.SyncTrackedAsync(peer, peerTarget, false, ct); }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("Commit or stash")) { rejected = true; }
+    Require(rejected && await File.ReadAllTextAsync(peerFile, ct) == "uncommitted peer edit",
+        "Project sync preserves uncommitted edits when pull is blocked");
+    await Git(peer, ct, "restore", "test.txt");
+    await GitWorkspace.SyncTrackedAsync(peer, peerTarget, false, ct);
+    Require(await File.ReadAllTextAsync(peerFile, ct) == "shared change",
+        "Project sync pushes committed files and fast-forwards a second checkout");
+    Require(ProjectSync.IsGitHubUrl("https://github.com/acme/work.git") && ProjectSync.IsGitHubUrl("git@github.com:acme/work.git") &&
+        !ProjectSync.IsGitHubUrl("https://github.com.example.invalid/acme/work.git"),
+        "GitHub project sync recognizes HTTPS and SSH GitHub remotes");
 }
 
 static void CreateImage(string path)

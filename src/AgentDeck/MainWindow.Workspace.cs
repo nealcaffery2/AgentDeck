@@ -142,15 +142,16 @@ public partial class MainWindow
         foreach (var (key, view) in tools)
             view.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
         if (animate) Motion.Fade(name == "Activity" ? ActivityView : tools[name]);
-        UpdateLayout();
         foreach (var tab in ToolTabs.Children.OfType<Button>())
+            tab.Foreground = (Brush)FindResource((string)tab.Tag == name ? "Text" : "Muted");
+        // Avoid synchronous layout when WebView2 or the reply dispatcher opens a tool.
+        _ = Dispatcher.InvokeAsync(() =>
         {
-            var selected = (string)tab.Tag == name;
-            tab.Foreground = (Brush)FindResource(selected ? "Text" : "Muted");
-            if (!selected) continue;
-            var x = tab.TranslatePoint(new Point(0, 0), ToolTabs).X;
-            Motion.Slide(ToolIndicatorMove, ToolIndicator, x + 10, Math.Max(0, tab.ActualWidth - 20), animate);
-        }
+            if (tool != name || ToolTabs.Children.OfType<Button>().FirstOrDefault(tab => (string)tab.Tag == name) is not { } selected)
+                return;
+            var x = selected.TranslatePoint(new Point(0, 0), ToolTabs).X;
+            Motion.Slide(ToolIndicatorMove, ToolIndicator, x + 10, Math.Max(0, selected.ActualWidth - 20), animate);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
         RefreshTool();
     }
 
@@ -333,79 +334,11 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    internal WebView2? BrowserWeb { get; private set; }
-
     // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
     // that Codex and Claude Code reach through chrome-devtools-mcp.
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
         new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
-
-    // For agents: open the Browser tab if needed and wait for the page engine to start.
-    private async Task<WebView2> OpenBrowserForAgentAsync()
-    {
-        ShowTool("Browser", false);
-        for (var i = 0; i < 100 && BrowserWeb?.CoreWebView2 is null; i++) await Task.Delay(150);
-        return BrowserWeb is { CoreWebView2: not null } web ? web : throw new InvalidOperationException("The in-app browser did not start.");
-    }
-
-    private FrameworkElement BrowserView()
-    {
-        var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
-        var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
-        BrowserWeb = web;
-        Button Nav(string glyph, string name, Action act)
-        {
-            var b = new Button { Style = (Style)FindResource("RoundIcon"), Width = 30, Height = 30, ToolTip = name, Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };
-            System.Windows.Automation.AutomationProperties.SetName(b, name);
-            b.Click += (_, _) => { if (web.CoreWebView2 is not null) act(); };
-            return b;
-        }
-        void Go()
-        {
-            var text = address.Text.Trim();
-            var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
-            if (web.CoreWebView2 is not null) web.CoreWebView2.Navigate(url.AbsoluteUri);
-        }
-        address.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Go(); e.Handled = true; } };
-        address.GotKeyboardFocus += (_, _) => address.SelectAll();
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var b in new[] { Nav("", "Back", () => web.GoBack()), Nav("", "Forward", () => web.GoForward()), Nav("", "Reload", () => web.Reload()) })
-        {
-            DockPanel.SetDock(b, Dock.Left);
-            bar.Children.Add(b);
-        }
-        var outside = Nav("", "Open in your browser", () => Process.Start(new ProcessStartInfo(web.Source.AbsoluteUri) { UseShellExecute = true }));
-        DockPanel.SetDock(outside, Dock.Right);
-        bar.Children.Add(outside);
-        address.Margin = new Thickness(6, 0, 6, 0);
-        bar.Children.Add(address);
-        var view = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Top);
-        view.Children.Add(bar);
-        view.Children.Add(new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = web });
-        view.Loaded += async (_, _) =>
-        {
-            if (web.CoreWebView2 is not null) return;
-            try
-            {
-                await web.EnsureCoreWebView2Async(await WebEnvironment());
-                web.CoreWebView2!.SourceChanged += (_, _) => { if (!address.IsKeyboardFocused) address.Text = web.Source.AbsoluteUri; };
-                if (!browserReady.Task.IsCompleted) Go(); // an agent's first browser_open navigates instead
-                browserReady.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                view.Children.Add(Caption("The browser needs the Microsoft WebView2 runtime: " + ex.Message));
-                browserReady.TrySetException(ex);
-            }
-        };
-        return view;
-    }
-
-    private readonly TaskCompletionSource browserReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
     private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args)
@@ -435,18 +368,20 @@ public partial class MainWindow
             case "browser_open":
             {
                 var text = Arg("url").Trim();
-                var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                    : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                    : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+                var url = BrowserAddress(text);
                 var web = await AgentBrowser();
                 var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) => done.TrySetResult(e.IsSuccess);
-                web.CoreWebView2.NavigationCompleted += Loaded;
-                Log("Agent opened " + url.AbsoluteUri);
-                web.CoreWebView2.Navigate(url.AbsoluteUri);
-                var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
-                web.CoreWebView2.NavigationCompleted -= Loaded;
-                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}";
+                var core = web.CoreWebView2;
+                core.NavigationCompleted += Loaded;
+                try
+                {
+                    Log("Agent opened " + url.AbsoluteUri);
+                    core.Navigate(url.AbsoluteUri);
+                    var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
+                    return $"{(ok ? "Loaded" : "Still loading or failed")}: {core.DocumentTitle}\n{web.Source}";
+                }
+                finally { core.NavigationCompleted -= Loaded; }
             }
             case "browser_read":
             {
@@ -466,12 +401,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task<WebView2> AgentBrowser()
-    {
-        ShowTool("Browser");
-        await browserReady.Task;
-        return BrowserWeb!;
-    }
+    private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
     internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)

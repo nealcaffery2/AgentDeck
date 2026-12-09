@@ -32,6 +32,21 @@ The composer picker labels each model badge with its full name. **Refresh health
 
 Select a saved agent to use `/remember <fact>` and `/memory`. Create a routine with `/routine`. Routines run in Ask mode for the project where you created them, while AgentDeck is open and the composer is idle. Click an enabled routine in Overview to run it now. Enable an older routine in the project you want it to use to assign it to that project.
 
+## Browser tabs
+
+Open **Browser** in the Monitor and use **+** to add a tab. Select a tab by its title or use its close button. The address bar and navigation controls operate on the selected tab. Agent browser tools list and switch between the same tabs.
+
+## Project file sync
+
+Open **Project file sync** under Chats and choose the working project folder.
+
+- **Google Drive** and **Dropbox** use a folder managed by the provider's desktop sync client. AgentDeck works directly in that folder.
+- **Shared folder** works with a shared project directory or its local replica in a file sync client.
+- **Composing PC** uses an existing Windows share. Set the project to the local path on the host and the share path on the other PC. Use the same project directory on both.
+- **GitHub** uses a local checkout with an upstream configured. **Pull updates** fast-forwards a clean checkout. **Push commits** sends commits to the tracking branch after confirmation. Commit your selected changes in Git before pushing.
+
+For the folder-based methods, choose **Also sync team chat and worker requests in this folder** to reuse that folder for the team. If you choose GitHub, team chat and worker requests continue to use the separate team folder from Project settings.
+
 ## Team workers
 
 Both computers open a team project that uses the same synced folder. In Overview, select **Team workers**, or enter `/workers`. The worker copies their ID and shares it with the requester. The requester enters that ID and sends a text prompt. The worker refreshes requests, previews the prompt, chooses an available local Ollama model, and selects **Run and share result**. The requester refreshes to read the reply.

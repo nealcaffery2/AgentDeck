@@ -67,7 +67,7 @@ public partial class MainWindow
             var picker = new OpenFolderDialog { Title = "Choose the project directory" };
             if (picker.ShowDialog(dialog) != true) return;
             var current = projects.First(p => p.Id == selected.Id);
-            var next = current with { Root = picker.FolderName };
+            var next = current with { Root = picker.FolderName, FileSync = ProjectSyncMode.Local };
             projects[projects.IndexOf(current)] = next;
             store.Save("projects", projects);
             ProjectsList.Items.Refresh();

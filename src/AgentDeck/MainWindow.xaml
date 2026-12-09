@@ -72,6 +72,7 @@
           <ScrollViewer x:Name="SidebarBottom" DockPanel.Dock="Bottom" VerticalScrollBarVisibility="Auto"><StackPanel>
             <Button Content="Project tools" Click="ShowProjectTools" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,0"/>
             <Button Content="Project settings" Click="ShowProjectSettings" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,0"/>
+            <Button Content="Project file sync" Click="ShowProjectSync" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left"/>
             <Button Content="Attach project file" Click="AttachProjectFile" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,20"/>
             <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,20"/>
             <DockPanel Margin="8,0,0,8"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="+ New" Click="NewAgent" ToolTip="Create an agent with its own picture, soul, memory and models" AutomationProperties.Name="New agent"/><TextBlock Text="Agents" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
