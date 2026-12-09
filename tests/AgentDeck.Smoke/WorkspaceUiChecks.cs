@@ -96,6 +96,11 @@ internal static class WorkspaceUiChecks
         using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
             panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
         Require(panel.Visibility == Visibility.Collapsed, "Escape closes the settings panel");
+        BrowserTool.Enabled = true;
+        using (var config = System.Text.Json.JsonDocument.Parse(BrowserTool.ClaudeConfig))
+            Require(config.RootElement.GetProperty("mcpServers").GetProperty("chrome").GetProperty("args")[3].GetString() == "chrome-devtools-mcp@1.15.0", "Chrome MCP config is valid JSON for Claude Code");
+        Require(BrowserTool.CodexConfig.Contains("--autoConnect"), "Codex gets the auto-connect Chrome server");
+        BrowserTool.Enabled = false;
         window.Close();
     }
 

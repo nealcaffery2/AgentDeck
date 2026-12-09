@@ -25,8 +25,8 @@ internal static class ClaudeClient
     {
         await VerifyAsync(workspace, ct);
         using var cli = new ProviderProcess("claude", workspace, ["--print", "--verbose", "--output-format", "stream-json",
-            "--include-partial-messages", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
-            "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
+            "--include-partial-messages", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", BrowserTool.ClaudeConfig,
+            .. (BrowserTool.Enabled ? new[] { "--allowedTools", $"mcp__{BrowserTool.Server}" } : []), "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
         while (await cli.ReadLineAsync(ct) is string line)

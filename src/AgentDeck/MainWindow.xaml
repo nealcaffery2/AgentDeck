@@ -87,28 +87,34 @@
             <TextBlock Text="Choose a mode below, then describe the task to get started." Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap"/>
           </StackPanel>
         </Grid>
-        <Border Grid.Row="2" BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="16" Margin="0,16,0,0">
-          <StackPanel>
-            <TextBlock x:Name="SelectedSkillsText" Foreground="{StaticResource Mint}" TextWrapping="Wrap"/>
-            <CheckBox x:Name="DelegateTask" Content="Delegate to Ollama" ToolTip="Ask a senior agent to delegate to Ollama" FontSize="12"/><StackPanel Orientation="Horizontal" Margin="0,4"><TextBlock Text="Mode" VerticalAlignment="Center" Margin="0,0,8,0"/><ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="110" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: an eligible agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes. Orchestrate: plan and review text objectives."/><TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/></StackPanel><WrapPanel x:Name="DraftAttachments"/>
-            <Grid Margin="0,8,0,0"><TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="78" MaxHeight="180" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Enter sends, Shift+Enter adds a line. Paste or drop files anywhere." Background="Transparent" BorderThickness="0"/>
-              <TextBlock Text="Describe a task…" Foreground="{StaticResource Muted}" Margin="8,5" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
-            </Grid>
-            <DockPanel Margin="0,8,0,0">
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="CancelButton" Style="{StaticResource QuietButton}" Content="Cancel" IsEnabled="False" Click="CancelTask"/>
-                <Button x:Name="RunButton" Content="Run task" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Click="Submit"/>
-              </StackPanel>
-              <WrapPanel>
-                <Button Style="{StaticResource QuietButton}" Padding="8,8" Content="Attach files" Click="AddFiles"/>
-                <Button Style="{StaticResource QuietButton}" Padding="8,8" Content="Paste image" Click="PasteImage"/>
-                <Button Style="{StaticResource QuietButton}" Padding="8,8" Content="Compare" Click="CompareImages"/>
-              </WrapPanel>
-            </DockPanel>
-            <TextBlock Text="Enter to send · Shift+Enter for a new line · Drop files anywhere" Foreground="{StaticResource Muted}" FontSize="11" Margin="0,4,0,0"/>
-            <TextBlock x:Name="ComposerStatus" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
-          </StackPanel>
-        </Border>
+        <StackPanel Grid.Row="2" Margin="0,12,0,0" MaxWidth="920">
+          <Border BorderBrush="{StaticResource Line}" BorderThickness="1" Background="{StaticResource Panel}" CornerRadius="22" Padding="8,6,6,6">
+            <StackPanel>
+              <TextBlock x:Name="SelectedSkillsText" Style="{StaticResource HideWhenEmpty}" Foreground="{StaticResource Mint}" TextWrapping="Wrap" Margin="8,0,0,0"/>
+              <WrapPanel x:Name="DraftAttachments" Margin="4,0,0,0"/>
+              <DockPanel>
+                <Button DockPanel.Dock="Left" Style="{StaticResource QuietButton}" Content="+" FontSize="18" Padding="10,2" VerticalAlignment="Bottom" Click="AddFiles" ToolTip="Attach files" AutomationProperties.Name="Attach files"/>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
+                  <Button x:Name="CancelButton" Style="{StaticResource QuietButton}" Content="Cancel" IsEnabled="False" Click="CancelTask"/>
+                  <Button x:Name="RunButton" Content="Send" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Padding="16,6" Click="Submit" AutomationProperties.Name="Run task"/>
+                </StackPanel>
+                <Grid VerticalAlignment="Center"><TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="24" MaxHeight="160" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Enter sends, Shift+Enter adds a line. Paste or drop files anywhere." Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"/>
+                  <TextBlock Text="Describe a task…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
+                </Grid>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+          <WrapPanel Margin="8,6,0,0">
+            <TextBlock Text="Mode" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="104" FontSize="12" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: an eligible agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes. Orchestrate: plan and review text objectives."/>
+            <TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="8,0,16,0"/>
+            <CheckBox x:Name="DelegateTask" Content="Delegate to Ollama" ToolTip="Ask a senior agent to delegate to Ollama" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            <Button Style="{StaticResource QuietButton}" Padding="6,2" FontSize="12" Content="Paste image" Click="PasteImage"/>
+            <Button Style="{StaticResource QuietButton}" Padding="6,2" FontSize="12" Content="Compare" Click="CompareImages"/>
+            <TextBlock Text="Enter to send · Shift+Enter new line" Foreground="{StaticResource Muted}" FontSize="11" VerticalAlignment="Center" Margin="12,0,0,0"/>
+          </WrapPanel>
+          <TextBlock x:Name="ComposerStatus" Style="{StaticResource HideWhenEmpty}" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="8,4,0,0"/>
+        </StackPanel>
       </Grid>
       <GridSplitter x:Name="MonitorSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="{StaticResource Canvas}"/>
       <Border x:Name="MonitorPanel" Grid.Column="4" Background="{StaticResource Panel}" Padding="20,24,16,16">

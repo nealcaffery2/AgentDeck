@@ -16,7 +16,7 @@ internal sealed class CodexClient : IDisposable
             ["app-server", "--listen", "stdio://", "--disable", "shell_tool", "--disable", "hooks",
              "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
              "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install",
-             "-c", "mcp_servers={}", "-c", "web_search='disabled'", "-c", "model_provider='openai'",
+             "-c", BrowserTool.CodexConfig, "-c", "web_search='disabled'", "-c", "model_provider='openai'",
              "-c", "force_login_method='chatgpt'"]);
     }
 
