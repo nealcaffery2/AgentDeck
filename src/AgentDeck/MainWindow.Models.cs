@@ -62,13 +62,14 @@ public partial class MainWindow
     internal static Quant[] Quants(JsonElement tree) => tree.EnumerateArray()
         .Select(f => (Path: f.GetProperty("path").GetString() ?? "", Size: f.TryGetProperty("size", out var s) ? s.GetInt64() : 0))
         .Where(f => f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !f.Path.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
-        .Select(f => (Tag: QuantTag().Match(System.IO.Path.GetFileName(f.Path)).Value, f.Size))
+        .Select(f => (Tag: QuantTag().Match(System.IO.Path.GetFileName(f.Path)).Value, f.Size, Split: Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")))
         .Where(f => f.Tag.Length > 0)
         .GroupBy(f => f.Tag.ToUpperInvariant())
-        .Select(g => new Quant(g.Key, g.Sum(f => f.Size))) // split files (00001-of-00003) add up
+        // Some repos ship a quant both whole and split (00001-of-00003): prefer the whole file, else add the parts up.
+        .Select(g => new Quant(g.Key, g.Any(f => !f.Split) ? g.Where(f => !f.Split).Min(f => f.Size) : g.Sum(f => f.Size)))
         .ToArray();
 
-    private async Task<ModelPick[]> SearchModels(string query, Hardware pc, CancellationToken ct)
+    internal static async Task<ModelPick[]> SearchModels(string query, Hardware pc, CancellationToken ct)
     {
         using var list = JsonDocument.Parse(await Hub.GetStringAsync($"api/models?search={Uri.EscapeDataString(query)}&filter=gguf&sort=downloads&direction=-1&limit=24", ct));
         var repos = list.RootElement.EnumerateArray()

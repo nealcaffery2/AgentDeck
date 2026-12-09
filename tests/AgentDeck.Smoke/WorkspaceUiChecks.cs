@@ -74,15 +74,21 @@ internal static class WorkspaceUiChecks
         var pc = new Hardware(32, 12, "Test GPU");
         using var tree = System.Text.Json.JsonDocument.Parse("""
             [{"path":"Qwen3-8B-Q8_0.gguf","size":8700000000},{"path":"Qwen3-8B-Q4_K_M.gguf","size":5000000000},{"path":"mmproj-F16.gguf","size":900000000},
-             {"path":"big/Big-Q4_K_M-00001-of-00002.gguf","size":9000000000},{"path":"big/Big-Q4_K_M-00002-of-00002.gguf","size":9000000000},{"path":"README.md","size":10}]
+             {"path":"big/Big-Q4_K_M-00001-of-00002.gguf","size":9000000000},{"path":"big/Big-Q4_K_M-00002-of-00002.gguf","size":9000000000},{"path":"q5_k_m/m-q5_k_m-00001-of-00002.gguf","size":3000000000},{"path":"m-q5_k_m.gguf","size":5900000000},{"path":"README.md","size":10}]
             """);
         var quants = MainWindow.Quants(tree.RootElement);
-        Require(quants.Length == 2 && quants.Single(q => q.Tag == "Q4_K_M").Bytes == 23_000_000_000 && quants.All(q => q.Tag != "F16"),
+        Require(quants.Length == 3 && quants.Single(q => q.Tag == "Q4_K_M").Bytes == 5_000_000_000 && quants.Single(q => q.Tag == "Q5_K_M").Bytes == 5_900_000_000 && quants.All(q => q.Tag != "F16"),
             "GGUF quants are grouped by tag, split files add up, vision projectors are skipped");
         Require(MainWindow.BestQuant([new("Q8_0", 8_700_000_000), new("Q4_K_M", 5_000_000_000)], pc)!.Tag == "Q8_0"
             && MainWindow.Fit(8_700_000_000, pc) == "Runs on your GPU" && MainWindow.Fit(16_000_000_000, pc) == "Fits in RAM (slower, CPU)"
             && MainWindow.Fit(40_000_000_000, pc) == "Too big for this PC", "Model fit picks the best quant that runs on the GPU, then RAM, then too big");
 
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_HF") is not null)
+        {
+            var live = MainWindow.SearchModels("coder", MainWindow.DetectHardware(), CancellationToken.None).GetAwaiter().GetResult();
+            foreach (var pick in live.Take(6)) Console.WriteLine($"LIVE {pick.Fit} | {pick.Repo} | {pick.Quant?.Tag} {pick.Quant?.Bytes / 1073741824.0:0.0} GB");
+            Require(live.Length > 0 && live[0].Quant is not null, "Live Hugging Face search returns sized models");
+        }
         var felix = new AgentProfile("felix01", "Felix", "Claude Opus", "qwen3.5:9b", "Full-stack coding agent");
         store.Save("agents", new List<AgentProfile> { felix });
         store.Save("active-agent", "Felix");
