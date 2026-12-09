@@ -135,6 +135,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
             var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
             context = BuildContext(prompt, draft);
+            freshContext = false;
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
             if (context.Length > 30000)
@@ -387,10 +388,28 @@ public partial class MainWindow
         ConversationScroll.ScrollToEnd();
     }
 
+    // Lets any agent stop and ask; AgentDeck renders the block as a question card.
+    internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options. The user may also write their own answer. Do not ask when a sensible default exists.";
+
+    private bool freshContext;
+
+    private void AnswerQuestion(string question, string answer, bool fresh)
+    {
+        if (activeRun is not null)
+        {
+            ComposerStatus.Text = "Wait for the current run to finish, then answer.";
+            return;
+        }
+        Prompt.Text = $"Answer to your question \"{question}\": {answer}";
+        freshContext = fresh;
+        Submit(this, new RoutedEventArgs());
+    }
+
     private string BuildContext(string prompt, List<Attachment> attachments)
     {
         var context = new StringBuilder("Use the supplied context. If a file operation is requested, explain what to change and return the proposed content.\n");
-        foreach (var entry in entries.TakeLast(4))
+        context.AppendLine(QuestionFormat);
+        foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;
             context.AppendLine($"{entry.Author}: {entry.Text[..Math.Min(900, entry.Text.Length)]}");

@@ -73,7 +73,8 @@ internal static class WorkspaceUiChecks
         store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),
             new("Codex · Answer", "I can't verify live conditions for San Antonio right now. [See the current temperature and today's forecast from the National Weather Service.](https://forecast.weather.gov/MapClick.php?lat=29.4241&lon=-98.4936) Background: https://www.weather.gov/ewx/.",
                 [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]),
-            new("Ollama · Delegated worker", "<think>Check the field name first.</think>Here is the fix:\n```cs\nvar tier = \"flex\";\n```", []) });
+            new("Ollama · Delegated worker", "<think>Check the field name first.</think>Here is the fix:\n```cs\nvar tier = \"flex\";\n```", []),
+            new("Codex · Answer", "Two ways to do this.\n```question\n{\"question\": \"Which deploy target?\", \"options\": [\"Cloudflare Workers\", \"Local only\", \"Skip deploy\"], \"multi\": false}\n```", []) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
         var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
@@ -84,6 +85,33 @@ internal static class WorkspaceUiChecks
         Require(((TextBox)worker.Children[0]).Text == "Here is the fix:\n[code 1]"
             && Details(worker).Select(x => (string)x.Tag).SequenceEqual(["thinking", "code0"]) && Details(worker).All(x => x.Visibility == Visibility.Collapsed),
             "Thinking and code sit in collapsed sections under the answer");
+        var asking = (StackPanel)((Border)((StackPanel)rows[3]).Children[1]).Child;
+        var questionCard = asking.Children.OfType<Border>().Single(x => (string?)x.Tag == "question");
+        Require(((TextBox)asking.Children[0]).Text == "Two ways to do this." && ((StackPanel)questionCard.Child).Children.OfType<Button>().Count() == 3
+            && ((StackPanel)questionCard.Child).Children.OfType<CheckBox>().Any(), "Agent questions render as a card with options, own answer and fresh context");
+        if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } questionPng)
+        {
+            var bubble = (FrameworkElement)((StackPanel)rows[3]).Children[1];
+            bubble.Measure(new Size(620, double.PositiveInfinity));
+            bubble.Arrange(new Rect(bubble.DesiredSize));
+            var shot = new System.Windows.Media.Imaging.RenderTargetBitmap((int)bubble.ActualWidth * 2, (int)bubble.ActualHeight * 2, 192, 192, PixelFormats.Pbgra32);
+            var backdrop = new DrawingVisual();
+            using (var dc = backdrop.RenderOpen())
+                dc.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, new Rect(bubble.RenderSize));
+            shot.Render(backdrop);
+            shot.Render(bubble);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(shot));
+            using var file = File.Create(Path.ChangeExtension(questionPng, ".question.png"));
+            encoder.Save(file);
+        }
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var build = typeof(MainWindow).GetMethod("BuildContext", flags)!;
+        var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        typeof(MainWindow).GetField("freshContext", flags)!.SetValue(window, true);
+        var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
+        Require(withHistory.Contains("Get me a md file") && !fresh.Contains("Get me a md file") && fresh.Contains("```question"),
+            "Fresh context drops chat history; every agent is told how to ask");
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
@@ -113,7 +141,6 @@ internal static class WorkspaceUiChecks
         using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
             panel.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
         Require(panel.Visibility == Visibility.Collapsed, "Escape closes the settings panel");
-        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         ((List<Attachment>)typeof(MainWindow).GetField("draft", flags)!.GetValue(window)!).Add(new("Screenshot 2026-12-06 173645.png", "C:/x/s.png", 90_000, 1027, 725));
         typeof(MainWindow).GetMethod("RefreshDraft", flags)!.Invoke(window, null);
         Require(((WrapPanel)window.FindName("DraftAttachments")).Children[0] is Grid { Children.Count: 2 }, "Remove badge sits on the attachment card");

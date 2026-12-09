@@ -309,13 +309,32 @@ public partial class MainWindow : Window
     [System.Text.RegularExpressions.GeneratedRegex(@"!\[([^\]\r\n]{0,200})\]\(([^)\s]+)\)")]
     private static partial System.Text.RegularExpressions.Regex Images();
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"```question[^\n]*\n([\s\S]*?)```")]
+    private static partial System.Text.RegularExpressions.Regex Questions();
+
+    internal sealed record Question(string Text, string[] Options, bool Multi);
+
     // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
     private void ShowAnswer(TextBox content, string raw)
     {
         var code = new List<(string Language, string Body)>();
         var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
-        var text = CodeBlocks().Replace(TextSafety.Answer(raw), match =>
+        Question? question = null;
+        var text = Questions().Replace(TextSafety.Answer(raw), match =>
+        {
+            try
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(match.Groups[1].Value);
+                var root = json.RootElement;
+                var options = root.TryGetProperty("options", out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
+                    ? list.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(x => x.Length > 0).Take(6).ToArray() : [];
+                question = new(root.GetProperty("question").GetString() ?? "", options, root.TryGetProperty("multi", out var multi) && multi.ValueKind == System.Text.Json.JsonValueKind.True);
+                return "";
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
+        }).TrimEnd();
+        text = CodeBlocks().Replace(text, match =>
         {
             code.Add((match.Groups[1].Value, match.Groups[2].Value.TrimEnd()));
             return $"[code {code.Count}]";
@@ -389,6 +408,63 @@ public partial class MainWindow : Window
         }
         if (details.Children.Count > 0)
             card.Children.Add(details);
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "question").ToArray())
+            card.Children.Remove(old);
+        if (question is { Text.Length: > 0 })
+            card.Children.Add(QuestionCard(question));
+    }
+
+    private Border QuestionCard(Question question)
+    {
+        var body = new StackPanel();
+        body.Children.Add(new TextBlock { Text = question.Text, FontSize = 15, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        var fresh = new CheckBox { Content = "Fresh context (skip chat history)", FontSize = 12, Margin = new Thickness(0, 8, 0, 0),
+            ToolTip = "Send only the question and your answer, without earlier messages, so the agent is not steered by them." };
+        var picked = new List<CheckBox>();
+        void Send(string answer)
+        {
+            if (answer.Trim().Length == 0) return;
+            AnswerQuestion(question.Text, answer.Trim(), fresh.IsChecked == true);
+        }
+        foreach (var option in question.Options)
+        {
+            if (question.Multi)
+            {
+                var box = new CheckBox { Content = new TextBlock { Text = option, TextWrapping = TextWrapping.Wrap }, Margin = new Thickness(0, 0, 0, 6) };
+                picked.Add(box);
+                body.Children.Add(box);
+                continue;
+            }
+            var choice = new Button { Content = new TextBlock { Text = option, TextWrapping = TextWrapping.Wrap }, HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)FindResource("Canvas") };
+            System.Windows.Automation.AutomationProperties.SetName(choice, option);
+            choice.Click += (_, _) => Send(option);
+            body.Children.Add(choice);
+        }
+        var own = new TextBox { MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4), TextWrapping = TextWrapping.Wrap,
+            Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
+        System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
+        var hint = new TextBlock { Text = question.Multi ? "Anything to add? (optional)" : "Or type your own answer…", Foreground = (Brush)FindResource("Muted"),
+            Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        own.TextChanged += (_, _) => hint.Visibility = own.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var send = new Button { Style = (Style)FindResource("SendButton"), Width = 32, Height = 32, Margin = new Thickness(8, 0, 0, 0), ToolTip = "Send answer" };
+        System.Windows.Automation.AutomationProperties.SetName(send, "Send answer");
+        string Compose() => string.Join("; ", picked.Where(x => x.IsChecked == true).Select(x => ((TextBlock)x.Content).Text).Append(own.Text.Trim()).Where(x => x.Length > 0));
+        send.Click += (_, _) => Send(Compose());
+        own.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Enter || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) return;
+            e.Handled = true;
+            Send(Compose());
+        };
+        var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+        DockPanel.SetDock(send, Dock.Right);
+        row.Children.Add(send);
+        row.Children.Add(new Grid { Children = { own, hint } });
+        body.Children.Add(row);
+        body.Children.Add(fresh);
+        return new Border { Tag = "question", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
+            BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 
     private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)
