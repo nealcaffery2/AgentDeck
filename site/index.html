@@ -1,69 +1,104 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#141719">
-  <meta name="description" content="Orchestrate Codex, Claude Code, and local Ollama models in one Windows workspace. Explore AgentDeck v0.2.0-preview.1 and download the release.">
-  <title>AgentDeck — Your agents. One deck.</title>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f6f3eb">
+  <meta name="description" content="Split an objective into independent tasks, bring the results together, and review the draft in AgentDeck for Windows.">
+  <title>AgentDeck — One brief. Parallel work.</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/space-grotesk-700.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css">
-  <script defer src="site.js"></script>
+  <link rel="preload" href="assets/instrument-serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css"><script defer src="site.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="shell mast" id="top">
-    <a class="wordmark" href="#top" aria-label="AgentDeck home"><img src="assets/mark.svg" alt="" width="27" height="27">AgentDeck</a>
-    <nav aria-label="Main navigation"><a href="#workflow">Workflow</a><a href="#downloads">Downloads</a><a class="source" href="https://github.com/ToolerPrime/AgentDeck/tree/v0.2.0-preview.1">GitHub <span aria-hidden="true">↗</span></a></nav>
+  <header class="mast shell" id="top">
+    <a class="wordmark" href="#top" aria-label="AgentDeck home"><img src="assets/mark.svg" width="25" height="25" alt="">AgentDeck</a>
+    <nav aria-label="Main navigation"><a href="#workflow">Workflow</a><a href="#downloads">Downloads</a><a href="https://github.com/ToolerPrime/AgentDeck/tree/v0.2.0-preview.1">GitHub <span aria-hidden="true">↗</span></a></nav>
   </header>
   <main id="main">
-    <section class="shell hero" aria-labelledby="intro">
-      <div class="hero-copy">
-        <h1 id="intro">Your agents.<br><span>One deck.</span></h1>
-        <p>Put Codex, Claude Code, and local Ollama models to work on one objective from your Windows desktop.</p>
-        <a class="primary" href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip"><span class="windows" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Download for Windows</a>
-        <small>Windows 11 x64 <span>/</span> v0.2.0-preview.1</small>
+    <section aria-labelledby="intro">
+      <div class="hero">
+        <div class="optics" aria-hidden="true">
+          <svg viewBox="0 0 2172 724" preserveAspectRatio="xMidYMid slice">
+            <image href="assets/prism.webp" width="2172" height="724"/>
+            <g id="light" visibility="hidden">
+              <path id="incoming" d="M0 373 H1052"/>
+              <path id="upper" d="M1052 373 C1100 368 1183 311 1240 292 C1435 279 1556 321 1901 371"/>
+              <path id="lower" d="M1052 373 C1160 412 1260 466 1318 477 C1443 472 1559 418 1901 371"/>
+              <circle id="receiver" cx="1904" cy="371" r="15"/>
+            </g>
+          </svg>
+        </div>
+        <div class="shell hero-inner"><h1 id="intro">One brief.<br>Parallel work.</h1></div>
+        <button class="light-control" id="light-control" hidden type="button">Play light path</button>
       </div>
-      <figure class="figure">
-        <div class="stage">
-          <span class="cross tl" aria-hidden="true"></span><span class="cross tr" aria-hidden="true"></span>
-          <span class="cross bl" aria-hidden="true"></span><span class="cross br" aria-hidden="true"></span>
-          <video width="1024" height="836" id="deck-film" poster="assets/deck.webp" muted controls playsinline preload="none" aria-label="Exploded 3D model of three stacked modules labeled Codex, Claude Code, and Ollama"><source src="assets/deck.mp4" type="video/mp4"></video>
-        </div>
-        <figcaption><span>Fig. 1 <b>/</b> Provider stack</span><button id="play" type="button" hidden aria-controls="deck-film"><i aria-hidden="true"></i><span>Play 3D view</span></button></figcaption>
-      </figure>
+      <div class="shell intro-strip">
+        <p>Give Codex, Claude Code, and local Ollama models <strong>one objective.</strong> AgentDeck routes the work and brings the results back to your Windows desktop.</p>
+        <div class="download-action"><a class="primary" href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip"><span class="win" aria-hidden="true"></span>Download for Windows</a><small>Windows 11 x64 &nbsp;/&nbsp; v0.2.0-preview.1</small></div>
+      </div>
     </section>
-    <div class="workflow-band">
-      <section class="shell workflow" id="workflow" aria-labelledby="flow-title">
-        <div class="flow-heading"><h2 id="flow-title">Inside a run<span>.</span></h2><p>Orchestrate turns a text objective into work that agents can share, check, and resume.</p></div>
-        <div class="explorer">
-          <div class="steps">
-            <details open name="stage" data-stage="plan"><summary><span>01</span>Plan the work<i></i></summary>
-              <p>AgentDeck breaks an objective into tasks and records which ones depend on earlier results.</p></details>
-            <details name="stage" data-stage="route"><summary><span>02</span>Route each task<i></i></summary>
-              <p>Independent tasks can run together. If an assigned provider is unavailable, AgentDeck can try another eligible provider.</p></details>
-            <details name="stage" data-stage="review"><summary><span>03</span>Review and resume<i></i></summary>
-              <p>A second eligible provider can review the result. Checkpoints keep completed work when you resume an interrupted objective.</p></details>
+    <section id="workflow" class="workflow" aria-labelledby="workflow-title">
+      <div class="shell">
+        <div class="section-head"><h2 id="workflow-title">Two tasks. One draft.</h2><a class="film-link" id="open-film" href="assets/split-beam.mp4"><span class="play-icon" aria-hidden="true"></span>Watch the 3D study</a></div>
+        <p class="section-copy">Follow a release-notes brief through Orchestrate. The two assignments can run in parallel. The draft needs both results.</p>
+        <figure class="experiment" id="experiment" data-stage="brief">
+          <figcaption><span>Example run</span><small>Task dependencies</small></figcaption>
+          <svg class="map wide" viewBox="0 0 945 301" role="img" aria-labelledby="wide-title wide-desc"><title id="wide-title">Preparing release notes</title><desc id="wide-desc">One objective splits into reading the supplied changes and checking the supplied issue notes. Both results are required for the combined draft. A different eligible provider may review it.</desc>
+<defs><marker id="arrow-wide" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 8 4 0 8Z"/></marker></defs>
+<path class="edge split" d="M176 153H204Q215 153 215 142V89Q215 78 226 78H248" marker-end="url(#arrow-wide)"/>
+<path class="signal split" d="M176 153H204Q215 153 215 142V89Q215 78 226 78H248" pathLength="1"/>
+<path class="edge split" d="M176 153H204Q215 153 215 164V214Q215 225 226 225H248" marker-end="url(#arrow-wide)"/>
+<path class="signal split" d="M176 153H204Q215 153 215 164V214Q215 225 226 225H248" pathLength="1"/>
+<path class="edge join" d="M423 78H447Q458 78 458 89V142Q458 153 469 153H505" marker-end="url(#arrow-wide)"/>
+<path class="signal join" d="M423 78H447Q458 78 458 89V142Q458 153 469 153H505" pathLength="1"/>
+<path class="edge join" d="M423 225H447Q458 225 458 214V164Q458 153 469 153" />
+<path class="signal join" d="M423 225H447Q458 225 458 214V164Q458 153 469 153" pathLength="1"/>
+<path class="edge review" d="M682 153H767" marker-end="url(#arrow-wide)"/>
+<g class="node brief" transform="translate(10,118)"><rect width="166" height="70" rx="6"/><text x="83" y="28" class="role">Objective</text><text x="83" y="51">Release notes</text></g>
+<g class="node split" transform="translate(250,43)"><rect width="173" height="70" rx="6"/><text x="86.5" y="28" class="role">Codex</text><text x="86.5" y="51">Read changes</text></g>
+<g class="node split" transform="translate(250,190)"><rect width="173" height="70" rx="6"/><text x="86.5" y="28" class="role">Qwen · Ollama</text><text x="86.5" y="51">Check issues</text></g>
+<g class="node join" transform="translate(507,118)"><rect width="175" height="70" rx="6"/><text x="87.5" y="28" class="role">Combined output</text><text x="87.5" y="51">Draft notes</text></g>
+<g class="node review" transform="translate(769,118)"><rect width="163" height="70" rx="6"/><text x="81.5" y="28" class="role">If eligible</text><text x="81.5" y="51">Peer review</text></g></svg><svg class="map tall" viewBox="0 0 320 440" role="img" aria-labelledby="tall-title tall-desc"><title id="tall-title">Preparing release notes</title><desc id="tall-desc">One objective splits into reading the supplied changes and checking the supplied issue notes. Both results are required for the combined draft. A different eligible provider may review it.</desc>
+<defs><marker id="arrow-tall" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 8 4 0 8Z"/></marker></defs>
+<path class="edge split" d="M160 74V92H78.5V124" marker-end="url(#arrow-tall)"/>
+<path class="signal split" d="M160 74V92H78.5V124" pathLength="1"/>
+<path class="edge split" d="M160 92H240.5V124" marker-end="url(#arrow-tall)"/>
+<path class="signal split" d="M160 92H240.5V124" pathLength="1"/>
+<path class="edge join" d="M78.5 189V214H160V247" marker-end="url(#arrow-tall)"/>
+<path class="signal join" d="M78.5 189V214H160V247" pathLength="1"/>
+<path class="edge join" d="M240.5 189V214H160" />
+<path class="signal join" d="M240.5 189V214H160" pathLength="1"/>
+<path class="edge review" d="M160 312V364" marker-end="url(#arrow-tall)"/>
+<g class="node brief" transform="translate(77,10)"><rect width="166" height="64" rx="6"/><text x="83" y="25" class="role">Objective</text><text x="83" y="48">Release notes</text></g>
+<g class="node split" transform="translate(4,125)"><rect width="149" height="64" rx="6"/><text x="74.5" y="25" class="role">Codex</text><text x="74.5" y="48">Read changes</text></g>
+<g class="node split" transform="translate(166,125)"><rect width="149" height="64" rx="6"/><text x="74.5" y="25" class="role">Qwen · Ollama</text><text x="74.5" y="48">Check issues</text></g>
+<g class="node join" transform="translate(77,248)"><rect width="166" height="64" rx="6"/><text x="83" y="25" class="role">Combined output</text><text x="83" y="48">Draft notes</text></g>
+<g class="node review" transform="translate(77,365)"><rect width="166" height="64" rx="6"/><text x="83" y="25" class="role">If eligible</text><text x="83" y="48">Peer review</text></g></svg>
+          <p class="legend"><span aria-hidden="true"></span> Dashed path · review requires a second eligible provider.</p>
+        </figure>
+        <div class="walkthrough">
+          <div class="steps" role="group" aria-label="Explore the example" hidden>
+            <button data-step="brief" type="button" aria-pressed="true">Brief</button>
+            <button data-step="split" type="button" aria-pressed="false">Split</button>
+            <button data-step="join" type="button" aria-pressed="false">Combine</button>
+            <button data-step="review" type="button" aria-pressed="false">Review</button>
           </div>
-          <div class="diagram" data-stage="plan" role="img" aria-label="Example run. An objective branches into two independent tasks, then their results join for review.">
-            <div class="diagram-label">Example objective <span>Prepare release notes</span></div>
-            <div class="graph" aria-hidden="true">
-              <div class="node start">Objective</div><div class="fork"></div>
-              <div class="pair"><div class="node task">Read changes</div><div class="node task">Check issues</div></div>
-              <div class="fork merge"></div><div class="node end">Review draft</div>
-            </div>
+          <div class="explanations" aria-live="polite" aria-atomic="true">
+            <p data-note="brief"><strong>One objective.</strong> Prepare release notes from the supplied change summary and issue notes.</p>
+            <p data-note="split"><strong>Two independent reads.</strong> In this example, Codex summarizes code changes. A local Qwen agent extracts fixes from the issue notes. Each returns its own findings.</p>
+            <p data-note="join"><strong>One combined draft.</strong> A drafting task receives both sets of findings and turns them into a single set of release notes.</p>
+            <p data-note="review"><strong>A second pair of eyes.</strong> When another eligible provider is available, it checks the draft against the evidence. Checkpoints preserve finished work if you resume later.</p>
           </div>
         </div>
-      </section>
-    </div>
-    <section id="downloads" class="shell downloads" aria-labelledby="download-title">
-      <div class="flow-heading"><h2 id="download-title">Get the preview<span>.</span></h2><a class="under" href="https://github.com/ToolerPrime/AgentDeck/releases/tag/v0.2.0-preview.1">Release notes <span aria-hidden="true">↗</span></a></div>
-      <div class="package"><div><h3>Windows desktop</h3><p>Extract the ZIP and open <code>AgentDeck.exe</code>. The desktop runtime comes bundled. Install your chosen providers separately.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip" aria-label="Download Windows desktop ZIP">Desktop ZIP <span aria-hidden="true">↓</span></a></div>
-      <div class="package"><div><h3>MCP server</h3><p>Register <code>AgentDeck.Mcp.exe</code> with your client to delegate local jobs through Ollama. Requires the .NET 8 Desktop Runtime.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-MCP-0.2.0-preview.1-win-x64.zip" aria-label="Download MCP server ZIP">MCP ZIP <span aria-hidden="true">↓</span></a></div>
-      <div class="release-meta"><p>Live checks covered local Qwen and Git worktrees. Mixed-provider routing and recovery were tested with simulated providers.</p><a class="under" href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/SHA256SUMS.txt">SHA-256 checksums</a></div>
+      </div>
     </section>
+    <section id="downloads" class="downloads" aria-labelledby="download-title"><div class="shell">
+      <div class="section-head"><h2 id="download-title">Get the preview.</h2><a href="https://github.com/ToolerPrime/AgentDeck/releases/tag/v0.2.0-preview.1">Release notes <span aria-hidden="true">↗</span></a></div>
+      <div class="package"><div><h3>Windows desktop</h3><p>Extract the ZIP and open <code>AgentDeck.exe</code>. The desktop runtime is bundled. Install your chosen providers separately.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip" aria-label="Download Windows desktop ZIP">Desktop ZIP ↓</a></div>
+      <div class="package"><div><h3>MCP server</h3><p>Register <code>AgentDeck.Mcp.exe</code> with your client to delegate local jobs through Ollama. Requires the .NET 8 Desktop Runtime.</p></div><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-MCP-0.2.0-preview.1-win-x64.zip" aria-label="Download MCP server ZIP">MCP ZIP ↓</a></div>
+      <div class="release-meta"><p>Live checks covered local Qwen and Git worktrees. Mixed-provider routing and recovery were tested with simulated providers.</p><a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/SHA256SUMS.txt">SHA-256 checksums</a></div>
+    </div></section>
   </main>
-  <footer class="shell"><a class="wordmark" href="#top"><img src="assets/mark.svg" alt="" width="22" height="22">AgentDeck</a><a class="under" href="https://github.com/ToolerPrime/AgentDeck/blob/v0.2.0-preview.1/audit/GETTING_STARTED.md">Getting started <span aria-hidden="true">↗</span></a></footer>
-</body>
-</html>
+  <footer class="shell"><a class="wordmark" href="#top"><img src="assets/mark.svg" width="22" height="22" alt="">AgentDeck</a><a href="https://github.com/ToolerPrime/AgentDeck/blob/v0.2.0-preview.1/audit/GETTING_STARTED.md">Getting started ↗</a></footer>
+  <dialog aria-labelledby="film-title"><div class="dialog-head"><h2 id="film-title">Split Beam</h2><form method="dialog"><button>Close</button></form></div><video controls muted playsinline preload="none" width="864" height="486" src="assets/split-beam.mp4" aria-label="3D optical study showing one light pulse split into two paths and rejoin at the receiver"></video></dialog>
+</body></html>
