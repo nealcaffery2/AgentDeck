@@ -194,6 +194,10 @@ internal static class WorkspaceUiChecks
         for (var i = 0; i < 100 && !window.TerminalText.Contains("agentdeck"); i++)
             Thread.Sleep(100);
         Require(window.TerminalText.Contains("PS> Write-Output") && window.TerminalText.Contains("agentdeck"), "Terminal tab runs PowerShell and shows the output: " + window.TerminalText);
+        var agentRun = window.RunTerminalForAgent("Write-Output (6 * 7)", TimeSpan.FromSeconds(20));
+        Require(agentRun.Wait(25_000) && agentRun.Result.Trim() == "42", "Agents run terminal commands and get only that command's output: " + (agentRun.IsCompleted ? agentRun.Result : "timeout"));
+        Require(BrowserTool.CodexConfig.Contains("agentdeck = { command") && BrowserTool.CodexConfig.Contains("--mcp") && BrowserTool.ClaudeConfig.Contains("\"agentdeck\"")
+            && BrowserTool.ClaudeAllowed.StartsWith("mcp__agentdeck"), "Codex and Claude get AgentDeck's terminal and browser tools");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);

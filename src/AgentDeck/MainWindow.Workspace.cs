@@ -31,6 +31,9 @@ public partial class MainWindow
         Motion.Install();
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
+        var toolsStop = new CancellationTokenSource();
+        Closed += (_, _) => toolsStop.Cancel();
+        DeckTools.Host((name, args) => Dispatcher.InvokeAsync(() => AgentTool(name, args)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -334,7 +337,7 @@ public partial class MainWindow
     private FrameworkElement BrowserView()
     {
         var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
-        var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
+        var web = deckWeb = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
         Button Nav(string glyph, string name, Action act)
         {
             var b = new Button { Style = (Style)FindResource("RoundIcon"), Width = 30, Height = 30, ToolTip = name, Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };
@@ -375,14 +378,105 @@ public partial class MainWindow
                 var environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"));
                 await web.EnsureCoreWebView2Async(environment);
                 web.CoreWebView2!.SourceChanged += (_, _) => { if (!address.IsKeyboardFocused) address.Text = web.Source.AbsoluteUri; };
-                Go();
+                if (!browserReady.Task.IsCompleted) Go(); // an agent's first browser_open navigates instead
+                browserReady.TrySetResult();
             }
-            catch (Exception ex) { view.Children.Add(Caption("The browser needs the Microsoft WebView2 runtime: " + ex.Message)); }
+            catch (Exception ex)
+            {
+                view.Children.Add(Caption("The browser needs the Microsoft WebView2 runtime: " + ex.Message));
+                browserReady.TrySetException(ex);
+            }
         };
         return view;
     }
 
     private TextBox? terminalInput;
+    private WebView2? deckWeb;
+    private readonly TaskCompletionSource browserReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
+    private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args)
+    {
+        string Arg(string key) => args[key]?.GetValue<string>() ?? throw new InvalidOperationException($"{key} is required.");
+        int Num(string key, int fallback, int max) => Math.Clamp(args[key]?.GetValue<int>() ?? fallback, 1, max);
+        switch (name)
+        {
+            case "terminal_run":
+            {
+                var command = Arg("command");
+                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan" &&
+                    MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    return "The user declined to run that command.";
+                ShowTool("Terminal");
+                Log("Agent ran in Terminal: " + command);
+                return await RunTerminalForAgent(command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+            }
+            case "terminal_read":
+                var all = TerminalText;
+                return all[Math.Max(0, all.Length - Num("chars", 4000, 50_000))..];
+            case "browser_open":
+            {
+                var text = Arg("url").Trim();
+                var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
+                    : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
+                    : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+                var web = await AgentBrowser();
+                var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) => done.TrySetResult(e.IsSuccess);
+                web.CoreWebView2.NavigationCompleted += Loaded;
+                Log("Agent opened " + url.AbsoluteUri);
+                web.CoreWebView2.Navigate(url.AbsoluteUri);
+                var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
+                web.CoreWebView2.NavigationCompleted -= Loaded;
+                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}";
+            }
+            case "browser_read":
+            {
+                var web = await AgentBrowser();
+                var json = await web.CoreWebView2.ExecuteScriptAsync("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')");
+                var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
+                var max = Num("max_chars", 20_000, 100_000);
+                return page.Length > max ? page[..max] + "\n[truncated]" : page;
+            }
+            case "browser_run_js":
+            {
+                var web = await AgentBrowser();
+                Log("Agent ran a script in the Browser");
+                return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
+            }
+            default: return $"Error: unknown tool {name}.";
+        }
+    }
+
+    private async Task<WebView2> AgentBrowser()
+    {
+        ShowTool("Browser");
+        await browserReady.Task;
+        return deckWeb!;
+    }
+
+    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)
+    {
+        var marker = "AGENTDECK-DONE-" + Guid.NewGuid().ToString("N")[..8];
+        var start = TerminalText.Length;
+        RunTerminal(command);
+        terminal!.StandardInput.WriteLine($"'{marker}'");
+        terminal.StandardInput.WriteLine();
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until)
+        {
+            var text = TerminalText;
+            var end = text.IndexOf(marker, Math.Min(start, text.Length), StringComparison.Ordinal);
+            if (end >= 0)
+            {
+                var output = text[Math.Min(start, end)..end].Replace("PS> " + command, "").Trim();
+                return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
+            }
+            await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
+        }
+        return $"Error: the command was still running after {timeout.TotalSeconds:0}s. Call terminal_read later for its output.";
+    }
 
     private FrameworkElement TerminalView()
     {

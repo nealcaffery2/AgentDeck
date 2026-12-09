@@ -8,11 +8,12 @@ internal static class BrowserTool
     public const string Server = "agentdeck_chrome";
     private const string Package = "chrome-devtools-mcp@1.15.0";
 
-    public static string ClaudeConfig => Enabled
-        ? "{\"mcpServers\":{\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"--autoConnect\"]}}}"
-        : """{"mcpServers":{}}""";
+    // AgentDeck's own Terminal and Browser tools are always on; the user's Chrome only when Settings allows it.
+    public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + (Enabled
+        ? ",\"" + Server + "\":{\"command\":\"cmd\",\"args\":[\"/c\",\"npx\",\"-y\",\"" + Package + "\",\"--autoConnect\"]}" : "") + "}}";
 
-    public static string CodexConfig => Enabled
-        ? "mcp_servers={ " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"--autoConnect\"], startup_timeout_sec = 60 } }"
-        : "mcp_servers={}";
+    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (Enabled ? ",mcp__" + Server : "");
+
+    public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + (Enabled
+        ? ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"--autoConnect\"], startup_timeout_sec = 60 }" : "") + " }";
 }

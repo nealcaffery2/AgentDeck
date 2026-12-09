@@ -402,6 +402,7 @@ public partial class MainWindow
     internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options. The user may also write their own answer. Do not ask when a sensible default exists.";
 
     internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
+    internal const string DeckToolsHint = "You can use AgentDeck's own tools (MCP server \"agentdeck\"): terminal_run and terminal_read for a PowerShell terminal in the project folder, and browser_open, browser_read and browser_run_js for AgentDeck's built-in browser. The user watches both live. Use them instead of asking the user to run commands or look things up, for example to check this PC's GPU with nvidia-smi.";
     internal const string TasksFormat = "For work with three or more steps, include a checklist block and keep it current:\n```tasks\n[{\"text\": \"Short imperative step\", \"status\": \"done\"}, {\"text\": \"...\", \"status\": \"active\"}, {\"text\": \"...\", \"status\": \"pending\"}]\n```";
 
     private bool freshContext;
@@ -424,6 +425,7 @@ public partial class MainWindow
         context.AppendLine(QuestionFormat);
         context.AppendLine(AdminFormat);
         context.AppendLine(TasksFormat);
+        context.AppendLine(DeckToolsHint);
         foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {
             if (entry.Text.Length == 0) continue;
