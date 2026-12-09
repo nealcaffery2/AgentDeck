@@ -79,6 +79,9 @@ internal sealed class CodexClient : IDisposable
         return (canRun, string.Join(" · ", percentages), parsed.ToArray());
     }
 
+    // Set per run by Smart routing; null keeps the old fixed medium effort.
+    public static readonly AsyncLocal<string?> Effort = new();
+
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
         Action<string> delta, CancellationToken ct)
     {
@@ -96,7 +99,7 @@ internal sealed class CodexClient : IDisposable
         int? outputTokens = null;
         string? failure = null;
         string? turnId = null;
-        var request = await SendAsync("turn/start", new { threadId = id, input, effort = "medium",
+        var request = await SendAsync("turn/start", new { threadId = id, input, effort = Effort.Value ?? "medium",
             approvalPolicy = "never", sandboxPolicy = new { type = "readOnly", networkAccess = false }, outputSchema = schema }, ct);
         while (true)
         {

@@ -1,0 +1,160 @@
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace AgentDeck;
+
+internal enum Tier { Light, Standard, Heavy }
+
+/// <summary>One routing decision: how hard the task is, which model size and effort that needs, and how terse the answer should be.</summary>
+internal sealed record SmartPlan(Tier Tier, string Source, bool Mechanical, string? ClaudeModel, string CodexEffort, string Style, bool Aggressive = false)
+{
+    public string Describe() => $"{Tier} task ({Source}) · Claude {ClaudeModel ?? "default"} · Codex {CodexEffort} effort · {Style} output";
+}
+
+internal static class Smart
+{
+    public const string SmartMode = "Smart (Jev)", TokenMax = "Token-max";
+    public static readonly string[] OutputStyles = ["Auto", "Terse", "Normal", "Detailed"];
+
+    // Set per run in Submit; Coordinator.ExecuteAsync reads it. Null means plain routing, nothing changes.
+    public static readonly AsyncLocal<SmartPlan?> Current = new();
+
+    // ponytail: capability floor per tier is my own judgment, not a benchmark lookup. One table, edit here when a model proves weak or strong.
+    // Light work (summaries, formatting, small edits) is within every size; Heavy (multi-file design, debugging) keeps the largest.
+    static readonly string[] ClaudeBySize = ["haiku", "sonnet", "opus"];
+    static readonly string[] EffortBySize = ["low", "medium", "high"];
+
+    static readonly string[] HeavyWords = ["refactor", "architect", "debug", "investigate", "migrate", "security", "race condition", "root cause", "design", "across the", "multi-file", "end to end", "performance"];
+    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(4) };
+    static string? Key => Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
+    public static bool JevReady => !string.IsNullOrWhiteSpace(Key);
+
+    public static bool Active(Settings s) => s.Mode is SmartMode or TokenMax;
+
+    public static async Task<SmartPlan> PlanAsync(Settings s, string prompt, bool vision, CancellationToken ct)
+    {
+        var (tier, source, mechanical) = Heuristic(prompt);
+        if (s.JevRouting && JevReady && !vision)
+            try
+            {
+                (tier, mechanical) = await JevAsync(prompt, tier, ct);
+                source = "Jev";
+            }
+            catch (Exception) { source += ", Jev unavailable"; } // network, quota or shape change: the local rules above still decide
+        return Decide(s, tier, source, mechanical, stageFloor: false);
+    }
+
+    /// <summary>Mode and output rules on top of a tier. Pure, so it is unit tested.</summary>
+    public static SmartPlan Decide(Settings s, Tier tier, string source, bool mechanical, bool stageFloor)
+    {
+        var size = (int)tier;
+        if (s.Mode == TokenMax && size > 0 && !stageFloor) size--; // token-max accepts one size down; Heavy still gets a Standard model, never Light
+        if (stageFloor) size = Math.Max(size, 1);                   // planning, handoff and review stages never drop to the smallest model
+        var style = s.OutputStyle switch
+        {
+            "Terse" => "Terse",
+            "Detailed" => "Detailed",
+            "Normal" => "Normal",
+            _ => tier == Tier.Light || (s.Mode == TokenMax && tier == Tier.Standard) ? "Terse" : "Normal"
+        };
+        return new SmartPlan(tier, source, mechanical, ClaudeBySize[size], EffortBySize[size], style, s.Mode == TokenMax);
+    }
+
+    public static SmartPlan Floor(SmartPlan p) => p with { ClaudeModel = ClaudeBySize[1], CodexEffort = EffortBySize[1] };
+
+    public static (Tier, string, bool) Heuristic(string prompt)
+    {
+        var text = prompt.TrimStart();
+        var lower = text.ToLowerInvariant();
+        var heavy = text.Length > 4000 || HeavyWords.Any(lower.Contains);
+        var tier = Coordinator.IsSimple(prompt) ? Tier.Light : heavy ? Tier.Heavy : text.Length < 300 ? Tier.Light : Tier.Standard;
+        return (tier, "rules", false);
+    }
+
+    static async Task<(Tier, bool)> JevAsync(string prompt, Tier fallback, CancellationToken ct)
+    {
+        // Privacy: only the start of the prompt leaves the PC, and only when the user turned Jev routing on.
+        var state = prompt.Length > 4000 ? prompt[..4000] : prompt;
+        var body = new
+        {
+            model = "~typesafe/jev-latest",
+            state = new { task = state },
+            questions = new
+            {
+                difficulty = new
+                {
+                    type = "score",
+                    instructions = "How capable a model does this software task need?",
+                    criteria = new[]
+                    {
+                        "Simple: summarize, format, extract, rename, a one-spot edit, or a factual question",
+                        "Moderate: a contained change or analysis in a few places",
+                        "Hard: multi-file design, debugging an unknown cause, security or architecture judgment"
+                    }
+                },
+                mechanical = new
+                {
+                    type = "noul",
+                    instructions = "Is the task fully specified and mechanical, so a small model can do it without judgment?",
+                    criteria = new { @true = "Every step is spelled out or obvious.", @false = "It needs judgment, exploration or design choices." }
+                }
+            }
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://openrouter.ai/api/alpha/decisions")
+        { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
+        using var response = await Http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        return ParseJev(doc.RootElement, fallback);
+    }
+
+    /// <summary>Reads the Decisions answer. Low confidence rounds the tier up: a bigger model than needed costs less than a wrong answer.</summary>
+    public static (Tier, bool) ParseJev(JsonElement root, Tier fallback)
+    {
+        var answers = root.GetProperty("answers");
+        var d = answers.GetProperty("difficulty");
+        var tier = (Tier)Math.Clamp((int)Math.Round(d.GetProperty("score").GetDouble()), 0, 2);
+        if (d.TryGetProperty("confidence", out var c) && c.GetDouble() < 0.6 && tier < Tier.Heavy)
+            tier = (Tier)Math.Max((int)tier + 1, (int)fallback);
+        var mechanical = answers.TryGetProperty("mechanical", out var m) && m.GetProperty("noul").GetDouble() >= 0.85;
+        return (tier, mechanical);
+    }
+
+    /// <summary>Shortens the answer, never the question: appended after the prompt, skipped for structured (JSON) stages.</summary>
+    public static string WithStyle(string prompt, string style) => style switch
+    {
+        "Terse" => prompt + "\n\nAnswer tersely: lead with the result, no preamble or recap. Keep code, commands and error text complete.",
+        "Detailed" => prompt + "\n\nExplain your reasoning and tradeoffs fully.",
+        _ => prompt
+    };
+
+    // Lossless tidy-ups always; the lossy log trim only in Token-max mode and only for long runs of lines.
+    static readonly Regex Ansi = new(@"\x1B\[[0-9;]*[A-Za-z]", RegexOptions.Compiled);
+    public static string Compact(string text, bool aggressive)
+    {
+        text = Ansi.Replace(text.Replace("\r\n", "\n"), "");
+        var lines = text.Split('\n').Select(l => l.TrimEnd()).ToList();
+        var output = new List<string>(lines.Count);
+        for (var i = 0; i < lines.Count; i++)
+        {
+            var run = 1;
+            while (i + run < lines.Count && lines[i + run] == lines[i] && lines[i].Length > 0) run++;
+            if (lines[i].Length == 0 && output.Count > 0 && output[^1].Length == 0 && output.Count > 1 && output[^2].Length == 0) continue;
+            output.Add(lines[i]);
+            if (run > 2) { output.Add($"[line repeated {run} times]"); i += run - 1; }
+            else if (run == 2) { output.Add(lines[i]); i++; }
+        }
+        if (aggressive && output.Count > 400)
+        {
+            // Keep the head, and the tail where the actual request usually ends. Mark exactly what was dropped.
+            var head = output.Take(120);
+            var tail = output.Skip(output.Count - 200);
+            output = [.. head, $"[{output.Count - 320} lines omitted to save tokens]", .. tail];
+        }
+        return string.Join('\n', output);
+    }
+}

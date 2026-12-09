@@ -118,8 +118,13 @@ public partial class MainWindow : Window
         var manual = Pick(Enum.GetValues<Agent>(), settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
+        var style = Pick(Smart.OutputStyles, settings.OutputStyle);
+        var jev = new CheckBox { Content = new TextBlock { Text = Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to OpenRouter)"
+            : "Let Jev judge task difficulty (set the OPENROUTER_API_KEY environment variable first)", TextWrapping = TextWrapping.Wrap }, IsChecked = settings.JevRouting,
+            ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
-            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency);
+            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+            new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev);
         var save = new Button { Content = setup ? "Finish setup" : "Save settings", Background = (Brush)FindResource("Mint"),
             Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) };
         save.Click += (_, _) =>
@@ -128,6 +133,7 @@ public partial class MainWindow : Window
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
+                OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel };
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;

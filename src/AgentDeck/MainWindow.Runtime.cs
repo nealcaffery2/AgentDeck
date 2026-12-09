@@ -154,9 +154,23 @@ public partial class MainWindow
                 ClaudeClient.Model.Value = ClaudeModel(agent);
                 context = AgentPrelude(agent) + context;
             }
-            else route = worktreeRun || planOnly
-                ? Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now)
-                : Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            else if (worktreeRun || planOnly)
+                route = Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now);
+            else
+            {
+                // Smart modes: judge the task first (Jev if enabled, local rules otherwise), then route and size the model to it.
+                SmartPlan? plan = null;
+                if (Smart.Active(settings))
+                {
+                    using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
+                    ComposerStatus.Text = plan.Describe();
+                    var localReady = !settings.LocalPaused && roster.Models.Any(m => m.Completion && images.Length == 0);
+                    delegated = delegated || (plan.Mechanical && plan.Tier != Tier.Heavy && localReady);
+                }
+                Smart.Current.Value = plan;
+                route = Coordinator.Route(settings, roster, usage, images.Length > 0, plan is null ? Coordinator.IsSimple(prompt) : plan.Tier == Tier.Light, delegated, DateTimeOffset.Now);
+            }
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
             if (planOnly)

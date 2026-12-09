@@ -14,7 +14,7 @@ internal sealed record Handoff(string Objective, string Acceptance, string? Exac
 internal static class Coordinator
 {
     public static readonly string[] Modes =
-        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "Quality-first", "Subscription-saving", "GPT only", "Claude only", "Manual assignment"];
+        ["Automatic balanced", "Favor GPT", "Favor Claude", "Local-first", "Quality-first", "Subscription-saving", "GPT only", "Claude only", "Manual assignment", Smart.SmartMode, Smart.TokenMax];
 
     public static (Agent Agent, LocalModel? Model) Route(Settings settings, Roster roster, IReadOnlyList<Assignment> usage,
         bool vision, bool simple, bool delegateLocally, DateTimeOffset now)
@@ -286,6 +286,16 @@ internal static class Coordinator
             if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
         }
         notify(new RunEvent(agent, stage));
+        if (Smart.Current.Value is { } smart)
+        {
+            prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);
+            if (schema is null && stage == "Response") prompt = Smart.WithStyle(prompt, smart.Style);
+            // Planning, handoff and review stages never use the smallest model; Response stages follow the task tier.
+            var floor = stage != "Response" && smart.Tier == Tier.Light;
+            if (floor) smart = Smart.Floor(smart);
+            if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
+            if (agent == Agent.Codex) CodexClient.Effort.Value = smart.CodexEffort;
+        }
         var partial = new StringBuilder();
         void Delta(string chunk)
         {
@@ -293,7 +303,8 @@ internal static class Coordinator
             notify(new RunEvent(agent, stage, TextSafety.Clean(partial.ToString())));
         }
 
-        var weight = IsSimple(prompt) ? 1 : 2;
+        var plan = Smart.Current.Value;
+        var weight = plan is null ? IsSimple(prompt) ? 1 : 2 : (int)plan.Tier + 1;
         var dispatched = false;
         try
         {
