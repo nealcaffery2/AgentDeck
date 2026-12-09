@@ -3,16 +3,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using AgentDeck;
 
 internal static class WorkspaceUiChecks
 {
-    public static void Run()
+    public static void Run(bool sendLocal)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckWorkspace(); }
+            try { CheckWorkspace(sendLocal); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -21,9 +22,9 @@ internal static class WorkspaceUiChecks
         if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure.Message}", failure);
     }
 
-    private static void CheckWorkspace()
+    private static void CheckWorkspace(bool sendLocal)
     {
-        var app = new App();
+        var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -71,10 +72,50 @@ internal static class WorkspaceUiChecks
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
+        if (sendLocal) CheckLocalComposer(folder);
         app.Shutdown();
     }
 
     // Chat bubbles align by author; Settings opens as an in-window panel and Escape closes it.
+    private static void CheckLocalComposer(string folder)
+    {
+        const string model = "qwen3.5:4b";
+        using var store = new DeckStore(Path.Combine(folder, "composer-live.db"));
+        store.Save("settings", new Settings(CodexPaused: true, Mode: "Local-first", LocalModel: model,
+            SetupComplete: true, AutoSkills: false, UpdateNotify: false));
+        store.Save("notify", new NotifySettings(Sounds: false, Flash: false));
+        var window = new MainWindow(store, folder);
+        typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, new Roster(false, false, [new LocalModel(model, ["completion"])]));
+        var prompt = (TextBox)window.FindName("Prompt");
+        var send = (Button)window.FindName("RunButton");
+        var status = (TextBlock)window.FindName("ExecutionStatus");
+        var composerStatus = (TextBlock)window.FindName("ComposerStatus");
+        var frame = new DispatcherFrame();
+        var deadline = DateTime.UtcNow.AddSeconds(90);
+        var check = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        check.Tick += (_, _) =>
+        {
+            if (status.Text is "Completed" or "Failed" or "Cancelled or timed out" ||
+                send.IsEnabled && composerStatus.Text.Length > 0 || DateTime.UtcNow >= deadline)
+                frame.Continue = false;
+        };
+        window.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            prompt.Text = "Reply with only the word MINT.";
+            send.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }));
+        check.Start();
+        Dispatcher.PushFrame(frame);
+        check.Stop();
+        var saved = store.Load<List<Entry>>("entries:general", []);
+        var result = saved.LastOrDefault();
+        Require(status.Text == "Completed" && result is { Model: "Ollama · qwen3.5:4b" } &&
+            result.Text.Contains("MINT", StringComparison.OrdinalIgnoreCase),
+            $"The desktop composer completes and saves a real local reply (status: {status.Text}, composer: {composerStatus.Text}, last entry: {result?.Author}, detail: {result?.Text})");
+        window.Close();
+    }
+
     private static void CheckAgentsAndModels(DeckStore store, string folder)
     {
         var pc = new Hardware(32, 12, "Test GPU");

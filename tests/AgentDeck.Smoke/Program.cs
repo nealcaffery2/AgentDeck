@@ -7,7 +7,7 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
-        WorkspaceUiChecks.Run();
+        WorkspaceUiChecks.Run(args.Contains("--composer-local"));
         LocalSkillChecks.Run();
         SmartChecks.Run();
         VaultChecks.Run();

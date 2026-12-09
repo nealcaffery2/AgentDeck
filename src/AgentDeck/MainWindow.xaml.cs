@@ -857,20 +857,26 @@ public partial class MainWindow : Window
     private FrameworkElement ReplyHeading(Entry entry)
     {
         var heading = new DockPanel { Margin = new Thickness(14, 0, 14, 6) };
+        UpdateReplyHeading(heading, entry);
+        return heading;
+    }
+
+    private void UpdateReplyHeading(DockPanel heading, Entry entry)
+    {
+        heading.Children.Clear();
+        var title = entry.Author;
         if (entry.Model is { Length: > 0 } model)
         {
             var icon = ModelIcons.Badge(model, 19);
             icon.Margin = new Thickness(0, 0, 6, 0);
             DockPanel.SetDock(icon, Dock.Left);
             heading.Children.Add(icon);
+            var modelName = ModelIcons.DisplayName(model);
+            if (!title.Contains(modelName, StringComparison.OrdinalIgnoreCase))
+                title += " · " + modelName;
         }
-        var title = entry.Author;
-        if (entry.Model is { Length: > 0 } identity && ModelIcons.DisplayName(identity) is { } modelName &&
-            !title.Contains(modelName, StringComparison.OrdinalIgnoreCase))
-            title += " · " + modelName;
         heading.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("Muted"), FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
-        return heading;
     }
 
     // "Trevor Rice · 8:32 AM", with the day added when it was not today.

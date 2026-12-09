@@ -349,7 +349,8 @@ public partial class MainWindow
             if (streaming is null) return;
             Type(streaming, item.Output);
             if (!item.Final) return;
-            if (liveRow is StackPanel row) row.Children[0] = ReplyHeading(entry);
+            if (liveRow is StackPanel row && row.Children[0] is DockPanel heading)
+                UpdateReplyHeading(heading, entry);
             entries.Add(Stamp(entry));
             if (agent is not null) Remember(agent, item.Output);
             Learn(item.Output);
