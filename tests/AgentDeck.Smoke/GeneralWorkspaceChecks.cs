@@ -73,6 +73,14 @@ internal static class GeneralWorkspaceChecks
 
     public static async Task UiAsync(string folder)
     {
+        using (var legacyStore = new DeckStore(Path.Combine(folder, "legacy-routines.db")))
+        {
+            legacyStore.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true));
+            legacyStore.Save("routines", new List<Routine> { new("legacy", "smart", "Old routine", "Inspect project files", 60, false, true) });
+            var legacyWindow = new MainWindow(legacyStore, folder);
+            Check(legacyWindow.routines.Single() is { On: false, ProjectId: null }, "Legacy schedules without project ownership pause instead of silently using the currently open project");
+            legacyWindow.Close();
+        }
         using var store = new DeckStore(Path.Combine(folder, "general-workspace.db"));
         store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true, AutoSkills: false));
         var window = new MainWindow(store, folder);

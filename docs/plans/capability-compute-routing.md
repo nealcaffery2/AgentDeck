@@ -57,3 +57,10 @@ Additional approval findings:
 - MCP approvals show the active task, project, tool and full arguments and allow a one-time decision. Unknown forms and credential elicitation are declined. Read-only tool hints are distinguished from mutating routine operations.
 - The native approval dialog was inspected through the computer-use API and brought forward. It remained pending an actual user selection. The agent did not click the permission button.
 - The final focused routing/protocol checks passed after the approval-protocol changes. The full regression had 336 passing checks; the separate live local-model run had 337. Neither count represents a successful interactive Codex routine save while its approval remains pending.
+
+
+Final preview checkpoint:
+
+- 341 checks passed in the final full regression, including the legacy schedule-ownership migration guard. The focused routing/protocol run passed 53 checks; the separate live local-model routine run had passed earlier.
+- The authorized Codex interactive fixture reached a correctly scoped native approval dialog with the exact routine arguments. The window was inspected and raised. No selection was made before its ten-minute deadline, so the check timed out without a saved Codex fixture routine. Its end-to-end result remains unverified; no permission button was automated.
+- Preview 0.5.1 pauses legacy routines with unknown project ownership. The editor now exposes the project explicitly. No schedule is silently assigned to the currently open chat during migration.

@@ -22,8 +22,13 @@ public partial class MainWindow
         routines = store.Load<List<Routine>>("routines", []).Select(r =>
         {
             if (r.LastStatus == "Running") r = r with { LastStatus = "Interrupted during a previous session" };
-            try { return r.ProjectId is null ? r with { ProjectId = project?.Id, NextRun = r.Next(DateTimeOffset.Now) } : r; }
-            catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { return r with { On = false, RunOnce = false, ProjectId = project?.Id, LastStatus = "Schedule needs repair" }; }
+            try
+            {
+                var next = r.Next(DateTimeOffset.Now);
+                return r.ProjectId is null ? r with { On = false, RunOnce = false, LastStatus = "Choose a project before enabling", NextRun = next }
+                    : r with { NextRun = r.NextRun ?? next };
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { return r with { On = false, RunOnce = false, LastStatus = "Schedule needs repair" }; }
         }).ToList();
         store.Save("routines", routines);
         routineClock.Tick += (_, _) => RunDueRoutine();
@@ -271,6 +276,7 @@ public partial class MainWindow
         var prompt = Input(existing?.Prompt ?? "", "What the agent should do");
         prompt.MinHeight = 110; prompt.MaxHeight = 240; prompt.AcceptsReturn = true; prompt.TextWrapping = TextWrapping.Wrap; prompt.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         var runner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).ToArray(), SelectedItem = agent?.Name ?? SmartRouting };
+        var owner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = projects, DisplayMemberPath = "Name", SelectedItem = projects.FirstOrDefault(p => p.Id == existing?.ProjectId) ?? project };
         var daily = new CheckBox { Content = new TextBlock { Text = "Run at a local time instead of an interval", TextWrapping = TextWrapping.Wrap }, IsChecked = existing?.Time is not null, Margin = new Thickness(0, 10, 0, 0) };
         var minutes = Input((existing?.EveryMinutes > 0 ? existing.EveryMinutes : 60).ToString(), "Interval in minutes");
         var time = Input(existing?.Time ?? "09:00", "Local time HH:mm");
@@ -287,13 +293,13 @@ public partial class MainWindow
                 var interval = daily.IsChecked == true ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
                 var selectedDays = days.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(d => Enum.TryParse<DayOfWeek>(d, true, out var day) && Enum.IsDefined(day) ? day : throw new InvalidOperationException("Use full weekday names, separated by commas.")).Distinct().ToArray();
                 var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, weekdays.IsChecked == true, existing?.On ?? true,
-                    existing?.LastRun, existing?.ProjectId ?? project?.Id, zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult);
+                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult);
                 routine = routine with { NextRun = routine.Next(DateTimeOffset.Now) };
                 SaveRoutine(routine); CloseSettings(this, new RoutedEventArgs()); RefreshOverview();
             }
             catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { error.Text = ShortError(ex); }
         };
-        Section(body, "Task", Label("Name"), title, Label("What to do each time"), prompt, Label("Agent"), runner);
+        Section(body, "Task", Label("Name"), title, Label("What to do each time"), prompt, Label("Project"), owner, Label("Agent"), runner);
         Section(body, "Schedule", daily, Label("Interval in minutes"), minutes, Label("Local time (HH:mm)"), time, Label("Time zone"), zone, Label("Days (blank means every day)"), days, weekdays,
             Label("Bound to this project. Runs while AgentDeck is open; your chat draft is preserved. Browser and terminal actions may need your approval."));
         body.Children.Add(save); body.Children.Add(error);
