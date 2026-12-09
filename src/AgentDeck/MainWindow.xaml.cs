@@ -150,10 +150,10 @@ public partial class MainWindow : Window
         var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 12), ToolTip = "Shown above every message you send, in personal and team projects." };
         var theme = new ComboBox { ItemsSource = Appearance.Themes, SelectedItem = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck",
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
-        var userBubble = new TextBox { Text = settings.UserBubble, Margin = new Thickness(0, 4, 0, 12), ToolTip = "A color like #2F6FEB. Leave empty for the default blue." };
-        var agentBubble = new TextBox { Text = settings.AgentBubble, Margin = new Thickness(0, 4, 0, 12), ToolTip = "A color like #3A3F45. Leave empty to follow the theme." };
+        var userBubble = new ColorChoice(settings.UserBubble, Appearance.DefaultUserBubble, "Default blue");
+        var agentBubble = new ColorChoice(settings.AgentBubble, "#2A2A2C", "Follow theme");
         Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (AgentDeck, Codex, Claude)" }, theme,
-            new TextBlock { Text = "My message color (hex)" }, userBubble, new TextBlock { Text = "Agent message color (hex)" }, agentBubble,
+            new TextBlock { Text = "My message color" }, userBubble, new TextBlock { Text = "Agent message color" }, agentBubble,
             new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         Section(body, "Notifications", NotifySettingsUi(out var readNotify));
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
@@ -922,15 +922,7 @@ public partial class MainWindow : Window
     {
         var current = entry;
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        Button Tool(string path, string tip, Action act, bool active = false)
-        {
-            var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse(path), Width = 16, Height = 16, Stretch = Stretch.Uniform, StrokeThickness = 1.6,
-                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Stroke = (Brush)FindResource(active ? "Mint" : "Muted") };
-            var button = new Button { Content = icon, Style = (Style)FindResource("QuietButton"), ToolTip = tip, Padding = new Thickness(6), MinWidth = 28, MinHeight = 28, Margin = new Thickness(0, 0, 2, 0) };
-            System.Windows.Automation.AutomationProperties.SetName(button, tip);
-            button.Click += (_, _) => act();
-            return button;
-        }
+        Button Tool(string path, string tip, Action act, bool active = false) => ActionButton(path, tip, act, active);
         string Text() => content.Text.Length > 0 ? content.Text : current.Text;
         bar.Children.Add(Tool("M4,12 A8,8 0 0 1 18,6 M18,2 V6 H14 M20,12 A8,8 0 0 1 6,18 M6,22 V18 H10", "Run this prompt again", () =>
         {

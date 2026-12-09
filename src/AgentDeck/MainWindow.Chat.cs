@@ -36,24 +36,28 @@ public partial class MainWindow
         activityLine = null;
     }
 
+    // One look for every action under a message: same stroke icon, size, spacing and theme color.
+    internal Button ActionButton(string path, string tip, Action act, bool active = false)
+    {
+        var icon = new System.Windows.Shapes.Path { Data = Geometry.Parse(path), Width = 14, Height = 14, Stretch = Stretch.Uniform, StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Stroke = (Brush)FindResource(active ? "Mint" : "Text"), Opacity = active ? 1 : 0.7 };
+        var button = new Button { Content = icon, Style = (Style)FindResource("QuietButton"), ToolTip = tip, Padding = new Thickness(0), Width = 28, Height = 28, MinWidth = 28, MinHeight = 28,
+            Margin = new Thickness(0, 0, 2, 0), HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetName(button, tip);
+        button.Click += (_, _) => act();
+        return button;
+    }
+
     // Copy and reply under each message; faint until the pointer is over the message.
     private FrameworkElement MessageActions(Entry entry)
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        Button Icon(string glyph, string name, Action act)
-        {
-            var b = new Button { Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), MinHeight = 28, ToolTip = name,
-                Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 13 } };
-            System.Windows.Automation.AutomationProperties.SetName(b, name);
-            b.Click += (_, _) => act();
-            return b;
-        }
-        bar.Children.Add(Icon("", "Copy", () =>
+        bar.Children.Add(ActionButton("M9,9 H20 V20 H9 Z M5,15 V4 H15", "Copy", () =>
         {
             Clipboard.SetText(TextSafety.Answer(entry.Text));
             ComposerStatus.Text = "Copied.";
         }));
-        bar.Children.Add(Icon("", "Reply", () => ReplyTo(entry)));
+        bar.Children.Add(ActionButton("M9,14 L4,9 L9,4 M4,9 H14 A6,6 0 0 1 14,21 H11", "Reply", () => ReplyTo(entry)));
         return bar;
     }
 
