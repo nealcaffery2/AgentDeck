@@ -122,9 +122,19 @@
                   <TextBlock Text="Describe a task, or drop files anywhere…" Foreground="{DynamicResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><MultiDataTrigger><MultiDataTrigger.Conditions><Condition Binding="{Binding Text, ElementName=Prompt}" Value=""/><Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Prompt}" Value="False"/></MultiDataTrigger.Conditions><Setter Property="Visibility" Value="Visible"/></MultiDataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>
                 </Grid>
               </DockPanel>
+              <DockPanel Margin="4,4,2,0">
+                <Button x:Name="UsageRing" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ToggleUsage" Padding="6" MinWidth="30" MinHeight="30" Margin="0" AutomationProperties.Name="Usage limits" ToolTip="Usage limits">
+                  <Grid Width="18" Height="18"><Ellipse Stroke="{DynamicResource Line}" StrokeThickness="2.5" Margin="1.25"/><Path x:Name="UsageArc" Stroke="{DynamicResource Mint}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/></Grid>
+                </Button>
+                <StackPanel Orientation="Horizontal">
+                  <Button x:Name="AgentChip" Style="{StaticResource QuietButton}" Click="PickAgent" Padding="8,3" MinHeight="28" Margin="0,0,2,0" Foreground="{DynamicResource Text}" AutomationProperties.Name="Agent" ToolTip="Smart routing picks the best model per task. Pick an agent to use its own models."/>
+                  <Button x:Name="ModeChip" Style="{StaticResource QuietButton}" Click="PickMode" Padding="8,3" MinHeight="28" Margin="0,0,2,0" Foreground="{DynamicResource Muted}" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only. Plan: a task plan to approve. Build: workers edit a worktree. Full: edits kept if validation passes."/>
+                  <Button x:Name="MoreChip" Content="···" Style="{StaticResource QuietButton}" Click="MoreOptions" Padding="8,3" MinHeight="28" Margin="0" Foreground="{DynamicResource Muted}" AutomationProperties.Name="More options" ToolTip="Delegate to Ollama, paste image, compare images"/>
+                </StackPanel>
+              </DockPanel>
             </StackPanel>
           </Border>
-          <WrapPanel Margin="16,8,16,0" ItemHeight="36">
+          <WrapPanel x:Name="LegacyControls" Visibility="Collapsed" Margin="16,8,16,0" ItemHeight="36">
             <TextBlock Text="Agent" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox x:Name="AgentPick" Style="{StaticResource DeckComboBox}" Width="140" FontSize="12" Margin="0,0,16,0" SelectionChanged="AgentPicked" ToolTip="Smart routing picks the best model per task. Pick an agent to use its own models." AutomationProperties.Name="Agent"/>
             <TextBlock Text="Mode" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>

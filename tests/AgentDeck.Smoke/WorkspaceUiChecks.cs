@@ -215,6 +215,21 @@ internal static class WorkspaceUiChecks
         Require(((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Canvas"]).Color != before && ((System.Windows.Media.SolidColorBrush)Application.Current.Resources["Mint"]).Color.ToString() == "#FFD97757", "Claude theme repaints the window colors live");
         Appearance.Apply(window, "AgentDeck", null);
         Require(Appearance.Parse("#2F6FEB") is not null && Appearance.Parse("nonsense") is null && Appearance.ReadableOn(System.Windows.Media.Colors.White) == System.Windows.Media.Brushes.Black, "Bubble colors parse and pick readable text");
+        // Composer chips and usage ring replace the big dropdown row; commands agents run show as collapsible rows.
+        var agentChip = (Button)window.FindName("AgentChip");
+        Require(((TextBlock)((StackPanel)agentChip.Content).Children[0]).Text == "Smart routing" && ((Button)window.FindName("ModeChip")).Content is StackPanel
+            && ((FrameworkElement)window.FindName("LegacyControls")).Visibility == Visibility.Collapsed, "Composer shows agent and mode as compact chips instead of dropdown boxes");
+        window.UpdateRing(50);
+        Require(((FrameworkElement)window.FindName("UsageArc")).Visibility == Visibility.Visible && ((FrameworkElement)window.FindName("UsageRing")).ToolTip is string ring && ring.Contains("50%"), "Usage ring in the composer shows the tightest limit");
+        var conversation = (StackPanel)window.FindName("Conversation");
+        var rowsBefore = conversation.Children.Count;
+        window.ShowActivity(new ActivityItem("c1", "git log -4 --oneline", null, null, false));
+        window.ShowActivity(new ActivityItem("c1", "git log -4 --oneline", "abc123 fix", 0, true));
+        var activity = (StackPanel)conversation.Children[^1];
+        var title = (DockPanel)activity.Children[0];
+        var output = (TextBox)((StackPanel)((Border)activity.Children[1]).Child).Children[1];
+        Require(conversation.Children.Count == rowsBefore + 1 && title.Children.OfType<TextBlock>().First().Text == "Ran git log -4 --oneline" && ((Border)activity.Children[1]).Visibility == Visibility.Collapsed
+            && output.Text.Contains("$ git log -4 --oneline") && output.Text.Contains("abc123 fix"), "Command activity is one collapsed row that opens to the shell output");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];

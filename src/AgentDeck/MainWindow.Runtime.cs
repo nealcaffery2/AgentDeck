@@ -217,6 +217,7 @@ public partial class MainWindow
         SetBusy(true);
         TextBox? streaming = null;
         var status = "Completed";
+        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => ShowActivity(item));
         try
         {
             UpdateRun(run);
@@ -282,7 +283,7 @@ public partial class MainWindow
                 if (!item.Final)
                 {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
-                    Motion.Enter(Conversation.Children[^1]);
+                    Motion.Enter(liveRow = Conversation.Children[^1]);
                 }
                 return;
             }
@@ -293,6 +294,7 @@ public partial class MainWindow
             if (agent is not null) Remember(agent, item.Output);
             SaveEntries(run.Project);
             streaming = null;
+            liveRow = null;
         }
     }
 
@@ -486,6 +488,8 @@ public partial class MainWindow
         ResumeButton.IsEnabled = !busy;
         thinkingClock?.Stop();
         ThinkingRow.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        SetShimmer(busy);
+        if (busy) activities.Clear();
         if (!busy)
             return;
         var start = DateTime.Now;

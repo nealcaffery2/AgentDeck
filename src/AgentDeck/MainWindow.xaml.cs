@@ -33,6 +33,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         InitWorkspace();
         StartTeam();
+        InitComposer();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";

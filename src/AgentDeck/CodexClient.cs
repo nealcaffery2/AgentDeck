@@ -125,8 +125,15 @@ internal sealed class CodexClient : IDisposable
                         delta(chunk);
                     }
                     break;
+                case "item/started":
+                    if (p.Get("item") is { } begun && begun.Str("type") == "commandExecution")
+                        ActivityFeed.Current.Value?.Invoke(new ActivityItem(begun.Str("id") ?? "", TextSafety.Clean(begun.Str("command") ?? ""), null, null, false));
+                    break;
                 case "item/completed":
                     var item = p.Get("item");
+                    if (item.Str("type") == "commandExecution")
+                        ActivityFeed.Current.Value?.Invoke(new ActivityItem(item.Str("id") ?? "", TextSafety.Clean(item.Str("command") ?? ""),
+                            TextSafety.Clean((item.Str("aggregatedOutput") ?? "")[..Math.Min((item.Str("aggregatedOutput") ?? "").Length, 6000)]), item.Int("exitCode"), true));
                     if (item.Str("type") == "agentMessage" && item.Str("text") is string answer)
                         finalMessages.Add(answer);
                     break;
