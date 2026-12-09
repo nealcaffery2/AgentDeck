@@ -62,6 +62,17 @@ internal static class BrowserControlChecks
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
 
+        // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.
+        var repo = Path.Combine(Path.GetTempPath(), "deck-upd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(repo, "src", "AgentDeck"));
+        File.WriteAllText(Path.Combine(repo, "src", "AgentDeck", "AgentDeck.csproj"), "");
+        var oldExe = Path.Combine(repo, "artifacts", "desktop", "0.3.0", "AgentDeck.exe");
+        var newExe = Path.Combine(repo, "artifacts", "desktop", "0.4.0", "AgentDeck.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(oldExe)!); Directory.CreateDirectory(Path.GetDirectoryName(newExe)!);
+        File.WriteAllText(oldExe, "a"); File.WriteAllText(newExe, "b");
+        File.SetLastWriteTimeUtc(oldExe, DateTime.UtcNow.AddHours(-2)); File.SetLastWriteTimeUtc(newExe, DateTime.UtcNow);
+        Require(UpdateCheck.Newer(oldExe, null) == newExe && UpdateCheck.Newer(newExe, null) is null && UpdateCheck.Newer(oldExe, Path.Combine(repo, "missing")) is null, "Update check offers only a clearly newer build from the source folder");
+
         // Codex and Claude Code detection reads state folders without starting anything.
         var found = ExternalCli.Scan();
         Console.WriteLine("SCAN: " + string.Join(" | ", found.Select(f => f.Status)));

@@ -10,7 +10,7 @@ internal sealed record Entry(string Author, string Text, Attachment[] Attachment
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false,
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
-    string UserName = "Trevor Rice", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "");
+    string UserName = "Trevor Rice", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "");
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

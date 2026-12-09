@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         InitWorkspace();
         StartTeam();
         InitComposer();
+        StartUpdateWatch();
         InitializeRuntime();
         RunMode.ItemsSource = RunModes;
         RunMode.SelectedItem = RunModes.Contains(settings.PermissionMode) ? settings.PermissionMode : "Ask";
@@ -143,6 +144,19 @@ public partial class MainWindow : Window
         Section(body, "Routing", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
             new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
             new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills);
+        var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify };
+        var updateFolder = new TextBox { Text = settings.UpdateFolder, Margin = new Thickness(0, 4, 0, 8), ToolTip = "The AgentDeck source folder to look in. Empty finds it automatically from this app's own folder." };
+        var updateStatus = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8),
+            Text = $"Running AgentDeck {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}." };
+        var checkNow = new Button { Content = "Check now", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        checkNow.Click += (_, _) =>
+        {
+            settings = settings with { UpdateFolder = updateFolder.Text.Trim() };
+            updateStatus.Text = CheckForUpdate(true) is { } newer ? $"Newer build found: {newer}" : "You are on the newest build this PC has.";
+        };
+        restartNow.Click += (_, _) => Relaunch(pendingUpdate ?? RunningExe);
+        Section(body, "Updates", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
         // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
         var vaultList = new StackPanel();
         var vaultLabel = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
@@ -239,6 +253,7 @@ public partial class MainWindow : Window
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
+                UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
@@ -248,6 +263,7 @@ public partial class MainWindow : Window
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             ApplyAppearance();
             RenderAll();
+            CheckForUpdate(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };
