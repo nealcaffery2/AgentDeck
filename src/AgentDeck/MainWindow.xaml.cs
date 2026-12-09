@@ -86,7 +86,7 @@ public partial class MainWindow : Window
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    private void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
+    internal void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 330);
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {

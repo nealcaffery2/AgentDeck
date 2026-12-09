@@ -323,10 +323,13 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
+    internal WebView2? BrowserWeb { get; private set; }
+
     private FrameworkElement BrowserView()
     {
         var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
         var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
+        BrowserWeb = web;
         Button Nav(string glyph, string name, Action act)
         {
             var b = new Button { Style = (Style)FindResource("RoundIcon"), Width = 30, Height = 30, ToolTip = name, Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };

@@ -190,6 +190,16 @@ internal static class WorkspaceUiChecks
         // command output, so it checks that a shell session starts; the typed-command path was checked in the running app.
         window.RunTerminal("Write-Output ('agent' + 'deck')");
         Require(window.TerminalText.Contains("PowerShell in"), "Terminal tab starts a pseudo-console shell session");
+        // Built-in browser: leaving the tab, hiding the workspace or switching tools must never throw the browser (and its page) away.
+        // A console test host cannot start WebView2 (no shown window), so this checks the control is created once and kept.
+        window.ShowTool("Browser", false);
+        var web = window.BrowserWeb;
+        Require(web is not null, "Browser tab creates its WebView2 control on first open");
+        window.ShowTool("Files", false);
+        window.ToggleMonitor(window, new RoutedEventArgs());
+        window.ToggleMonitor(window, new RoutedEventArgs());
+        window.ShowTool("Browser", false);
+        Require(ReferenceEquals(window.BrowserWeb, web) && web!.Visibility == Visibility.Visible, "Browser control is kept across tab switches and hiding the workspace");
         window.ShowTool("Activity", false);
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         var toolbar = (StackPanel)((StackPanel)rows[1]).Children[2];
