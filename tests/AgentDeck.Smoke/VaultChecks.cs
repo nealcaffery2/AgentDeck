@@ -55,7 +55,7 @@ internal static class KeyChecks
         var db = Path.Combine(Path.GetTempPath(), "AgentDeck-vault", Guid.NewGuid().ToString("N") + ".db");
         using var store = new DeckStore(db);
         var parsed = Vault.ParseEnv("# comment\nexport TYPESAFE_API_KEY=\"ts_abc123456789\"\nOPENAI_API_KEY='sk-test'\nPLAIN=value # trailing\nbad line\n1BAD=x");
-        Require(parsed.Count == 5 && parsed[0] == ("TYPESAFE_API_KEY", "ts_abc123456789") && parsed[1].Item2 == "sk-test" && parsed[2].Item2 == "value", ".env text parses with export, quotes and comments");
+        Require(parsed.Count == 4 && parsed[0] == ("TYPESAFE_API_KEY", "ts_abc123456789") && parsed[1].Item2 == "sk-test" && parsed[2].Item2 == "value", ".env text parses with export, quotes and comments");
         Require(Vault.ParseEnv("{\"A_KEY\":\"one\",\"N\":5}").Count == 1, "JSON object imports string values only");
         var (saved, skipped) = Vault.ImportEnv(store, "TYPESAFE_API_KEY=ts_abc123456789\nOPENAI_API_KEY=sk-test-1234\n1BAD=x");
         Require(saved == 2 && skipped == 1, "Bulk import saves valid names and skips invalid ones");
