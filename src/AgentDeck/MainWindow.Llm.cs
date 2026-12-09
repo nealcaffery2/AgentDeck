@@ -1,0 +1,96 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+// LLM switches: turn any model off, and take Codex or Claude out of routing once its plan usage passes a threshold.
+public partial class MainWindow
+{
+    internal double? CodexUsedPercent => codexUsage?.Windows.Max(x => x.UsedPercent);
+    internal double? ClaudeUsedPercent => ClaudeClient.Limits.Values.Max(x => x.UsedPercent);
+
+    // Settings as routing should see them: switched-off and over-threshold providers count as paused.
+    internal Settings Effective()
+    {
+        var limit = settings.SwitchAtPercent;
+        var codexOver = limit < 100 && CodexUsedPercent >= limit;
+        var claudeOver = limit < 100 && ClaudeUsedPercent >= limit;
+        return settings with { CodexPaused = settings.CodexPaused || codexOver, ClaudePaused = settings.ClaudePaused || claudeOver };
+    }
+
+    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Name) != true).ToArray() };
+
+    internal string? SwitchNotice()
+    {
+        var limit = settings.SwitchAtPercent;
+        if (limit >= 100) return null;
+        var over = new List<string>();
+        if (!settings.CodexPaused && CodexUsedPercent is double c && c >= limit) over.Add($"Codex {c:0}%");
+        if (!settings.ClaudePaused && ClaudeUsedPercent is double l && l >= limit) over.Add($"Claude {l:0}%");
+        return over.Count == 0 ? null : $"Auto-switched away from {string.Join(" and ", over)} (limit {limit}%).";
+    }
+
+    private FrameworkElement[] LlmSettings(out Func<Settings, Settings> apply)
+    {
+        var label = new TextBlock { Margin = new Thickness(0, 10, 0, 4), TextWrapping = TextWrapping.Wrap };
+        var slider = new Slider { Minimum = 50, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true, Value = Math.Clamp(settings.SwitchAtPercent, 50, 100),
+            AutoToolTipPlacement = AutoToolTipPlacement.TopLeft };
+        System.Windows.Automation.AutomationProperties.SetName(slider, "Switch away when plan usage reaches this percent");
+        void Show() => label.Text = slider.Value >= 100 ? "Auto-switch: off (use a model until its limit)" : $"Auto-switch away from Codex or Claude at {slider.Value:0}% plan usage";
+        slider.ValueChanged += (_, _) => Show();
+        Show();
+        var now = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
+            Text = $"Now: Codex {(CodexUsedPercent is double c ? $"{c:0}%" : "not read")} · Claude {(ClaudeUsedPercent is double l ? $"{l:0}%" : "not read")}" };
+        var local = new StackPanel();
+        foreach (var model in roster.Models.Where(m => m.Completion))
+            local.Children.Add(new CheckBox { Content = model.Name, Tag = model.Name, IsChecked = settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
+        if (local.Children.Count == 0)
+            local.Children.Add(new TextBlock { Text = "Start Ollama and refresh health to list local models.", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+        apply = s => s with
+        {
+            SwitchAtPercent = (int)slider.Value,
+            OffModels = local.Children.OfType<CheckBox>().Where(c => c.IsChecked != true).Select(c => (string)c.Tag).ToArray(),
+        };
+        return [label, slider, now, new TextBlock { Text = "Local models in use", Margin = new Thickness(0, 6, 0, 4) }, local];
+    }
+
+    // Composer picker: smart routing, your agents, or any single model.
+    internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => "Ollama · " + m.Name)).ToArray();
+
+    private void NewTeam(object sender, RoutedEventArgs e)
+    {
+        SettingsTitle.Text = "New team";
+        var body = SettingsBody;
+        body.Children.Clear();
+        ComboBox Pick(string[] items, string selected) => new() { ItemsSource = items, SelectedItem = selected, Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 4) };
+        TextBlock Hint(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+        var choices = ModelChoices();
+        var local = EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.Name).ToArray();
+        var planner = Pick(choices, choices.Contains("Claude Opus") ? "Claude Opus" : choices[0]);
+        var worker = Pick(local.Prepend("None").ToArray(), local.FirstOrDefault(m => m.StartsWith("qwen")) ?? local.FirstOrDefault() ?? "None");
+        Section(body, "Roles",
+            new TextBlock { Text = "Planner / orchestrator" }, planner,
+            Hint("Breaks the work down, decides the design, reviews. Never writes the code itself. Few tokens, so a strong model pays off here."),
+            new TextBlock { Text = "Worker" }, worker,
+            Hint("Writes the code from fully specified tasks. Workers use most of the tokens, so a local model saves the most."));
+        var save = new Button { Content = "Use this team", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
+        save.Click += (_, _) =>
+        {
+            var w = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem;
+            var name = w is null ? $"Team · {planner.SelectedItem}" : $"Team · {((string)planner.SelectedItem).Replace("Ollama · ", "")} + {w}";
+            var team = agentProfiles.FirstOrDefault(a => a.Name == name) ?? new AgentProfile(Guid.NewGuid().ToString("N")[..12], name, (string)planner.SelectedItem, w,
+                "Planner/worker team: the planner decomposes and reviews, the worker implements.");
+            if (!agentProfiles.Contains(team)) agentProfiles.Add(team);
+            store.Save("agents", agentProfiles);
+            RefreshAgents(team.Name);
+            CloseSettings(this, new RoutedEventArgs());
+        };
+        body.Children.Add(save);
+        SettingsPanel.Visibility = Visibility.Visible;
+        Motion.SlideIn(SettingsPanel);
+        planner.Focus();
+    }
+}

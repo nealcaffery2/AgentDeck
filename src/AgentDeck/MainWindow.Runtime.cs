@@ -76,6 +76,7 @@ public partial class MainWindow
                 (resident is null ? "" : $"\n{resident}");
         localModelCount = models.Length;
         RenderUsage();
+        RefreshAgents();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
@@ -155,8 +156,9 @@ public partial class MainWindow
                 context = AgentPrelude(agent) + context;
             }
             else route = worktreeRun || planOnly
-                ? Coordinator.RouteWorktree(settings, roster, usage, images.Length > 0, DateTimeOffset.Now)
-                : Coordinator.Route(settings, roster, usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+                ? Coordinator.RouteWorktree(Effective(), EffectiveRoster(), usage, images.Length > 0, DateTimeOffset.Now)
+                : Coordinator.Route(Effective(), EffectiveRoster(), usage, images.Length > 0, Coordinator.IsSimple(prompt), delegated, DateTimeOffset.Now);
+            if (SwitchNotice() is { } notice) Log(notice);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
             if (planOnly)

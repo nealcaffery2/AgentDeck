@@ -111,7 +111,8 @@ public partial class MainWindow : Window
             ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
         var browser = new CheckBox { Content = new TextBlock { Text = "Let agents use my Chrome (Chrome asks before each connection)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
-        Section(body, "Models", codex, claude, credits, local, browser);
+        var llm = LlmSettings(out var applyLlm);
+        Section(body, "LLMs", [codex, claude, credits, local, browser, .. llm]);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
@@ -140,6 +141,7 @@ public partial class MainWindow : Window
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
+            settings = applyLlm(settings);
             store.Save("settings", settings);
             BrowserTool.Enabled = settings.BrowserAccess;
             CloseSettings(this, new RoutedEventArgs());

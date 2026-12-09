@@ -19,13 +19,15 @@ public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
     private static readonly string[] Thinkers = ["Claude Opus", "Claude Sonnet", "Claude", "Codex"];
+    private static readonly string[] ExtraThinkers = [];
     private List<AgentProfile> agentProfiles = [];
 
     [GeneratedRegex(@"```memory[^\n]*\n([\s\S]*?)```")]
     private static partial Regex MemoryBlocks();
 
     private string AgentFolder(AgentProfile agent) => System.IO.Path.Combine(data, "agents", agent.Id);
-    internal AgentProfile? ActiveAgent => agentProfiles.FirstOrDefault(a => a.Name == AgentPick.SelectedItem as string);
+    internal AgentProfile? ActiveAgent => AgentPick.SelectedItem as string is not { } pick || pick == SmartRouting ? null
+        : agentProfiles.FirstOrDefault(a => a.Name == pick) ?? (ModelChoices().Contains(pick) ? new AgentProfile("model", pick.Replace("Ollama · ", ""), pick) : null);
 
     private void LoadAgents()
     {
@@ -36,7 +38,7 @@ public partial class MainWindow
     private void RefreshAgents(string? select = null)
     {
         select ??= AgentPick.SelectedItem as string;
-        var names = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).ToArray();
+        var names = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).Concat(ModelChoices()).Distinct().ToArray();
         AgentPick.ItemsSource = names;
         AgentPick.SelectedItem = names.Contains(select) ? select : SmartRouting;
         AgentProfiles.Children.Clear();
@@ -53,7 +55,7 @@ public partial class MainWindow
         store.Save("active-agent", name);
         foreach (var row in AgentProfiles.Children.OfType<Button>())
             row.Background = (Brush)FindResource((string)row.Tag == name ? "Control" : "Panel");
-        ComposerStatus.Text = ActiveAgent is { } agent ? $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
+        ComposerStatus.Text = ActiveAgent is { } agent ? agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
     }
 
     private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
@@ -256,6 +258,8 @@ public partial class MainWindow
     // Manual routing: the agent's own stack replaces the smart router for this run.
     internal (Agent Agent, LocalModel? Model) AgentRoute(AgentProfile agent, bool worktree, ref bool delegated)
     {
+        var settings = Effective();
+        var roster = EffectiveRoster();
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => m.Name == name)
             ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         var worker = agent.Worker is null ? null : Local(agent.Worker);
@@ -268,7 +272,7 @@ public partial class MainWindow
         var senior = agent.Thinker == "Codex" ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
-            throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused. Unpause it and confirm usage credits are off in Settings.");
+            throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, LLMs.");
         worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => m.Name == settings.LocalModel) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
         if ((delegated || worktree) && worker is null)
             throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");

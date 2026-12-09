@@ -124,7 +124,8 @@
           </Border>
           <WrapPanel Margin="16,8,16,0" ItemHeight="30">
             <TextBlock Text="Agent" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <ComboBox x:Name="AgentPick" Style="{StaticResource DeckComboBox}" Width="140" FontSize="12" Margin="0,0,16,0" SelectionChanged="AgentPicked" ToolTip="Smart routing picks the best model per task. Pick an agent to use its own models." AutomationProperties.Name="Agent"/>
+            <ComboBox x:Name="AgentPick" Style="{StaticResource DeckComboBox}" Width="170" FontSize="12" Margin="0,0,16,0" SelectionChanged="AgentPicked" ToolTip="Smart routing picks the best model per task. Pick an agent to use its own models." AutomationProperties.Name="Agent"/>
+            <Button Style="{StaticResource RoundIcon}" Width="28" Height="28" Margin="-10,0,16,0" Click="NewTeam" ToolTip="New team: pick a planner/orchestrator and a worker" AutomationProperties.Name="New team"><Path Data="M 6,0 L 6,12 M 0,6 L 12,6" Stroke="{StaticResource Text}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
             <TextBlock Text="Mode" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
             <ComboBox Style="{StaticResource DeckComboBox}" x:Name="RunMode" Width="104" FontSize="12" Margin="0" SelectionChanged="RunModeChanged" AutomationProperties.Name="Permission mode" ToolTip="Ask: answers only, nothing is edited. Plan: an eligible agent writes a task plan for you to approve. Build: local workers edit a new Git worktree and you review the diff. Full: Build without the approval prompt, and changes are kept automatically when validation passes. Orchestrate: plan and review text objectives."/>
             <TextBlock x:Name="RunModeHint" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="10,0,16,0"/>

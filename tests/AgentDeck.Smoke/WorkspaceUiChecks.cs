@@ -104,7 +104,7 @@ internal static class WorkspaceUiChecks
         typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Roster(true, true, [new LocalModel("qwen3.5:9b", ["completion", "tools"])]));
         var rows = ((StackPanel)window.FindName("AgentProfiles")).Children.OfType<Button>().ToArray();
-        Require(rows.Length == 1 && window.ActiveAgent == felix && ((ComboBox)window.FindName("AgentPick")).Items.Count == 2,
+        Require(rows.Length == 1 && window.ActiveAgent == felix && ((ComboBox)window.FindName("AgentPick")).Items.Cast<string>().Take(3).SequenceEqual(new[] { MainWindow.SmartRouting, "Felix", "Claude Opus" }),
             "Agents list shows Felix with an avatar row, and the composer picker offers smart routing or Felix");
         var delegated = false;
         var route = window.AgentRoute(felix, false, ref delegated);
@@ -126,6 +126,20 @@ internal static class WorkspaceUiChecks
             "MAIN.md reaches every run; agents read their attached library files and extra notes in their folder");
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
+        var picker = (ComboBox)window.FindName("AgentPick");
+        typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, new Settings(ClaudePaused: false, ClaudeCreditsOff: true, SetupComplete: true, SwitchAtPercent: 80));
+        ClaudeClient.Limits["test"] = new LimitWindow("5h", 85, null);
+        var over = window.Effective();
+        ClaudeClient.Limits.TryRemove("test", out _);
+        Require(over.ClaudePaused && !window.Effective().ClaudePaused && window.ModelChoices().Contains("Ollama · qwen3.5:9b"),
+            "Claude drops out of routing once its plan usage passes the slider limit, and every installed model is pickable");
+        window.GetType().GetMethod("RefreshAgents", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [null]);
+        picker.SelectedItem = "Ollama · qwen3.5:9b";
+        var single = window.ActiveAgent;
+        delegated = true;
+        Require(single is { Thinker: "Ollama · qwen3.5:9b" } && window.AgentRoute(single, false, ref delegated).Agent == Agent.Ollama,
+            "Picking a model under the chat runs that model on its own");
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
