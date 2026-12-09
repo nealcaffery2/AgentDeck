@@ -300,6 +300,57 @@ public partial class MainWindow : Window
         ConversationScroll.ScrollToEnd();
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"\[([^\]\r\n]{1,200})\]\((https?://[^\s)]+)\)|(?<![(\[])\bhttps?://[^\s<>()\]]+")]
+    private static partial System.Text.RegularExpressions.Regex Links();
+
+    // Markdown links and bare URLs become numbered citations, listed as source cards under the reply.
+    private void ShowAnswer(TextBox content, string raw)
+    {
+        var sources = new List<(string Title, Uri Url)>();
+        content.Text = Links().Replace(TextSafety.Answer(raw), match =>
+        {
+            var url = match.Groups[2].Success ? match.Groups[2].Value : match.Value.TrimEnd('.', ',', ';', ':');
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                return match.Value;
+            var index = sources.FindIndex(x => x.Url == uri);
+            if (index < 0)
+            {
+                sources.Add((match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", ""), uri));
+                index = sources.Count - 1;
+            }
+            var label = match.Groups[1].Success ? match.Groups[1].Value : uri.Host.Replace("www.", "");
+            return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
+        });
+        var card = (Panel)content.Parent;
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag == "sources").ToArray())
+            card.Children.Remove(old);
+        if (sources.Count == 0)
+            return;
+        var list = new StackPanel { Tag = "sources", Margin = new Thickness(0, 12, 0, 0) };
+        list.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 0, 10) });
+        list.Children.Add(new TextBlock { Text = "Sources", Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 6) });
+        for (var i = 0; i < sources.Count; i++)
+        {
+            var (title, url) = sources[i];
+            var line = new DockPanel();
+            line.Children.Add(new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = (Brush)FindResource("Control"), Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 11, Foreground = (Brush)FindResource("Mint"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+            var text = new StackPanel();
+            text.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+            text.Children.Add(new TextBlock { Text = (url.Host.Replace("www.", "") + url.AbsolutePath).TrimEnd('/'), TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+            line.Children.Add(text);
+            var open = new Button { Content = line, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 6, 10, 6), ToolTip = url.AbsoluteUri };
+            System.Windows.Automation.AutomationProperties.SetName(open, $"Open source {i + 1}: {title}");
+            open.Click += (_, _) =>
+            {
+                try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                catch (Exception ex) { ComposerStatus.Text = ex.Message; }
+            };
+            list.Children.Add(open);
+        }
+        card.Children.Add(list);
+    }
+
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
     private static void ShowWhenText(TextBox content)
     {
@@ -316,7 +367,7 @@ public partial class MainWindow : Window
         if (!mine)
             row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
-        var content = new TextBox { Text = TextSafety.Answer(entry.Text), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
+        var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, 24);
         card.Children.Add(content);
@@ -328,6 +379,7 @@ public partial class MainWindow : Window
             Background = (Brush)FindResource(mine ? "Control" : "Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment });
         Conversation.Children.Add(row);
+        ShowAnswer(content, entry.Text);
         ShowWhenText(content);
         return content;
     }

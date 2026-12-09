@@ -102,8 +102,10 @@
               <DockPanel>
                 <Button DockPanel.Dock="Left" Style="{StaticResource QuietButton}" Content="+" FontSize="18" Padding="10,2" VerticalAlignment="Bottom" Click="AddFiles" ToolTip="Attach files" AutomationProperties.Name="Attach files"/>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Bottom">
-                  <Button x:Name="CancelButton" Style="{StaticResource QuietButton}" Content="Cancel" IsEnabled="False" Click="CancelTask"/>
-                  <Button x:Name="RunButton" Content="Send" Background="{StaticResource Mint}" Foreground="{StaticResource Canvas}" FontWeight="SemiBold" Padding="16,6" Click="Submit" AutomationProperties.Name="Run task"/>
+                  <Button x:Name="CancelButton" Content="Stop" IsEnabled="False" Click="CancelTask" FontSize="12" Padding="10,0" MinHeight="30" Margin="0,0,8,0" VerticalAlignment="Center">
+                    <Button.Style><Style TargetType="Button" BasedOn="{StaticResource QuietButton}"><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></Button.Style>
+                  </Button>
+                  <Button x:Name="RunButton" Style="{StaticResource SendButton}" Click="Submit" ToolTip="Send (Enter)" AutomationProperties.Name="Run task"/>
                 </StackPanel>
                 <Grid VerticalAlignment="Center"><TextBox x:Name="Prompt" AutomationProperties.Name="Task prompt" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="24" MaxHeight="160" MaxLength="24000" VerticalScrollBarVisibility="Auto" PreviewKeyDown="PromptKeyDown" ToolTip="Describe a task. Enter sends, Shift+Enter adds a line. Paste or drop files anywhere." Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"/>
                   <TextBlock Text="Describe a task, or drop files anywhere…" Foreground="{StaticResource Muted}" Margin="8,0" VerticalAlignment="Center" IsHitTestVisible="False"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock>

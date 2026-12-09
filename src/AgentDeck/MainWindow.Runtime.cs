@@ -242,7 +242,7 @@ public partial class MainWindow
                 return;
             }
             if (streaming is null) return;
-            streaming.Text = TextSafety.Answer(item.Output);
+            ShowAnswer(streaming, item.Output);
             ShowWhenText(streaming);
             ConversationScroll.ScrollToEnd();
             if (!item.Final) return;

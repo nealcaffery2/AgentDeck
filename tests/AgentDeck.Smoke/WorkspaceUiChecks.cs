@@ -71,10 +71,14 @@ internal static class WorkspaceUiChecks
     private static void CheckChatAndSettings(DeckStore store, string folder)
     {
         store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),
-            new("Codex · Answer", "That's the Codex file for the Flex fix. The likely cause is that we send the field as service_tier, and the API expects serviceTier.",
+            new("Codex · Answer", "I can't verify live conditions for San Antonio right now. [See the current temperature and today's forecast from the National Weather Service.](https://forecast.weather.gov/MapClick.php?lat=29.4241&lon=-98.4936) Background: https://www.weather.gov/ewx/.",
                 [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
+        var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
+        var replyText = ((TextBox)reply.Children[0]).Text;
+        Require(!replyText.Contains("https://") && replyText.Contains("National Weather Service. [1]") && replyText.Contains("weather.gov [2]")
+            && reply.Children.OfType<StackPanel>().Single(x => (string?)x.Tag == "sources").Children.OfType<Button>().Count() == 2, "Links become numbered citations with a Sources list");
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
