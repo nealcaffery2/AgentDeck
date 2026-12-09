@@ -51,5 +51,11 @@ internal static class BrowserControlChecks
         try { LocalBrowser.RunAsync(model, "loop", _ => { }, Path.GetTempPath(), CancellationToken.None, Chat, (_, _, _) => Task.FromResult("ok")).GetAwaiter().GetResult(); Require(false, "step cap"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("browser steps")) { Require(script.Count == 3, "Browser loop stops at the step cap"); }
         BrowserDriver.Control = false; BrowserDriver.Open = null;
+
+        // Codex and Claude Code detection reads state folders without starting anything.
+        var found = ExternalCli.Scan();
+        Console.WriteLine("SCAN: " + string.Join(" | ", found.Select(f => f.Status)));
+        Require(found.Length == 2 && found[0].Status.StartsWith("Codex") && found[1].Status.StartsWith("Claude Code"), "Scan reports Codex and Claude Code status");
+        Require(found.All(f => f.Recent.All(s => s.Folder.Length > 0 && s.Title.Length > 0)), "Recent sessions carry a folder and a title");
     }
 }
