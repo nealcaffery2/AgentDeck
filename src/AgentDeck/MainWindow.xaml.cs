@@ -253,7 +253,7 @@ public partial class MainWindow : Window
     private Button AttachmentButton(Attachment attachment)
     {
         var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(6), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
+        label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
             Child = new TextBlock { Text = attachment.IsImage ? "IMG" : "FILE", FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -436,18 +436,21 @@ public partial class MainWindow : Window
                 continue;
             }
             var choice = new Button { Content = new TextBlock { Text = option, TextWrapping = TextWrapping.Wrap }, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)FindResource("Canvas") };
+                Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)FindResource("Canvas"), MinHeight = 36 };
             System.Windows.Automation.AutomationProperties.SetName(choice, option);
             choice.Click += (_, _) => Send(option);
             body.Children.Add(choice);
         }
-        var own = new TextBox { MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 4, 8, 4), TextWrapping = TextWrapping.Wrap,
-            Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
+        var own = new TextBox { MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0, 10, 0), TextWrapping = TextWrapping.Wrap,
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        var field = new Border { CornerRadius = new CornerRadius(18), Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
+        own.GotKeyboardFocus += (_, _) => field.BorderBrush = (Brush)FindResource("Mint");
+        own.LostKeyboardFocus += (_, _) => field.BorderBrush = (Brush)FindResource("Line");
         System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
         var hint = new TextBlock { Text = question.Multi ? "Anything to add? (optional)" : "Or type your own answer…", Foreground = (Brush)FindResource("Muted"),
-            Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         own.TextChanged += (_, _) => hint.Visibility = own.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var send = new Button { Style = (Style)FindResource("SendButton"), Width = 32, Height = 32, Margin = new Thickness(8, 0, 0, 0), ToolTip = "Send answer" };
+        var send = new Button { Style = (Style)FindResource("SendButton"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom, ToolTip = "Send answer" };
         System.Windows.Automation.AutomationProperties.SetName(send, "Send answer");
         string Compose() => string.Join("; ", picked.Where(x => x.IsChecked == true).Select(x => ((TextBlock)x.Content).Text).Append(own.Text.Trim()).Where(x => x.Length > 0));
         send.Click += (_, _) => Send(Compose());
@@ -460,7 +463,8 @@ public partial class MainWindow : Window
         var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         DockPanel.SetDock(send, Dock.Right);
         row.Children.Add(send);
-        row.Children.Add(new Grid { Children = { own, hint } });
+        field.Child = new Grid { Children = { own, hint } };
+        row.Children.Add(field);
         body.Children.Add(row);
         body.Children.Add(fresh);
         return new Border { Tag = "question", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
