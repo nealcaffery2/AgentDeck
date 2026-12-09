@@ -26,6 +26,8 @@ For a multi-step text objective, choose **Orchestrate**. AgentDeck plans a depen
 
 **Project tools** shows Git status and diffs and lets you configure a validation command. **Build** asks for approval before local workers edit an isolated worktree and presents the diff for review. An eligible tool-capable Ollama model can plan and execute the edit when cloud providers are paused. **Full** can keep changes on the worktree branch after the configured validation passes. Use an approved validation command for trusted projects because it can execute project code.
 
+The composer picker labels each model badge with its full name. **Refresh health** loads the installed Codex CLI catalog. New replies and the sidebar show the model reported by the provider when available.
+
 ## Agent memory and routines
 
 Select a saved agent to use `/remember <fact>` and `/memory`. Create a routine with `/routine`. Routines run in Ask mode for the project where you created them, while AgentDeck is open and the composer is idle. Click an enabled routine in Overview to run it now. Enable an older routine in the project you want it to use to assign it to that project.

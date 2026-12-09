@@ -69,7 +69,13 @@ public partial class MainWindow
         body.Children.Add(refresh);
         Field("Recent requests", requests);
         Field("Prompt and result", preview);
-        Field("Local model for incoming work", model);
+        var modelChoice = new DockPanel();
+        var modelBadge = new ContentControl { Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(modelBadge, Dock.Left);
+        modelChoice.Children.Add(modelBadge);
+        modelChoice.Children.Add(model);
+        Field("Local model for incoming work", modelChoice);
+        AutomationProperties.SetName(model, "Local model for incoming work");
         body.Children.Add(run);
         body.Children.Add(status);
 
@@ -104,7 +110,9 @@ public partial class MainWindow
         }
 
         requests.SelectionChanged += (_, _) => ShowFailure(Preview);
-        model.SelectionChanged += (_, _) => ShowFailure(Preview);
+        void UpdateModelBadge() => modelBadge.Content = model.SelectedItem is string name ? ModelIcons.Badge("Ollama · " + name, 22) : null;
+        model.SelectionChanged += (_, _) => { UpdateModelBadge(); ShowFailure(Preview); };
+        UpdateModelBadge();
         refresh.Click += (_, _) => ShowFailure(() => Refresh());
         send.Click += (_, _) => ShowFailure(() =>
         {

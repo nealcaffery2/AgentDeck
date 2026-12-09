@@ -81,6 +81,16 @@ internal sealed class CodexClient : IDisposable
 
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
+    public static readonly AsyncLocal<string?> Model = new();
+
+    public async Task<string[]> GetModelsAsync(CancellationToken ct)
+    {
+        var result = await RequestAsync("model/list", new { limit = 100, includeHidden = false }, ct);
+        return result.Get("data").Items()
+            .Where(item => !item.True("hidden"))
+            .Select(item => item.Str("model") ?? item.Str("id"))
+            .OfType<string>().Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToArray();
+    }
 
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
         Action<string> delta, CancellationToken ct)
@@ -89,8 +99,9 @@ internal sealed class CodexClient : IDisposable
         if (!limits.CanRun)
             throw new InvalidOperationException(limits.Display);
         var started = await RequestAsync("thread/start",
-            new { ephemeral = true, approvalPolicy = "never", sandbox = "read-only" }, ct);
+            new { ephemeral = true, approvalPolicy = "never", sandbox = "read-only", model = Model.Value }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
+        var model = started.Str("model") ?? Model.Value;
         var input = new List<object> { new { type = "text", text = prompt } };
         input.AddRange(images.Select(image => new { type = "localImage", path = image.Path }));
         var output = new StringBuilder();
@@ -153,7 +164,7 @@ internal sealed class CodexClient : IDisposable
                     var text = finalMessages.LastOrDefault() ?? output.ToString();
                     if (string.IsNullOrWhiteSpace(text))
                         throw new InvalidOperationException("Codex returned an empty response.");
-                    return new AgentResult(TextSafety.Clean(text), inputTokens, outputTokens);
+                    return new AgentResult(TextSafety.Clean(text), inputTokens, outputTokens, turn.Str("model") ?? model);
             }
         }
     }

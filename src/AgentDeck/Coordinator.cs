@@ -8,7 +8,7 @@ internal enum Agent { Codex, Claude, Ollama, Droid, Hermes }
 internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models);
 internal sealed record Assignment(DateTimeOffset At, Agent Agent, int Weight, bool Succeeded, int? Input, int? Output);
 internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated);
-internal sealed record RunEvent(Agent Agent, string Stage, string? Output = null, bool Final = false);
+internal sealed record RunEvent(Agent Agent, string Stage, string? Output = null, bool Final = false, string? Model = null);
 internal sealed record Handoff(string Objective, string Acceptance, string? ExactResponse);
 
 internal static class Coordinator
@@ -248,7 +248,8 @@ internal static class Coordinator
                     }
                 }
                 var stage = attempt == 1 ? $"Task {task.Id} · {task.Title}" : $"Task {task.Id} · attempt {attempt}";
-                notify(new RunEvent(Agent.Ollama, stage));
+                var workerModel = "Ollama · " + model.Name;
+                notify(new RunEvent(Agent.Ollama, stage, Model: workerModel));
                 var log = new StringBuilder();
                 try
                 {
@@ -258,7 +259,7 @@ internal static class Coordinator
                         notify(new RunEvent(Agent.Ollama, stage, log.ToString()));
                     }, ct);
                     record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, true, result.InputTokens, result.OutputTokens));
-                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\n{result.Text}".Trim(), true));
+                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\n{result.Text}".Trim(), true, workerModel));
                     failure = null;
                     plan = plan with { Tasks = TaskGraph.Set(plan.Tasks, next.Id, "Done", result.Text), Updated = DateTimeOffset.Now };
                     save(plan);
@@ -268,7 +269,7 @@ internal static class Coordinator
                 {
                     record(new Assignment(DateTimeOffset.Now, Agent.Ollama, 2, false, null, null));
                     failure = TextSafety.Clean(ex.Message);
-                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {failure}".Trim(), true));
+                    notify(new RunEvent(Agent.Ollama, stage, $"{log}\nFailed: {failure}".Trim(), true, workerModel));
                     if (ex is UnauthorizedAccessException) break;
                 }
             }
@@ -288,7 +289,6 @@ internal static class Coordinator
             var skills = LocalSkills.Select(prompt);
             if (skills.Length > 0) stage += " · " + string.Join(", ", skills.Select(x => x.Name));
         }
-        notify(new RunEvent(agent, stage));
         if (Smart.Current.Value is { } smart)
         {
             prompt = Smart.Compact(prompt, aggressive: smart.Aggressive);
@@ -299,6 +299,14 @@ internal static class Coordinator
             if (agent == Agent.Claude && ClaudeClient.Model.Value is null) ClaudeClient.Model.Value = smart.ClaudeModel;
             if (agent == Agent.Codex) CodexClient.Effort.Value = smart.CodexEffort;
         }
+        var modelName = agent switch
+        {
+            Agent.Ollama when model is not null => "Ollama · " + model.Name,
+            Agent.Codex when CodexClient.Model.Value is { } codex => "Codex · " + codex,
+            Agent.Claude when ClaudeClient.Model.Value is { } claude => "Claude " + claude,
+            _ => agent.ToString(),
+        };
+        notify(new RunEvent(agent, stage, Model: modelName));
         var partial = new StringBuilder();
         void Delta(string chunk)
         {
@@ -352,7 +360,10 @@ internal static class Coordinator
                     break;
             }
             record(new Assignment(DateTimeOffset.Now, agent, weight, true, result.InputTokens, result.OutputTokens));
-            notify(new RunEvent(agent, stage, result.Text, true));
+            var replyModel = result.ModelId is { Length: > 0 } reported && agent is Agent.Codex or Agent.Claude
+                ? agent == Agent.Codex ? "Codex · " + reported : reported
+                : modelName;
+            notify(new RunEvent(agent, stage, result.Text, true, replyModel));
             return result;
         }
         catch

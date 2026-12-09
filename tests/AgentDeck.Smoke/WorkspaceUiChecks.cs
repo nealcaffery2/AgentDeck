@@ -219,12 +219,16 @@ internal static class WorkspaceUiChecks
     {
         store.Save("entries:general", new List<Entry> { new("You", "Get me a md file to fix the bug", []),
             new("Codex · Answer", "I can't verify live conditions for San Antonio right now. [See the current temperature and today's forecast from the National Weather Service.](https://forecast.weather.gov/MapClick.php?lat=29.4241&lon=-98.4936) Background: https://www.weather.gov/ewx/.",
-                [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]),
+                [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)], Model: "Codex · gpt-6.1-sol"),
             new("Ollama · Delegated worker", "<think>Check the field name first.</think>Here is the fix:\n```cs\nvar tier = \"flex\";\n```", []),
             new("Codex · Answer", "Two ways to do this.\n```question\n{\"question\": \"Which deploy target?\", \"options\": [\"Cloudflare Workers\", \"Local only\", \"Skip deploy\"], \"multi\": false}\n```", []),
             new("Codex · Answer", "Working through it.\n```tasks\n[{\"text\": \"Check why AgentDeck is down\", \"status\": \"done\"}, {\"text\": \"Add admin command cards\", \"status\": \"active\"}, {\"text\": \"Smoke test, commit, relaunch\", \"status\": \"pending\"}]\n```\nRun this:\n```powershell-admin\nGet-Service W32Time | Restart-Service\n```", []) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
+        var replyHeading = (DockPanel)((StackPanel)rows[1]).Children[0];
+        Require(replyHeading.Children.OfType<Image>().Count() == 1 &&
+            replyHeading.Children.OfType<TextBlock>().Single().Text.Contains("GPT-6.1 Sol"),
+            "A stored reply restores its full model name and icon when the chat reopens");
         var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
         var replyText = ((TextBox)reply.Children[0]).Text;
         Require(!replyText.Contains("https://") && replyText.Contains("National Weather Service. [1]") && replyText.Contains("weather.gov [2]")
@@ -310,8 +314,23 @@ internal static class WorkspaceUiChecks
         Require(Appearance.Parse("#2F6FEB") is not null && Appearance.Parse("nonsense") is null && Appearance.ReadableOn(System.Windows.Media.Colors.White) == System.Windows.Media.Brushes.Black, "Bubble colors parse and pick readable text");
         // Composer chips and usage ring replace the big dropdown row; commands agents run show as collapsible rows.
         var agentChip = (Button)window.FindName("AgentChip");
-        Require(((TextBlock)((StackPanel)agentChip.Content).Children[0]).Text == "Smart routing" && ((Button)window.FindName("ModeChip")).Content is StackPanel
+        Require(((StackPanel)agentChip.Content).Children.OfType<TextBlock>().Single().Text == "Smart routing" && ((Button)window.FindName("ModeChip")).Content is StackPanel
             && ((FrameworkElement)window.FindName("LegacyControls")).Visibility == Visibility.Collapsed, "Composer shows agent and mode as compact chips instead of dropdown boxes");
+        var catalog = new[] { "gpt-6.1-sol", "gpt-6.2-sol" };
+        typeof(MainWindow).GetField("availableCodexModels", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, catalog);
+        window.RefreshSidebar();
+        var picker = (ComboBox)window.FindName("AgentPick");
+        picker.SelectedItem = "Codex · gpt-6.2-sol";
+        Require(((StackPanel)agentChip.Content).Children.OfType<TextBlock>().Single().Text == "GPT-6.2 Sol" &&
+            ModelIcons.Slot("Codex · gpt-6.1-sol") != ModelIcons.Slot("Codex · gpt-6.2-sol") &&
+            ModelIcons.Slot("Claude Opus") != ModelIcons.Slot("Claude Sonnet"),
+            "Model picker pairs full version names with distinct Codex and Claude icons");
+        window.RefreshModelSidebar("Codex · gpt-6.1-sol");
+        var modelSidebar = (DockPanel)((ContentControl)window.FindName("SidebarModel")).Content;
+        Require(modelSidebar.Children.OfType<Image>().Count() == 1 &&
+            modelSidebar.Children.OfType<TextBlock>().Single().Text == "Running · GPT-6.1 Sol",
+            "Sidebar shows the exact running model beside its icon");
         window.UpdateRing(50);
         Require(((FrameworkElement)window.FindName("UsageArc")).Visibility == Visibility.Visible && ((FrameworkElement)window.FindName("UsageRing")).ToolTip is string ring && ring.Contains("50%"), "Usage ring in the composer shows the tightest limit");
         var conversation = (StackPanel)window.FindName("Conversation");

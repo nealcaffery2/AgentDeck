@@ -32,14 +32,31 @@ public partial class MainWindow
 
     private void RefreshChips()
     {
-        AgentChip.Content = Chip(AgentPick.SelectedItem as string ?? "Smart routing");
+        var selected = AgentPick.SelectedItem as string ?? SmartRouting;
+        var model = ModelForChoice(selected);
+        var label = ModelChoiceText(selected, model);
+        AgentChip.Content = Chip(label, model);
+        AgentChip.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(AgentChip, "Agent: " + label);
         ModeChip.Content = Chip(RunMode.SelectedItem as string ?? "Ask");
     }
 
-    private FrameworkElement Chip(string text)
+    private string ModelForChoice(string choice) => agentProfiles.FirstOrDefault(agent => agent.Name == choice)?.Thinker ?? choice;
+
+    private static string ModelChoiceText(string choice, string model) => choice == model
+        ? ModelIcons.DisplayName(model) : $"{choice} · {ModelIcons.DisplayName(model)}";
+
+    private FrameworkElement Chip(string text, string? model = null)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = model is null ? double.PositiveInfinity : 205, TextTrimming = TextTrimming.CharacterEllipsis });
+        if (model is not null)
+        {
+            var icon = ModelIcons.Badge(model, 18);
+            icon.Margin = new Thickness(0, 0, 6, 0);
+            row.Children.Insert(0, icon);
+        }
         row.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L3.5,3.5 L7,0"), Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.2, Margin = new Thickness(7, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Center, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
         return row;
@@ -50,7 +67,10 @@ public partial class MainWindow
         var menu = new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6 };
         foreach (var item in source.Items.OfType<string>())
         {
-            var entry = new MenuItem { Header = item, IsChecked = Equals(source.SelectedItem, item) };
+            var model = source == AgentPick ? ModelForChoice(item) : null;
+            var label = model is null ? item : ModelChoiceText(item, model);
+            var entry = new MenuItem { Header = label, IsChecked = Equals(source.SelectedItem, item) };
+            if (model is not null) entry.Icon = ModelIcons.Badge(model, 20);
             entry.Click += (_, _) => source.SelectedItem = item;
             menu.Items.Add(entry);
         }

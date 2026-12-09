@@ -822,7 +822,7 @@ public partial class MainWindow : Window
             row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
                 HorizontalAlignment = row.HorizontalAlignment });
         else
-            row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
+            row.Children.Add(ReplyHeading(entry));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 15,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -852,6 +852,25 @@ public partial class MainWindow : Window
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);
         return content;
+    }
+
+    private FrameworkElement ReplyHeading(Entry entry)
+    {
+        var heading = new DockPanel { Margin = new Thickness(14, 0, 14, 6) };
+        if (entry.Model is { Length: > 0 } model)
+        {
+            var icon = ModelIcons.Badge(model, 19);
+            icon.Margin = new Thickness(0, 0, 6, 0);
+            DockPanel.SetDock(icon, Dock.Left);
+            heading.Children.Add(icon);
+        }
+        var title = entry.Author;
+        if (entry.Model is { Length: > 0 } identity && ModelIcons.DisplayName(identity) is { } modelName &&
+            !title.Contains(modelName, StringComparison.OrdinalIgnoreCase))
+            title += " · " + modelName;
+        heading.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("Muted"), FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+        return heading;
     }
 
     // "Trevor Rice · 8:32 AM", with the day added when it was not today.

@@ -29,6 +29,27 @@ public partial class MainWindow
         }
         ProjectsList.Items.Refresh();
         RefreshAgents();
+        RefreshModelSidebar();
+    }
+
+    internal void RefreshModelSidebar(string? runningModel = null)
+    {
+        var model = runningModel ?? entries.LastOrDefault(entry => entry.Model is { Length: > 0 })?.Model;
+        SidebarModel.Content = null;
+        if (model is null) return;
+
+        var label = ModelIcons.DisplayName(model);
+        var row = new DockPanel { Margin = new Thickness(4, 0, 0, 12), ToolTip = label };
+        var icon = ModelIcons.Badge(model, 24);
+        icon.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(icon, Dock.Left);
+        row.Children.Add(icon);
+        row.Children.Add(new TextBlock
+        {
+            Text = (runningModel is null ? "Last reply · " : "Running · ") + label,
+            TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+        });
+        SidebarModel.Content = row;
     }
 
     // A reply that lands while you're elsewhere gets a blue dot on its chat and its agent.

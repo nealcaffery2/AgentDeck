@@ -57,7 +57,7 @@ public partial class MainWindow
     }
 
     // Composer picker: smart routing, your agents, or any single model.
-    internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
+    internal string[] ModelChoices() => Thinkers.Concat(availableCodexModels.Select(model => "Codex · " + model)).Concat(ExtraThinkers)
         .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => "Ollama · " + m.Name)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)

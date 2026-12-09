@@ -18,6 +18,7 @@ public partial class MainWindow
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
     private int healthGeneration;
+    private string[] availableCodexModels = [];
     private string Workspace => Path.Combine(data, "provider-workspace");
 
     private void InitializeRuntime()
@@ -53,7 +54,11 @@ public partial class MainWindow
         CodexHealth.Text = HealthText("Codex", "codex", snapshot.CodexPaused);
         ClaudeHealth.Text = HealthText("Claude Code", "claude", snapshot.ClaudePaused);
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : "Ollama · Checking local service";
-        var results = await Task.WhenAll(CheckCodex(snapshot), CheckClaude(snapshot));
+        var codexCheck = CheckCodex(snapshot);
+        var claudeCheck = CheckClaude(snapshot);
+        await Task.WhenAll(codexCheck, claudeCheck);
+        var codex = await codexCheck;
+        var claude = await claudeCheck;
         LocalModel[] models = [];
         string? resident = null;
         try
@@ -68,9 +73,14 @@ public partial class MainWindow
         catch (Exception) { /* Health display reports unavailability. */ }
         if (generation != healthGeneration)
             return;
-        roster = new Roster(results[0].Ready, results[1].Ready, models);
-        CodexHealth.Text = results[0].Label;
-        ClaudeHealth.Text = results[1].Label;
+        roster = new Roster(codex.Ready, claude.Ready, models);
+        if (codex.Models is not null)
+        {
+            availableCodexModels = codex.Models;
+            store.Save("codex-model-catalog", availableCodexModels);
+        }
+        CodexHealth.Text = codex.Label;
+        ClaudeHealth.Text = claude.Label;
         LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
             ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
                 (resident is null ? "" : $"\n{resident}");
@@ -81,10 +91,10 @@ public partial class MainWindow
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
     }
 
-    private async Task<(bool Ready, string Label)> CheckCodex(Settings snapshot)
+    private async Task<(bool Ready, string Label, string[]? Models)> CheckCodex(Settings snapshot)
     {
         if (snapshot.CodexPaused || ToolPath.Find("codex") is null)
-            return (false, HealthText("Codex", "codex", snapshot.CodexPaused));
+            return (false, HealthText("Codex", "codex", snapshot.CodexPaused), null);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {
@@ -92,9 +102,15 @@ public partial class MainWindow
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
             codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
-            return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
+            string[]? catalog = null;
+            try { catalog = await codex.GetModelsAsync(timeout.Token); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or OperationCanceledException or System.Text.Json.JsonException)
+            {
+                // Keep the default provider choice available when the CLI cannot list its catalog.
+            }
+            return (limits.CanRun, $"Codex · {plan}\n{limits.Display}", catalog);
         }
-        catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
+        catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}", null); }
     }
 
     private async Task<(bool Ready, string Label)> CheckClaude(Settings snapshot)
@@ -132,6 +148,7 @@ public partial class MainWindow
         approvedPlan = null;
         string? branch = null;
         var agent = scheduled?.Agent ?? ActiveAgent;
+        CodexClient.Model.Value = agent is null ? null : ModelIcons.CodexId(agent.Thinker);
         (Agent Agent, LocalModel? Model) route;
         string context;
         try
@@ -259,6 +276,7 @@ public partial class MainWindow
                     var memberDelegated = false;
                     route = AgentRoute(member, false, ref memberDelegated);
                     ClaudeClient.Model.Value = ClaudeModel(member);
+                    CodexClient.Model.Value = ModelIcons.CodexId(member.Thinker);
                     var said = "";
                     await Coordinator.RunAsync(Workspace, route, AgentPrelude(member) + context + SwarmContext(project.Id, member.Name), [], false,
                         e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, cancellation.Token);
@@ -311,16 +329,19 @@ public partial class MainWindow
 
         void ShowEvent(RunEvent item)
         {
-            var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
-            if (agent is not null) label = $"{agent.Name} · {label}";
+            var model = item.Model ?? item.Agent.ToString();
+            var modelName = ModelIcons.DisplayName(model);
+            var label = agent is { Id: not "model" } ? $"{agent.Name} · {modelName}" : modelName;
+            var entry = new Entry($"{label} · {item.Stage}", item.Output ?? "", [], Model: model);
             if (item.Output is null)
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
                 ExecutionStatus.Text = item.Stage;
                 ThinkingLabel.Text = item.Stage;
+                if (!item.Final) RefreshModelSidebar(model);
                 if (!item.Final)
                 {
-                    streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
+                    streaming = RenderEntry(entry);
                     Motion.Enter(liveRow = Conversation.Children[^1]);
                 }
                 return;
@@ -328,7 +349,8 @@ public partial class MainWindow
             if (streaming is null) return;
             Type(streaming, item.Output);
             if (!item.Final) return;
-            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [])));
+            if (liveRow is StackPanel row) row.Children[0] = ReplyHeading(entry);
+            entries.Add(Stamp(entry));
             if (agent is not null) Remember(agent, item.Output);
             Learn(item.Output);
             SaveEntries(run.Project);

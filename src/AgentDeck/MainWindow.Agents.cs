@@ -18,7 +18,7 @@ internal sealed record AgentProfile(string Id, string Name, string Thinker, stri
 public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
-    private static readonly string[] Thinkers = ["Claude Opus", "Claude Sonnet", "Claude", "Codex"];
+    private static readonly string[] Thinkers = ["Claude Opus", "Claude Sonnet", "Claude Haiku", "Claude Fable", "Claude", "Codex"];
     private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes"];
     private List<AgentProfile> agentProfiles = [];
 
@@ -31,6 +31,7 @@ public partial class MainWindow
 
     private void LoadAgents()
     {
+        availableCodexModels = store.Load<string[]>("codex-model-catalog", []);
         agentProfiles = store.Load<List<AgentProfile>>("agents", []);
         RefreshAgents(store.Load("active-agent", SmartRouting));
     }
@@ -59,11 +60,8 @@ public partial class MainWindow
         ComposerStatus.Text = ActiveAgent is { } agent ? agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
     }
 
-    private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
-
-    private static (string Mark, string Color) Provider(string thinker) =>
-        thinker.StartsWith("Claude") ? ("Cl", "#E8A27C") : thinker == "Codex" ? ("Cx", "#E7EFEC") : thinker == "Factory droid" ? ("F", "#F2C14E")
-        : thinker == "Hermes" ? ("H", "#B9A6FF") : ("O", "#91E6BC");
+    private static string Stack(AgentProfile agent) => agent.Worker is null ? ModelIcons.DisplayName(agent.Thinker)
+        : $"{ModelIcons.DisplayName(agent.Thinker)} → {agent.Worker}";
 
     private static BitmapImage? LoadImage(string folder)
     {
@@ -99,15 +97,12 @@ public partial class MainWindow
                 Foreground = (Brush)FindResource("Canvas"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         }
         // The thinking model's mark sits on the avatar, like a status badge.
-        var (mark, color) = Provider(agent.Thinker);
-        var badge = size * 0.46;
+        var badge = size * 0.50;
         grid.Children.Add(new Border
         {
-            Width = badge, Height = badge, CornerRadius = new CornerRadius(badge / 2), Background = (Brush)new BrushConverter().ConvertFromString(color)!,
-            BorderBrush = (Brush)FindResource("Panel"), BorderThickness = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2), ToolTip = agent.Thinker,
-            Child = new TextBlock { Text = mark, FontSize = badge * 0.42, FontWeight = FontWeights.Bold, Foreground = (Brush)FindResource("Canvas"),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+            Width = badge, Height = badge, HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, -badge * 0.2, -badge * 0.2),
+            ToolTip = agent.Thinker, Child = ModelIcons.Badge(agent.Thinker, badge),
         });
         return grid;
     }
@@ -125,8 +120,10 @@ public partial class MainWindow
             Children =
             {
                 new TextBlock { Text = agent.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = entries.LastOrDefault(x => x.Author.StartsWith(agent.Name + " ·")) is { } said ? PreviewOf(said) : Stack(agent),
-                    Foreground = (Brush)FindResource("Muted"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = Stack(agent), ToolTip = Stack(agent), Foreground = (Brush)FindResource("Muted"),
+                    FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = entries.LastOrDefault(x => x.Author.StartsWith(agent.Name + " ·")) is { } said ? PreviewOf(said) : "",
+                    Foreground = (Brush)FindResource("Muted"), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis },
             },
         });
         if (SidebarState.UnreadAgents.Contains(agent.Id))
@@ -201,7 +198,7 @@ public partial class MainWindow
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Name).ToArray();
-        var thinkers = Thinkers.Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
+        var thinkers = ModelChoices().Append(draftAgent.Thinker).Distinct().ToArray();
         var workers = local.Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
         var worker = Pick(workers, draftAgent.Worker ?? "None");
@@ -287,7 +284,7 @@ public partial class MainWindow
             delegated = delegated && worker is not null;
             return (agent.Thinker == "Hermes" ? Agent.Hermes : Agent.Droid, worker);
         }
-        var senior = agent.Thinker == "Codex" ? Agent.Codex : Agent.Claude;
+        var senior = ModelIcons.IsCodex(agent.Thinker) ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
             throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, LLMs.");
@@ -298,7 +295,10 @@ public partial class MainWindow
         return (senior, worker);
     }
 
-    internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch { "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", _ => null };
+    internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch
+    {
+        "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", "Claude Haiku" => "haiku", "Claude Fable" => "fable", _ => null,
+    };
 
     internal string AgentPrelude(AgentProfile agent)
     {

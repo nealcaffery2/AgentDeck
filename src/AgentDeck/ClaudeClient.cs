@@ -32,6 +32,7 @@ internal static class ClaudeClient
             "--allowedTools", BrowserTool.ClaudeAllowed, "--tools", "", "--disable-slash-commands", "--no-chrome", "--no-session-persistence", "--permission-mode", "dontAsk"]);
         await cli.WriteAndCloseAsync(prompt, ct);
         AgentResult? result = null;
+        string? actualModel = null;
         while (await cli.ReadLineAsync(ct) is string line)
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -40,6 +41,13 @@ internal static class ClaudeClient
             var message = document.RootElement;
             if (message.Str("type") == "stream_event" && message.Get("event").Get("delta").Str("text") is string chunk)
                 delta(chunk);
+            var reported = message.Str("type") switch
+            {
+                "assistant" => message.Get("message").Str("model"),
+                "system" when message.Str("subtype") == "init" => message.Str("model"),
+                _ => null,
+            };
+            if (reported is { Length: > 0 } && !reported.StartsWith('<')) actualModel = reported;
             AgentActivity.FromClaude(message);
             if (message.Str("type") == "rate_limit_event")
                 RecordLimit(message.Get("rate_limit_info"));
@@ -49,7 +57,7 @@ internal static class ClaudeClient
             if (message.True("is_error") || message.Str("subtype") != "success")
                 throw new InvalidOperationException(TextSafety.Clean(text));
             var usage = message.Get("usage");
-            result = new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"));
+            result = new AgentResult(TextSafety.Clean(text), usage.Int("input_tokens"), usage.Int("output_tokens"), actualModel);
         }
         if (await cli.ExitAsync(ct) != 0 || result is null)
             throw await cli.FailureAsync("Claude Code", ct);
