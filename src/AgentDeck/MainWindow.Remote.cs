@@ -1,0 +1,140 @@
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+
+namespace AgentDeck;
+
+// Phone access: a small page on 127.0.0.1 that `tailscale serve` publishes to your tailnet only (never funnel).
+// Requests must carry Tailscale's identity header, which only the serve proxy adds; a browser page cannot forge it
+// cross-origin without a preflight this server never answers.
+public partial class MainWindow
+{
+    internal const int RemotePort = 47821;
+    private HttpListener? remote;
+
+    internal static bool RemoteAllowed(string? login) => !string.IsNullOrWhiteSpace(login);
+
+    internal void StartRemote()
+    {
+        if (remote is not null) return;
+        remote = new HttpListener();
+        remote.Prefixes.Add($"http://127.0.0.1:{RemotePort}/");
+        remote.Start();
+        _ = Task.Run(async () =>
+        {
+            while (remote is { IsListening: true } listener)
+            {
+                HttpListenerContext context;
+                try { context = await listener.GetContextAsync(); }
+                catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException) { return; }
+                _ = Task.Run(() => ServeRemote(context));
+            }
+        });
+    }
+
+    internal void StopRemote()
+    {
+        remote?.Close();
+        remote = null;
+    }
+
+    private async Task ServeRemote(HttpListenerContext context)
+    {
+        var (request, response) = (context.Request, context.Response);
+        try
+        {
+            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"]))
+            {
+                response.StatusCode = 403;
+                return;
+            }
+            string body, type = "application/json";
+            if (request.HttpMethod == "POST" && request.Url?.AbsolutePath == "/send")
+            {
+                using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
+                var prompt = JsonDocument.Parse(await reader.ReadToEndAsync()).RootElement.GetProperty("prompt").GetString() ?? "";
+                var started = await Dispatcher.InvokeAsync(() =>
+                {
+                    if (activeRun is not null || prompt.Trim().Length == 0) return false;
+                    Prompt.Text = prompt;
+                    Submit(this, new RoutedEventArgs());
+                    return true;
+                });
+                body = JsonSerializer.Serialize(new { started });
+            }
+            else if (request.Url?.AbsolutePath == "/thread")
+                body = await Dispatcher.InvokeAsync(() => JsonSerializer.Serialize(new
+                {
+                    busy = activeRun is not null,
+                    project = project?.Name,
+                    entries = entries.TakeLast(30).Select(e => new { author = e.Author, text = Cap(e.Text, 8000) }),
+                }));
+            else
+                (body, type) = (RemotePage, "text/html; charset=utf-8");
+            var bytes = Encoding.UTF8.GetBytes(body);
+            response.ContentType = type;
+            response.Headers["Cache-Control"] = "no-store";
+            await response.OutputStream.WriteAsync(bytes);
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or HttpListenerException or IOException)
+        {
+            response.StatusCode = 400;
+        }
+        finally { response.Close(); }
+    }
+
+    // Runs `tailscale serve --bg` for the local page and returns the tailnet address.
+    internal static async Task<string> TailscaleServeAsync(bool on)
+    {
+        if (ToolPath.Find("tailscale") is not { } exe)
+            throw new InvalidOperationException("Tailscale is not installed. Get it at tailscale.com/download and sign in.");
+        async Task<string> Run(params string[] args)
+        {
+            var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in args) start.ArgumentList.Add(a);
+            using var p = Process.Start(start)!;
+            var output = await p.StandardOutput.ReadToEndAsync();
+            var error = await p.StandardError.ReadToEndAsync();
+            await p.WaitForExitAsync();
+            if (p.ExitCode != 0) throw new InvalidOperationException("tailscale: " + Cap((error + output).Trim(), 400));
+            return output;
+        }
+        if (!on)
+        {
+            await Run("serve", "--https=443", "off");
+            return "";
+        }
+        await Run("serve", "--bg", "--https=443", $"http://127.0.0.1:{RemotePort}");
+        var name = JsonDocument.Parse(await Run("status", "--json")).RootElement.GetProperty("Self").GetProperty("DNSName").GetString()?.TrimEnd('.');
+        return $"https://{name}/";
+    }
+
+    private const string RemotePage = """
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>AgentDeck</title><style>
+        :root{color-scheme:dark;--bg:#111614;--card:#1a211e;--mint:#91e6bc;--muted:#9aa8a2}
+        body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:#e7efec;display:flex;flex-direction:column;height:100dvh}
+        header{padding:12px 16px;font-weight:600;border-bottom:1px solid #26302b}#state{color:var(--muted);font-weight:400;font-size:13px}
+        main{flex:1;overflow:auto;padding:12px 16px}.e{background:var(--card);border-radius:12px;padding:10px 12px;margin:0 0 10px;white-space:pre-wrap;overflow-wrap:anywhere}
+        .a{color:var(--muted);font-size:12px;margin-bottom:4px}form{display:flex;gap:8px;padding:12px 16px;border-top:1px solid #26302b}
+        textarea{flex:1;min-height:44px;max-height:30dvh;background:var(--card);color:inherit;border:1px solid #2c3833;border-radius:12px;padding:10px;font:inherit}
+        button{min-width:64px;min-height:44px;border:0;border-radius:12px;background:var(--mint);color:#111614;font-weight:600}button:disabled{opacity:.5}
+        </style></head><body><header>AgentDeck <span id="state"></span></header><main id="list" aria-live="polite"></main>
+        <form id="f"><textarea id="p" aria-label="Message" placeholder="Ask your agents…"></textarea><button id="b">Send</button></form>
+        <script>
+        const list=document.getElementById('list'),p=document.getElementById('p'),b=document.getElementById('b'),state=document.getElementById('state');
+        let last='';
+        async function load(){try{const r=await fetch('thread',{cache:'no-store'});const d=await r.json();
+        state.textContent=(d.project||'')+(d.busy?' · working…':'');b.disabled=d.busy;const key=JSON.stringify(d.entries);if(key===last)return;last=key;
+        list.replaceChildren(...d.entries.map(e=>{const div=document.createElement('div');div.className='e';const a=document.createElement('div');a.className='a';a.textContent=e.author;div.append(a,document.createTextNode(e.text));return div}));
+        list.scrollTop=list.scrollHeight}catch{state.textContent='offline'}}
+        document.getElementById('f').onsubmit=async ev=>{ev.preventDefault();const prompt=p.value.trim();if(!prompt)return;b.disabled=true;
+        const r=await fetch('send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt})});
+        if((await r.json()).started)p.value='';load()};
+        load();setInterval(load,2000);
+        </script></body></html>
+        """;
+}

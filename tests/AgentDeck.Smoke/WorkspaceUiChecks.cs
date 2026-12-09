@@ -145,6 +145,17 @@ internal static class WorkspaceUiChecks
         Require(window.SwarmThread("swarm-test").Count == 2 && window.SwarmContext("swarm-test", "Nova").Contains("[result] Felix: Call it Deck"),
             "Swarm chat keeps a per-project thread that the next agent reads");
         File.Delete(window.SwarmFile("swarm-test"));
+        window.StartRemote();
+        using (var http = new System.Net.Http.HttpClient())
+        {
+            var blocked = http.GetAsync($"http://127.0.0.1:{MainWindow.RemotePort}/thread").GetAwaiter().GetResult().StatusCode;
+            using var asked = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
+            asked.Headers.Add("Tailscale-User-Login", "you@example.com");
+            var page = http.Send(asked);
+            Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
+                "Phone access page answers only requests that come through Tailscale serve");
+        }
+        window.StopRemote();
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");

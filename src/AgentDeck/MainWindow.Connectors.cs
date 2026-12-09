@@ -15,6 +15,11 @@ public partial class MainWindow
     {
         connectors = store.Load<List<ConnectorState>>("connectors", []);
         Connectors.Apply(connectors);
+        if (store.Load("remote", false))
+        {
+            try { StartRemote(); }
+            catch (System.Net.HttpListenerException ex) { Log("Phone access could not start: " + ex.Message); }
+        }
     }
 
     internal string ConnectorHint()
@@ -50,7 +55,31 @@ public partial class MainWindow
             Section(body, def.Name, on, Muted(def.What), Muted(def.Cost),
                 new TextBlock { Text = saved?.Secret is null ? def.KeyLabel : def.KeyLabel + " (saved; leave empty to keep it)", FontSize = 12 }, key, Link("Get a key", def.Signup));
         }
-        Section(body, "Orgo", Muted("Cloud computers agents can see and click. Turn on Composio, then ask an agent to use the Orgo toolkit; Composio sends you the connect link."),
+        var remoteOn = store.Load("remote", false);
+        var remoteState = Muted(remoteOn ? "On. Open the address below on any device signed in to your tailnet." : "Off.");
+        var remoteButton = new Button { Content = remoteOn ? "Turn off phone access" : "Turn on phone access", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4) };
+        remoteButton.Click += async (_, _) =>
+        {
+            remoteButton.IsEnabled = false;
+            try
+            {
+                var turnOn = !store.Load("remote", false);
+                if (turnOn) StartRemote(); else StopRemote();
+                var address = await TailscaleServeAsync(turnOn);
+                store.Save("remote", turnOn);
+                remoteState.Text = turnOn ? $"On: {address} (only your tailnet can open it)" : "Off.";
+                remoteButton.Content = turnOn ? "Turn off phone access" : "Turn on phone access";
+                Log(turnOn ? $"Phone access on at {address}" : "Phone access off");
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or System.Net.HttpListenerException or System.Text.Json.JsonException or KeyNotFoundException)
+            {
+                remoteState.Text = ShortError(ex);
+                StopRemote();
+            }
+            finally { remoteButton.IsEnabled = true; }
+        };
+        Section(body, "Phone access (Tailscale)", Muted("Chat with your agents from your phone over Tailscale serve: private to your tailnet, never public."), remoteState, remoteButton);
+        Section(body, "Orgo",Muted("Cloud computers agents can see and click. Turn on Composio, then ask an agent to use the Orgo toolkit; Composio sends you the connect link."),
             Muted("Paid after $3 credit."), Link("orgo.ai", "https://www.orgo.ai"));
         var phone = new CheckBox { Content = new TextBlock { Text = "Let agents use phone-harness", FontWeight = FontWeights.SemiBold }, IsChecked = store.Load("phone-harness", false) };
         Section(body, "Phone (phone-harness)", phone,
