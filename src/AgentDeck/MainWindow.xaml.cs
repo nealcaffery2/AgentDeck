@@ -314,6 +314,12 @@ public partial class MainWindow : Window
 
     internal sealed record Question(string Text, string[] Options, bool Multi);
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"```powershell-admin[^\n]*\n([\s\S]*?)```")]
+    private static partial System.Text.RegularExpressions.Regex AdminBlocks();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"```tasks[^\n]*\n([\s\S]*?)```")]
+    private static partial System.Text.RegularExpressions.Regex TaskBlocks();
+
     // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
     private void ShowAnswer(TextBox content, string raw)
     {
@@ -321,7 +327,25 @@ public partial class MainWindow : Window
         var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
         Question? question = null;
-        var text = Questions().Replace(TextSafety.Answer(raw), match =>
+        var admin = new List<string>();
+        (string Text, string Status)[]? tasks = null;
+        var answer = TaskBlocks().Replace(TextSafety.Answer(raw), match =>
+        {
+            try
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(match.Groups[1].Value);
+                tasks = json.RootElement.EnumerateArray().Take(20)
+                    .Select(x => (x.GetProperty("text").GetString() ?? "", x.TryGetProperty("status", out var s) ? s.GetString() ?? "pending" : "pending")).ToArray();
+                return "";
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
+        });
+        answer = AdminBlocks().Replace(answer, match =>
+        {
+            admin.Add(match.Groups[1].Value.Trim());
+            return $"[admin command {admin.Count}]";
+        });
+        var text = Questions().Replace(answer, match =>
         {
             try
             {
@@ -412,6 +436,97 @@ public partial class MainWindow : Window
             card.Children.Remove(old);
         if (question is { Text.Length: > 0 })
             card.Children.Add(QuestionCard(question));
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => (string?)x.Tag is "admin" or "tasks").ToArray())
+            card.Children.Remove(old);
+        if (tasks is { Length: > 0 })
+            card.Children.Insert(card.Children.IndexOf(content) + 1, TaskList(tasks));
+        foreach (var command in admin.Where(x => x.Length > 0))
+            card.Children.Add(AdminCard(command));
+    }
+
+    private Border TaskList((string Text, string Status)[] tasks)
+    {
+        var list = new StackPanel();
+        foreach (var (text, status) in tasks)
+        {
+            var done = status.Equals("done", StringComparison.OrdinalIgnoreCase) || status.Equals("completed", StringComparison.OrdinalIgnoreCase);
+            var active = status.Equals("active", StringComparison.OrdinalIgnoreCase) || status.Equals("in_progress", StringComparison.OrdinalIgnoreCase);
+            var line = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+            FrameworkElement icon;
+            if (done)
+                icon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M 1,6 L 5,10 13,2"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = 14, Height = 12 };
+            else if (active)
+            {
+                var ring = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.8, StrokeDashArray = [5, 3], RenderTransformOrigin = new Point(0.5, 0.5) };
+                var spin = new RotateTransform();
+                ring.RenderTransform = spin;
+                if (SystemParameters.ClientAreaAnimation)
+                    spin.BeginAnimation(RotateTransform.AngleProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.6)) { RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever });
+                icon = ring;
+            }
+            else
+                icon = new System.Windows.Shapes.Ellipse { Width = 14, Height = 14, Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.2, StrokeDashArray = [2, 2.4] };
+            icon.Margin = new Thickness(0, 3, 12, 0);
+            icon.VerticalAlignment = VerticalAlignment.Top;
+            DockPanel.SetDock(icon, Dock.Left);
+            line.Children.Add(icon);
+            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+                Foreground = (Brush)FindResource(done || !active ? "Muted" : "Text"), TextDecorations = done ? TextDecorations.Strikethrough : null });
+            System.Windows.Automation.AutomationProperties.SetName(line, $"{(done ? "Done" : active ? "In progress" : "Pending")}: {text}");
+            list.Children.Add(line);
+        }
+        return new Border { Tag = "tasks", Child = list, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(14, 8, 14, 8), CornerRadius = new CornerRadius(14),
+            Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
+    }
+
+    // Admin commands never run on their own: the user reads the exact script, clicks, and approves Windows UAC.
+    private Border AdminCard(string command)
+    {
+        var body = new StackPanel();
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        head.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 7,0 L 14,3 14,8 C 14,12 11,15 7,16 C 3,15 0,12 0,8 L 0,3 Z"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.4, Width = 14, Height = 16, Margin = new Thickness(0, 0, 10, 0) });
+        head.Children.Add(new TextBlock { Text = "Administrator command", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        body.Children.Add(head);
+        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+            Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        body.Children.Add(new TextBlock { Text = "Runs in an elevated PowerShell only after you approve the Windows prompt. Read it first.", Foreground = (Brush)FindResource("Muted"),
+            FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) });
+        var status = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        var run = new Button { Content = "Run as administrator", BorderBrush = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Mint"), Background = Brushes.Transparent, Margin = new Thickness(0) };
+        var output = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10), Visibility = Visibility.Collapsed,
+            Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, Margin = new Thickness(0, 10, 0, 0),
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var share = new Button { Content = "Send output to agent", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        actions.Children.Add(run);
+        actions.Children.Add(status);
+        body.Children.Add(actions);
+        body.Children.Add(output);
+        body.Children.Add(share);
+        var exitCode = 0;
+        run.Click += async (_, _) =>
+        {
+            run.IsEnabled = false;
+            status.Text = "Waiting for Windows approval…";
+            try
+            {
+                (exitCode, var text) = await AdminShell.RunAsync(command, Path.Combine(data, "admin"));
+                output.Text = text.Length > 0 ? text : "(no output)";
+                output.Visibility = share.Visibility = Visibility.Visible;
+                status.Text = exitCode == 0 ? "Finished" : $"Finished with exit code {exitCode}";
+            }
+            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { status.Text = "Cancelled at the Windows prompt"; }
+            catch (Exception ex) { status.Text = ex.Message; }
+            run.IsEnabled = true;
+        };
+        share.Click += (_, _) =>
+        {
+            Prompt.Text = $"Output of the administrator command (exit code {exitCode}):\n```\n{TextSafety.Clean(output.Text)}\n```";
+            Prompt.Focus();
+            Prompt.CaretIndex = Prompt.Text.Length;
+        };
+        return new Border { Tag = "admin", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
+            BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 
     private Border QuestionCard(Question question)

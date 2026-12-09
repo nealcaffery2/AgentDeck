@@ -74,7 +74,8 @@ internal static class WorkspaceUiChecks
             new("Codex · Answer", "I can't verify live conditions for San Antonio right now. [See the current temperature and today's forecast from the National Weather Service.](https://forecast.weather.gov/MapClick.php?lat=29.4241&lon=-98.4936) Background: https://www.weather.gov/ewx/.",
                 [new("CODEX_GEMINI_FLEX_FIX.md", "C:\\x\\CODEX_GEMINI_FLEX_FIX.md", 19_000, 0, 0)]),
             new("Ollama · Delegated worker", "<think>Check the field name first.</think>Here is the fix:\n```cs\nvar tier = \"flex\";\n```", []),
-            new("Codex · Answer", "Two ways to do this.\n```question\n{\"question\": \"Which deploy target?\", \"options\": [\"Cloudflare Workers\", \"Local only\", \"Skip deploy\"], \"multi\": false}\n```", []) });
+            new("Codex · Answer", "Two ways to do this.\n```question\n{\"question\": \"Which deploy target?\", \"options\": [\"Cloudflare Workers\", \"Local only\", \"Skip deploy\"], \"multi\": false}\n```", []),
+            new("Codex · Answer", "Working through it.\n```tasks\n[{\"text\": \"Check why AgentDeck is down\", \"status\": \"done\"}, {\"text\": \"Add admin command cards\", \"status\": \"active\"}, {\"text\": \"Smoke test, commit, relaunch\", \"status\": \"pending\"}]\n```\nRun this:\n```powershell-admin\nGet-Service W32Time | Restart-Service\n```", []) });
         var window = new MainWindow(store, folder);
         var rows = ((StackPanel)window.FindName("Conversation")).Children.Cast<FrameworkElement>().ToArray();
         var reply = (StackPanel)((Border)((StackPanel)rows[1]).Children[1]).Child;
@@ -110,8 +111,22 @@ internal static class WorkspaceUiChecks
         var withHistory = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
         typeof(MainWindow).GetField("freshContext", flags)!.SetValue(window, true);
         var fresh = (string)build.Invoke(window, ["Next step", new List<Attachment>()])!;
-        Require(withHistory.Contains("Get me a md file") && !fresh.Contains("Get me a md file") && fresh.Contains("```question"),
+        Require(withHistory.Contains("Two ways to do this") && !fresh.Contains("Two ways to do this") && fresh.Contains("```question"),
             "Fresh context drops chat history; every agent is told how to ask");
+        var steps = (StackPanel)((Border)((StackPanel)rows[4]).Children[1]).Child;
+        Require(((TextBox)steps.Children[0]).Text.Contains("[admin command 1]")
+            && ((StackPanel)steps.Children.OfType<Border>().Single(x => (string?)x.Tag == "tasks").Child).Children.Count == 3
+            && steps.Children.OfType<Border>().Any(x => (string?)x.Tag == "admin") && fresh.Contains("```powershell-admin") && fresh.Contains("```tasks"),
+            "Task checklists and admin command cards render; agents are told both formats");
+        var adminDir = Path.Combine(folder, "admin-check");
+        Directory.CreateDirectory(adminDir);
+        File.WriteAllText(Path.Combine(adminDir, "t.ps1"), "Write-Output 'hello from admin'; exit 3");
+        using (var shell = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("powershell.exe",
+            AdminShell.Arguments(Path.Combine(adminDir, "t.ps1"), Path.Combine(adminDir, "t.log"))) { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            shell.WaitForExit(30_000);
+            Require(shell.ExitCode == 3 && File.ReadAllText(Path.Combine(adminDir, "t.log")).Contains("hello from admin"), "Admin wrapper captures output and exit code");
+        }
         Require(rows[0].HorizontalAlignment == HorizontalAlignment.Right && rows[1].HorizontalAlignment == HorizontalAlignment.Left, "Your messages sit right, agent replies left");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
