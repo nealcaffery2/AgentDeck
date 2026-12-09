@@ -156,6 +156,11 @@ internal static class WorkspaceUiChecks
                 "Phone access page answers only requests that come through Tailscale serve");
         }
         window.StopRemote();
+        if (File.Exists(MainWindow.VoiceModel) && Environment.GetEnvironmentVariable("AGENTDECK_VOICE_WAV") is { } wav && File.Exists(wav))
+        {
+            var heardText = MainWindow.Transcribe(File.ReadAllBytes(wav)[44..]).GetAwaiter().GetResult();
+            Require(heardText.Contains("terminal", StringComparison.OrdinalIgnoreCase), $"Push-to-talk transcribes speech on this PC ({heardText})");
+        }
         window.Remember(felix, "Done.\n```memory\n- Trevor deploys with wrangler\n```");
         Require(File.ReadAllText(Path.Combine(folder, "agents", "felix01", "MEMORY.md")).Contains("Trevor deploys with wrangler"), "Agents save new memory lines to MEMORY.md");
         var picker = (ComboBox)window.FindName("AgentPick");
