@@ -21,7 +21,7 @@ public partial class MainWindow
         ("/finish", "Wrap up this task, compact and archive the chat"),
         ("/goal", "Set or change this chat's end goal"),
         ("/routine", "Add a routine for the selected agent"),
-        ("/workers", "Send or review worker requests in this team project"),
+        ("/workers", "Open this project's compute mesh queue"),
         ("/remember", "Save a fact to the selected agent's memory"),
         ("/memory", "Open the selected agent's profile to review its memory"),
         ("/connectors", "Open Connectors"),

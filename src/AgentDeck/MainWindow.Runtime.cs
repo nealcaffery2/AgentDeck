@@ -454,7 +454,8 @@ public partial class MainWindow
         store.Save("plans", plans);
     }
 
-    private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed)
+    private void AddReview(Entry entry, string worktree, string objective, IReadOnlyList<string> changed,
+        (string Root, string BaseCommit, string? KeptCommit, string StoreKey)? mesh = null)
     {
         if (project is null) return;
         entries.Add(entry = Stamp(entry));
@@ -465,6 +466,10 @@ public partial class MainWindow
         var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         actions.Children.Add(keep);
         actions.Children.Add(discard);
+        string? reviewedCommit = mesh?.KeptCommit;
+        var merge = new Button { Content = "Merge reviewed commit", IsEnabled = reviewedCommit is not null };
+        if (mesh is not null) actions.Children.Add(merge);
+        if (reviewedCommit is not null) keep.IsEnabled = discard.IsEnabled = false;
         card.Children.Add(actions);
         async Task Decide(bool commit)
         {
@@ -476,10 +481,18 @@ public partial class MainWindow
             {
                 string result;
                 if (commit)
+                {
                     result = "Committed " + await GitWorkspace.CommitAsync(worktree, WorktreeStorage, "agentdeck: " + objective[..Math.Min(60, objective.Length)], changed, timeout.Token);
+                    if (mesh is not null)
+                    {
+                        reviewedCommit = await GitWorkspace.HeadCommitAsync(worktree, timeout.Token);
+                        merge.IsEnabled = true;
+                    }
+                }
                 else
                 {
                     await GitWorkspace.DiscardAsync(worktree, WorktreeStorage, timeout.Token);
+                    if (mesh is { } proposal) store.Save(proposal.StoreKey, "");
                     result = "Discarded worker changes.";
                 }
                 AddEntry(new Entry("AgentDeck", $"{result}\nWorktree: {worktree}", []));
@@ -493,6 +506,26 @@ public partial class MainWindow
         }
         keep.Click += async (_, _) => await Decide(true);
         discard.Click += async (_, _) => await Decide(false);
+        merge.Click += async (_, _) =>
+        {
+            if (activeRun is not null || mesh is not { } proposal || reviewedCommit is not { } commit) return;
+            merge.IsEnabled = false;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            try
+            {
+                var branch = await GitWorkspace.CurrentBranchAsync(proposal.Root, timeout.Token);
+                if (MessageBox.Show(this, $"Fast-forward {branch} to the reviewed mesh commit {commit[..8]}?",
+                    "Merge reviewed changes", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
+                {
+                    merge.IsEnabled = true;
+                    return;
+                }
+                await GitWorkspace.MergeReviewedMeshAsync(proposal.Root, branch, worktree, WorktreeStorage, proposal.BaseCommit, commit, timeout.Token);
+                AddEntry(new Entry("AgentDeck", $"Merged mesh commit {commit[..8]} into {branch}.", []));
+                _ = RefreshEnvironmentAsync();
+            }
+            catch (Exception ex) { ComposerStatus.Text = ShortError(ex); merge.IsEnabled = true; }
+        };
         ConversationScroll.ScrollToEnd();
     }
 

@@ -158,7 +158,7 @@ public partial class MainWindow
         env.Children.Add(Line("", "Library", Library, OpenLibrary));
         if (project is not null) env.Children.Add(Line("", "Project file sync", ProjectSync.Name(project.FileSync),
             () => ShowProjectSync(this, new RoutedEventArgs())));
-        if (IsTeam) env.Children.Add(Line("", "Team workers", "Send or review a local-model request", ShowTeamWorkers));
+        if (IsTeam) env.Children.Add(Line("", "Compute mesh", "Route and review jobs across your team", ShowTeamWorkers));
         body.Children.Add(Card(env));
 
         // Context: what this chat sends to the model, by part.

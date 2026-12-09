@@ -63,6 +63,12 @@ public partial class MainWindow : Window
     {
         if (ProjectsList.SelectedItem is not Project selected)
             return;
+        if (offeredWorker is { } previous && (previous.ProjectId != selected.Id || previous.Folder != selected.Team))
+        {
+            offeredWorker = null;
+            try { TeamWorkers.Withdraw(previous.Folder, machine); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(ShortError(ex)); }
+        }
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
         if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)

@@ -47,11 +47,15 @@ Open **Project file sync** under Chats and choose the working project folder.
 
 For the folder-based methods, choose **Also sync team chat and worker requests in this folder** to reuse that folder for the team. If you choose GitHub, team chat and worker requests continue to use the separate team folder from Project settings.
 
-## Team workers
+## Compute mesh
 
-Both computers open a team project that uses the same synced folder. In Overview, select **Team workers**, or enter `/workers`. The worker copies their ID and shares it with the requester. The requester enters that ID and sends a text prompt. The worker refreshes requests, previews the prompt, chooses an available local Ollama model, and selects **Run and share result**. The requester refreshes to read the reply.
+Open the same team project on both PCs and select **Compute mesh** in Overview, or type `/workers`. Pick a local model and choose **Offer this PC**. Leave **Worker ID** blank to route to a compatible peer with the fewest pending jobs, or enter a worker ID to assign the job yourself. Capacity expires when a peer stops checking in, and every incoming job requires approval.
 
-Use a shared folder limited to the intended teammates. Pending requests and replies are files in its `agentdeck-workers` subfolder. The worker runs one text-only job at a time, with a five-minute limit. It returns text for review and receives only the submitted prompt, with no automatic attachments, local skills, or tools.
+- **Text answer** sends the prompt to the worker's local model. This needs no cloud plan.
+- **Git coding job** matches peers on the same commit and needs a tool-capable local model. The worker runs in an isolated worktree. They can allow the locally configured validation command. The requester opens the proposed files in a separate review worktree, reviews and commits the diff, then can approve a fast-forward merge into a clean branch still on the job's original commit.
+- **Cloud review** can go to a peer who offers Codex or Claude. **Queue cloud review** starts that step from a completed job. The reviewer explicitly approves sending the displayed prompt to their chosen provider. AgentDeck does not send the project directory or enable its browser, terminal, or connector tools for the review.
+
+The queue displays assignments, running jobs, results, cancellations, and interrupted jobs. Cancel or retry from your own jobs. Use a shared folder limited to the intended teammates. Both peers should use this version for code and cloud review jobs.
 
 ## Use AgentDeck from Claude Code or Codex
 

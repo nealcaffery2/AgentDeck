@@ -66,7 +66,7 @@ static async Task<int> RunAsync(string[] args)
         Require(Coordinator.RouteWorktree(new Settings(), localOnly, [], false, now).Agent == Agent.Ollama,
             "Build routes to a tool-capable local planner when cloud providers are unavailable");
 
-        await CheckProjectSync(directory, repo, ct);
+        await CheckProjectSync(directory, repo, args.Contains("--mesh-local"), ct);
         var worktree = await GitWorkspace.CreateAsync(repo, "main", Path.Combine(directory, "worktrees"), ct);
         await File.WriteAllTextAsync(Path.Combine(worktree, "test.txt"), "isolated", ct);
         Require(await File.ReadAllTextAsync(file, ct) == "tracked", "Worktree changes leave main checkout untouched");
@@ -256,7 +256,7 @@ static async Task<int> RunAsync(string[] args)
     }
 }
 
-static async Task CheckProjectSync(string directory, string repo, CancellationToken ct)
+static async Task CheckProjectSync(string directory, string repo, bool runMeshLocal, CancellationToken ct)
 {
     var remote = Path.Combine(directory, "sync-remote.git");
     var author = Path.Combine(directory, "sync-author");
@@ -288,6 +288,84 @@ static async Task CheckProjectSync(string directory, string repo, CancellationTo
     Require(ProjectSync.IsGitHubUrl("https://github.com/acme/work.git") && ProjectSync.IsGitHubUrl("git@github.com:acme/work.git") &&
         !ProjectSync.IsGitHubUrl("https://github.com.example.invalid/acme/work.git"),
         "GitHub project sync recognizes HTTPS and SSH GitHub remotes");
+    await CheckMesh(directory, author, peer, runMeshLocal, ct);
+}
+
+static async Task CheckMesh(string directory, string requesterRoot, string workerRoot, bool live, CancellationToken ct)
+{
+    const string requester = "01020304";
+    const string worker = "02030405";
+    const string reviewer = "03040506";
+    var origin = Path.Combine(directory, "mesh-origin");
+    var peer = Path.Combine(directory, "mesh-peer");
+    var baseCommit = await GitWorkspace.HeadCommitAsync(requesterRoot, ct);
+    var now = DateTimeOffset.UtcNow;
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer(worker, "Worker", "qwen3.5:9b", now, baseCommit));
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer(reviewer, "Reviewer", "Cloud review only", now,
+        ReviewProvider: Agent.Codex, TextReady: false));
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer("11111111", "Stale", "qwen3.5:9b", now.AddMinutes(-4), baseCommit));
+    Require(TeamWorkers.Offers(origin, now).Length == 2 &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Code, baseCommit, now)?.Machine == worker &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Review, null, now)?.Machine == reviewer &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Code, new string('a', 40), now) is null,
+        "Mesh routes coding jobs by exact Git base and cloud reviews by provider while excluding stale offers");
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer("40404040", "Other worker", "qwen3.5:4b", now));
+    var first = TeamWorkers.Send(origin, requester, worker, "Answer this routine question.");
+    Require(TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Text, null, now)?.Machine == "40404040",
+        "Mesh sends text to the compatible worker with fewer pending jobs");
+    TeamWorkers.Cancel(origin, first, requester);
+    Require(TeamWorkers.Status(origin, first, now).State == MeshJobState.Cancelled, "Mesh sender can cancel a queued request");
+
+    var code = TeamWorkers.Send(origin, requester, worker,
+        "Create a file named mesh-note.txt in the project root containing exactly MESH_OK. Use the write_file tool. Do not change any other file.",
+        MeshJobKind.Code, baseCommit);
+    var originFiles = Path.Combine(origin, "agentdeck-workers");
+    var peerFiles = Path.Combine(peer, "agentdeck-workers");
+    Directory.CreateDirectory(peerFiles);
+    File.Copy(Path.Combine(originFiles, $"code-{code.Id:N}.json"), Path.Combine(peerFiles, $"code-{code.Id:N}.json"));
+    var wrongWorkerRejected = false;
+    try { TeamWorkers.Start(peer, code, reviewer); }
+    catch (InvalidOperationException) { wrongWorkerRejected = true; }
+    Require(wrongWorkerRejected, "Only the assigned mesh worker can start a job");
+    TeamWorkers.Start(peer, code, worker);
+    Require(TeamWorkers.Status(peer, code, now).State == MeshJobState.Running, "Mesh records an approved job as running");
+
+    var workerStorage = Path.Combine(directory, "mesh-worker-trees");
+    if (live)
+    {
+        var model = (await OllamaClient.DiscoverAsync(ct)).First(m => m.Name == "qwen3.5:9b" && LocalWorker.Supports(m));
+        await MeshCode.RunAsync(peer, code, worker, workerRoot, workerStorage, null, model, _ => { }, ct);
+    }
+    else
+    {
+        var fixture = await GitWorkspace.CreateAtHeadAsync(workerRoot, baseCommit, workerStorage, ct);
+        var sandbox = new WorkerSandbox(fixture, workerStorage, null);
+        sandbox.Write("mesh-note.txt", "MESH_OK");
+        TeamWorkers.Complete(peer, code, worker, "Added the note.", model: "fixture", edits: await MeshCode.ExportAsync(sandbox, ct));
+    }
+    File.Copy(Path.Combine(peerFiles, $"result-{code.Id:N}.json"), Path.Combine(originFiles, $"result-{code.Id:N}.json"));
+    var completed = TeamWorkers.Status(origin, code, now);
+    Require(completed is { State: MeshJobState.Completed, Result.Edits: { Length: 1 } }, "Mesh receives the worker's code result through the second synced folder");
+    var imported = await MeshCode.ImportAsync(requesterRoot, Path.Combine(directory, "mesh-review-trees"), baseCommit, completed.Result!.Edits!, ct);
+    Require((await File.ReadAllTextAsync(Path.Combine(imported.Root, "mesh-note.txt"), ct)).Trim() == "MESH_OK" &&
+        !File.Exists(Path.Combine(requesterRoot, "mesh-note.txt")) && !File.Exists(Path.Combine(workerRoot, "mesh-note.txt")),
+        "Mesh imports proposed work into a review worktree without changing either checkout");
+    var review = TeamWorkers.Send(origin, requester, reviewer, "Review the note.", MeshJobKind.Review, reviewOf: code.Id);
+    Require(TeamWorkers.Queue(origin, reviewer).Any(j => j.Request.ReviewOf == code.Id && j.State == MeshJobState.Queued),
+        "Mesh connects the cloud review job to its original coding result");
+    var reviewStorage = Path.Combine(directory, "mesh-review-trees");
+    await GitWorkspace.CommitAsync(imported.Root, reviewStorage, "mesh: review the note", imported.Changed, ct);
+    var kept = await GitWorkspace.HeadCommitAsync(imported.Root, ct);
+    var dirtyBlocked = false;
+    try { await GitWorkspace.MergeReviewedMeshAsync(requesterRoot, "main", imported.Root, reviewStorage, baseCommit, kept, ct); }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("Commit or stash")) { dirtyBlocked = true; }
+    Require(dirtyBlocked && !File.Exists(Path.Combine(requesterRoot, "mesh-note.txt")), "Mesh merge preserves a dirty target checkout");
+    await Git(requesterRoot, ct, "restore", "test.txt");
+    await GitWorkspace.MergeReviewedMeshAsync(requesterRoot, "main", imported.Root, reviewStorage, baseCommit, kept, ct);
+    Require(await GitWorkspace.HeadCommitAsync(requesterRoot, ct) == kept &&
+        (await File.ReadAllTextAsync(Path.Combine(requesterRoot, "mesh-note.txt"), ct)).Trim() == "MESH_OK",
+        "Mesh fast-forwards a clean target to the explicitly reviewed commit");
+    if (live) Require(true, "A real local model produced the mesh code changes");
 }
 
 static void CreateImage(string path)

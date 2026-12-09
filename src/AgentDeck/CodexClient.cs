@@ -17,14 +17,16 @@ internal sealed class CodexClient : IDisposable
     // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
     private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
 
-    public CodexClient(string workspace)
+    public CodexClient(string workspace, bool useTools = true)
     {
         Directory.CreateDirectory(workspace);
-        var off = UserServers.Value.SelectMany(name => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]+$")
+        var off = UserServers.Value.Where(name => !useTools || name != BrowserTool.Server && name != DeckTools.Server &&
+            Connectors.All.All(connector => connector.Id != name))
+            .SelectMany(name => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]+$")
             ? new[] { "-c", $"mcp_servers.{name}.enabled=false" }
             : throw new InvalidOperationException($"Codex has an MCP server AgentDeck cannot switch off ({name}), so AgentDeck did not start it."));
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", .. Isolation, "-c", BrowserTool.CodexConfig, .. off,
+            ["app-server", "--listen", "stdio://", .. Isolation, .. (useTools ? new[] { "-c", BrowserTool.CodexConfig } : []), .. off,
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
     }
 
@@ -40,7 +42,7 @@ internal sealed class CodexClient : IDisposable
         if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
-        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != DeckTools.Server && Connectors.All.All(c => c.Id != x)).ToArray();
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)
