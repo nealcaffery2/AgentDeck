@@ -19,7 +19,7 @@
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown') return true;
     if (e.ctrlKey && e.key === 'c' && term.hasSelection()) { navigator.clipboard.writeText(term.getSelection()); return false; }
-    if (e.ctrlKey && e.key === 'v') { navigator.clipboard.readText().then((t) => term.paste(t)); return false; }
+    if (e.ctrlKey && e.key === 'v') return false; // let the browser's own paste reach xterm once
     return true;
   });
   window.chrome.webview.addEventListener('message', (e) => {

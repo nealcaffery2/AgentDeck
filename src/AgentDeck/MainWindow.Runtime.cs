@@ -286,7 +286,6 @@ public partial class MainWindow
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
-        activeRun = cancellation;
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = draft.ToArray(), Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
@@ -294,6 +293,7 @@ public partial class MainWindow
         WorkspaceSession.Current.Value = session;
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(question, ct)).Task;
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(request, ct)).Task;
+        activeRun = cancellation; // after the setup above, which can throw, so a failed start never leaves Run disabled
         SetBusy(true);
         RefreshOverview();
         TextBox? streaming = null;

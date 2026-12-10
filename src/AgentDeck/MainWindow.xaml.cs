@@ -343,7 +343,7 @@ public partial class MainWindow : Window
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             ApplyAppearance();
-            RenderAll();
+            if (activeRun is null) RenderAll(); // re-rendering mid-run would detach the reply that is still streaming
             CheckForUpdate(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
@@ -678,11 +678,16 @@ public partial class MainWindow : Window
             foreach (var (alt, source) in images)
             {
                 var picture = new BitmapImage();
-                picture.BeginInit();
-                picture.UriSource = source;
-                picture.DecodePixelWidth = 480;
-                picture.CacheOption = BitmapCacheOption.OnLoad;
-                picture.EndInit();
+                try
+                {
+                    picture.BeginInit();
+                    picture.UriSource = source;
+                    picture.DecodePixelWidth = 480;
+                    picture.CacheOption = BitmapCacheOption.OnLoad;
+                    picture.EndInit();
+                }
+                // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
+                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
                 var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
                 System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
                 strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });

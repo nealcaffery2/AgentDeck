@@ -167,7 +167,8 @@ internal static class TeamWorkers
         CheckWorker(request, machine);
         if (Status(folder, request, DateTimeOffset.UtcNow).State != MeshJobState.Queued)
             throw new InvalidOperationException("Only a queued job can start. The sender can retry an interrupted job.");
-        Write(folder, $"running-{request.Id:N}.json", new MeshJobMarker(machine, DateTimeOffset.UtcNow));
+        // Status already ignored any marker that is there (wrong PC, half-synced), so replace it rather than fail forever.
+        Write(folder, $"running-{request.Id:N}.json", new MeshJobMarker(machine, DateTimeOffset.UtcNow), replace: true);
     }
 
     internal static async Task<AgentResult?> RunAsync(string folder, TeamWorkRequest request, string machine,
@@ -193,7 +194,7 @@ internal static class TeamWorkers
         text = TextSafety.Clean(text);
         if (string.IsNullOrWhiteSpace(text)) text = "The worker returned no summary.";
         Write(folder, $"result-{request.Id:N}.json", new TeamWorkResult(request.Id, machine,
-            text.Length > ResultLimit ? text[..(ResultLimit - 6)] + "\n[cut]" : text, state, model, edits, validationExit));
+            text.Length > ResultLimit ? text[..(ResultLimit - 6)] + "\n[cut]" : text, state, model, edits, validationExit), replace: Result(folder, request) is null);
     }
 
     private static void CheckWorker(TeamWorkRequest request, string machine)

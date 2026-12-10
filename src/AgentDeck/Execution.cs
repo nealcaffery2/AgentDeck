@@ -266,11 +266,12 @@ internal static class LocalWorker
             {
                 var name = call.Get("function").Str("name") ?? "";
                 var args = call.Get("function").Get("arguments");
-                if (args.ValueKind == JsonValueKind.String)
-                    args = JsonDocument.Parse(args.GetString()!).RootElement;
                 string result;
                 try
                 {
+                    // Small models sometimes send arguments as broken JSON text; tell the model instead of ending the run.
+                    if (args.ValueKind == JsonValueKind.String)
+                        args = JsonDocument.Parse(args.GetString()!).RootElement;
                     result = name switch
                     {
                         "list_files" => box.List(args.Str("path") ?? ""),

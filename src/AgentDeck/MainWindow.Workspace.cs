@@ -53,6 +53,8 @@ public partial class MainWindow
         {
             if (SettingsPanel.IsVisible && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
             if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed;
+            // The terminal is a WebView2 too, and Windows draws those above every WPF panel.
+            if (tools.TryGetValue("Terminal", out var terminal)) terminal.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Terminal" ? Visibility.Visible : Visibility.Collapsed;
         };
     }
 
@@ -340,7 +342,7 @@ public partial class MainWindow
     private void OpenFile(string path)
     {
         if (fileView is null || fileTitle is null) return;
-        try { fileView.Text = Preview(path); } catch (IOException ex) { fileView.Text = ex.Message; }
+        try { fileView.Text = Preview(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fileView.Text = ex.Message; }
         fileTitle.Text = Path.GetRelativePath(Root, path) + "  ·  live";
         fileWatch?.Dispose();
         fileWatch = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size, EnableRaisingEvents = true };

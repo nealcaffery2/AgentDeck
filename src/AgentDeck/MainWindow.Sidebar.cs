@@ -144,8 +144,8 @@ public partial class MainWindow
         var dialog = new Window { Owner = this, Title = "Rename chat", SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
             Content = new StackPanel { Margin = new Thickness(16), Children = { box, ok } } };
         ok.Click += (_, _) => dialog.DialogResult = true;
-        box.SelectAll();
-        box.Focus();
+        dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+        dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) dialog.Close(); };
         if (dialog.ShowDialog() != true || box.Text.Trim().Length == 0) return;
         projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim() };
         store.Save("projects", projects);

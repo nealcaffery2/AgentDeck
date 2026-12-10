@@ -21,9 +21,13 @@ internal static class BrowserTool
         get
         {
             if (VaultEntries == 0) return null;
-            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-                foreach (var candidate in new[] { Path.Combine(dir.FullName, "AgentDeck.Mcp.exe"), Path.Combine(dir.FullName, "artifacts", "mcp", "AgentDeck.Mcp.exe") })
-                    if (File.Exists(candidate)) return candidate;
+            var beside = Path.Combine(AppContext.BaseDirectory, "AgentDeck.Mcp.exe");
+            if (File.Exists(beside)) return beside;
+            // A source checkout keeps the proxy under artifacts\mcp. Only trust a parent folder that is the checkout itself,
+            // so an installed copy never runs an exe someone dropped higher up the drive.
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory).Parent; dir is not null; dir = dir.Parent)
+                if (Directory.Exists(Path.Combine(dir.FullName, "src", "AgentDeck.Mcp")) && Path.Combine(dir.FullName, "artifacts", "mcp", "AgentDeck.Mcp.exe") is var built && File.Exists(built))
+                    return built;
             return null;
         }
     }
@@ -41,7 +45,7 @@ internal static class BrowserTool
 
     private static string CodexChrome => !AttachChrome ? ""
         : Proxy is { } proxy
-            ? ", " + Server + " = { command = '" + proxy + "', args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Embedded ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
+            ? ", " + Server + " = { command = " + System.Text.Json.JsonSerializer.Serialize(proxy) + ", args = [\"--browser-proxy\"], startup_timeout_sec = 60" + (Embedded ? ", env = { AGENTDECK_BROWSER_URL = \"" + BrowserDriver.Url + "\" }" : "") + " }"
             : ", " + Server + " = { command = \"cmd\", args = [\"/c\", \"npx\", \"-y\", \"" + Package + "\", \"" + Arg + "\"], startup_timeout_sec = 60 }";
 
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.

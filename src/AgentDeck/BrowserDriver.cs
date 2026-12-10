@@ -175,9 +175,13 @@ internal static class LocalBrowser
             {
                 var name = call.Get("function").Str("name") ?? "";
                 var args = call.Get("function").Get("arguments");
-                if (args.ValueKind == JsonValueKind.String) args = JsonDocument.Parse(args.GetString()!).RootElement;
                 string result;
-                try { result = await invoke(name, args, dataFolder); }
+                try
+                {
+                    // Small models sometimes send arguments as broken JSON text; tell the model instead of ending the run.
+                    if (args.ValueKind == JsonValueKind.String) args = JsonDocument.Parse(args.GetString()!).RootElement;
+                    result = await invoke(name, args, dataFolder);
+                }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException) { result = "Error: " + TextSafety.Clean(ex.Message); }
                 delta($"\n[browser] {name} {Brief(args)}\n");
                 messages.Add(new { role = "tool", tool_name = name, content = result.Length > 9000 ? result[..9000] : result });

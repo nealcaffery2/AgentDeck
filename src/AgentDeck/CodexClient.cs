@@ -47,7 +47,9 @@ internal sealed class CodexClient : IDisposable
         using var cli = System.Diagnostics.Process.Start(start)!;
         _ = cli.StandardError.ReadToEndAsync();
         var output = cli.StandardOutput.ReadToEndAsync();
-        if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
+        var exited = cli.WaitForExit(30_000);
+        if (!exited) try { cli.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        if (!exited || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
         return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray();

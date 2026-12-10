@@ -200,7 +200,10 @@ internal static class GitHubSync
         {
             var fresh = await Review(folder, selected, ct);
             if (fresh.Head != review.Head || fresh.Fingerprint != review.Fingerprint || !fresh.Paths.SequenceEqual(review.Paths)) throw new InvalidOperationException("Files changed after your review. Review again before committing.");
-            await Git(folder, ct, null, ["--literal-pathspecs", "add", "--", .. fresh.Paths]);
+            // A path already staged as deleted (git rm, the old side of git mv) is in neither the index nor the folder, and
+            // "git add" refuses it. "commit --only" below still picks it up.
+            var addable = fresh.Paths.Where(p => File.Exists(Path.Combine(folder, p)) || Directory.Exists(Path.Combine(folder, p))).ToArray();
+            if (addable.Length > 0) await Git(folder, ct, null, ["--literal-pathspecs", "add", "--", .. addable]);
             await Git(folder, ct, null, ["--literal-pathspecs", "commit", "--only", "-m", message.Trim(), "--", .. fresh.Paths]);
             return await Git(folder, ct, null, "rev-parse", "--short", "HEAD");
         }

@@ -25,6 +25,12 @@ public partial class App : Application
             Shutdown(0);
             return;
         }
+        // One failed click (a locked file, a busy clipboard) should say what went wrong, not close the app.
+        DispatcherUnhandledException += (_, error) =>
+        {
+            error.Handled = true;
+            MessageBox.Show(TextSafety.Clean(error.Exception.Message), "AgentDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
+        };
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
         try
         {

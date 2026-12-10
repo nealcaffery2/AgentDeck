@@ -100,7 +100,8 @@ internal static class BrowserProxy
     // ponytail: assumes list_pages marks the active page with "selected" on its line. If that format changes this returns null and every fill is refused (fails closed).
     internal static string? SelectedHost(string listPages)
     {
-        var line = listPages.Split('\n').FirstOrDefault(l => l.Contains("selected", StringComparison.OrdinalIgnoreCase));
+        // The marker must be outside the URL: a background tab at https://site/?selectedTab=1 is not the selected page.
+        var line = listPages.Split('\n').FirstOrDefault(l => Regex.Replace(l, @"https?://[^\s\]\)]+", "").Contains("selected", StringComparison.OrdinalIgnoreCase));
         var url = line is null ? null : Regex.Match(line, @"https?://[^\s\]\)]+").Value;
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
     }

@@ -60,6 +60,8 @@ internal static class BrowserControlChecks
         TeamChat.Write(shared, "pcA", mine);
         TeamChat.Write(shared, "pcB", [new Entry("You", "from B", [], t0.AddSeconds(5), Id: "b1", Origin: "pcB", Sender: "Sam"), new Entry("Codex", "reply", [], t0.AddSeconds(9), Id: "b2", Origin: "pcB")]);
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
+        File.AppendAllLines(Path.Combine(TeamChat.Dir(shared), "chat-pcB.jsonl"), [System.Text.Json.JsonSerializer.Serialize(new Entry("You", "forged", [], t0.AddSeconds(1), Id: "x1", Origin: "pcA"))]);
+        Require(TeamChat.ReadOthers(shared, "pcA").All(e => e.Id != "x1"), "A message in another PC's file that claims to be ours is ignored");
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
 
         // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.

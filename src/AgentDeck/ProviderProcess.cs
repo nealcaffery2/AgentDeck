@@ -50,8 +50,28 @@ internal sealed class ProviderProcess : IDisposable
     }
 
     public Task<string> Errors => error;
-    public async Task<string?> ReadLineAsync(CancellationToken ct) => await process.StandardOutput.ReadLineAsync(ct);
-    public async Task<string> ReadAllAsync(CancellationToken ct) => await process.StandardOutput.ReadToEndAsync(ct);
+    // Redirected stdout is a synchronous pipe on Windows, so a token alone cannot interrupt a read from a silent child. Kill it instead.
+    public async Task<string?> ReadLineAsync(CancellationToken ct)
+    {
+        using var kill = ct.Register(Kill);
+        var line = await process.StandardOutput.ReadLineAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        return line;
+    }
+
+    public async Task<string> ReadAllAsync(CancellationToken ct)
+    {
+        using var kill = ct.Register(Kill);
+        var text = await process.StandardOutput.ReadToEndAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        return text;
+    }
+
+    private void Kill()
+    {
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
 
     public async Task<int> ExitAsync(CancellationToken ct)
     {
@@ -67,8 +87,7 @@ internal sealed class ProviderProcess : IDisposable
 
     public void Dispose()
     {
-        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
-        catch (InvalidOperationException) { }
+        try { Kill(); }
         finally { process.Dispose(); }
     }
 }

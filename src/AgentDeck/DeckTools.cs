@@ -149,7 +149,7 @@ internal static class DeckTools
                             toDeck = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
                         }
                         toDeck!.WriteLine(new JsonObject { ["tool"] = request["params"]?["name"]?.GetValue<string>(), ["args"] = request["params"]?["arguments"]?.DeepClone(), ["session"] = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_SESSION") }.ToJsonString());
-                        text = JsonSerializer.Deserialize<string>(fromDeck!.ReadLine() ?? "\"AgentDeck closed the connection.\"")!;
+                        text = JsonSerializer.Deserialize<string>(fromDeck!.ReadLine() ?? throw new IOException("AgentDeck closed the connection"))!;
                         failed = text.StartsWith("Error: ", StringComparison.Ordinal);
                     }
                     catch (Exception ex) when (ex is TimeoutException or IOException)

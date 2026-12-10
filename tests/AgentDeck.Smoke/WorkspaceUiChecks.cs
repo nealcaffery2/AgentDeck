@@ -47,6 +47,10 @@ internal static class WorkspaceUiChecks
         foreach (var (key, color) in expected)
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
+        var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
+        _ = new ContextMenu { Items = { submenu } };
+        submenu.ApplyTemplate();
+        Require(submenu.Template.FindName("PART_Popup", submenu) is System.Windows.Controls.Primitives.Popup, "Menu items with children have a submenu to open");
         var root = (FrameworkElement)window.Content;
         foreach (var width in new[] { 960d, 1320d })
         {
