@@ -82,6 +82,36 @@ details p {margin:-.25rem 2rem 1.5rem 2.55rem;color:var(--subink);max-width:40ch
 .fork:before {content:"";position:absolute;bottom:100%;height:17px;left:50%;border-left:1px solid var(--subink)}
 .merge {transform:rotate(180deg);margin:0 0 16px}
 .diagram[data-stage="plan"] .start,.diagram[data-stage="route"] .task,.diagram[data-stage="review"] .end {background:var(--forest);color:var(--text)}
+.pull {padding-block:clamp(1.5rem,3vw,3rem) clamp(3.25rem,6vw,6.5rem)}
+.pull h2 span {color:var(--mint)}
+.pull .flow-heading p {color:var(--muted);max-width:40ch}
+.pull .figure {max-width:none;margin-top:clamp(1.75rem,3vw,3rem)}
+.hole-stage {aspect-ratio:21/10;overflow:hidden;isolation:isolate}
+.hole-stage.no-gl {background:radial-gradient(circle at 36% 50%,#000 0 5%,#1f4a3b 6%,var(--stage) 30%)}
+.hole-stage canvas {position:absolute;inset:0;width:100%;height:100%;display:block}
+.deck-out {position:absolute;inset:0 0 0 62%;display:grid;align-content:center;justify-items:start;padding-right:3%;pointer-events:none}
+.deck-card .wordmark {display:inline-flex;font-size:clamp(1.9rem,3.7vw,3.5rem);gap:.28em;min-height:0}
+.deck-card .wordmark img {width:.92em;height:.92em}
+.route {display:grid;gap:.85rem;margin:clamp(1rem,1.8vw,1.7rem) 0 0}
+.route dt {font:.72rem/1.3 var(--mono);color:var(--muted)}
+.route dd {margin:.15rem 0 0;font-size:clamp(.95rem,1.25vw,1.15rem);line-height:1.35}
+.route-pick {font:700 1.3em/1.1 var(--display);letter-spacing:-.035em;color:var(--mint);margin-right:.5em}
+.route-why {color:var(--muted)}
+.armed .deck-card:not(.burst) {opacity:0}
+.deck-card.burst {animation:deck-burst .95s cubic-bezier(.16,1,.3,1) both}
+@keyframes deck-burst {
+ from {opacity:0;transform:translate(var(--fx,0),var(--fy,0)) scale(.1);filter:blur(10px)}
+ 55% {opacity:1;filter:blur(0)}
+ to {opacity:1;transform:none;filter:blur(0)}
+}
+.hole-toggle {background:none;border:0;padding:0 .2rem;min-height:44px;font:inherit;color:var(--muted);text-decoration:underline;text-underline-offset:.3em}
+.hole-toggle:hover {color:var(--text)}
+@media(max-width:700px) {
+ .hole-stage {aspect-ratio:10/14}
+ .hole-stage.no-gl {background:radial-gradient(circle at 50% 30%,#000 0 8%,#1f4a3b 9%,var(--stage) 40%)}
+ .deck-out {inset:57% 0 0;justify-items:center;align-content:start;text-align:center;padding:0 1rem}
+ .route-why {display:block}.route-pick {margin:0}
+}
 .downloads .flow-heading {margin-bottom:2rem}
 .under {font-size:.9rem}
 .package {border-top:1px solid var(--line);padding-block:1.55rem;gap:2rem}
