@@ -112,3 +112,6 @@ section[id] {scroll-margin-top:1.2rem}
  *,*:before,*:after {scroll-behavior:auto!important;transition:none!important}
  .primary:hover {transform:none}
 }
+@media(max-width:360px) {
+ .mast nav a:first-child {display:none}
+}
