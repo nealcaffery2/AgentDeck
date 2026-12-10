@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Style="{StaticResource {x:Type Window}}" Title="AgentDeck" Icon="AgentDeck.ico" Width="1320" Height="820" MinWidth="960" MinHeight="680"
-        WindowStartupLocation="CenterScreen" Loaded="OnLoaded" AllowDrop="True" PreviewDragOver="DragAttachment" PreviewDragLeave="DragLeft" PreviewDrop="DropAttachment">
+        WindowStartupLocation="CenterScreen" Loaded="OnLoaded" PreviewMouseDown="DismissUsageOnOutsideClick" Deactivated="DismissUsageOnDeactivate" AllowDrop="True" PreviewDragOver="DragAttachment" PreviewDragLeave="DragLeft" PreviewDrop="DropAttachment">
   <WindowChrome.WindowChrome><WindowChrome CaptionHeight="58" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <DockPanel>
     <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,0,0,0" Height="58">
@@ -21,7 +21,7 @@
           <Button x:Name="SkillsButton" Style="{StaticResource QuietButton}" Content="Skills" Click="ShowSkills"/>
           <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
-                 StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
+                 StaysOpen="True" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
             <Border Width="380" Margin="0,0,12,16" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,16">
               <Border.Effect><DropShadowEffect BlurRadius="18" ShadowDepth="6" Direction="270" Opacity="0.45" Color="Black"/></Border.Effect>
               <StackPanel>
@@ -37,9 +37,9 @@
               </StackPanel>
             </Border>
           </Popup>
-          <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ShowConnectors"/>
-          <Button Style="{StaticResource QuietButton}" Content="GitHub" Click="ShowGitHub"/>
-          <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
+          <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ToggleToolbarPanel"/>
+          <Button Style="{StaticResource QuietButton}" Content="GitHub" Click="ToggleToolbarPanel"/>
+          <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ToggleToolbarPanel"/>
           <Border Width="1" Margin="8,16,4,16" Background="{DynamicResource Line}"/>
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
           <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MaximizeWindow" AutomationProperties.Name="Maximize"><TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
@@ -87,7 +87,16 @@
             <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <Expander x:Name="LocalModelsSection" Header="Local models" Foreground="{DynamicResource Text}" IsExpanded="True" Margin="4,0,0,12">
+              <ItemsControl x:Name="LocalModelsList" Margin="20,4,0,0" AutomationProperties.Name="Local models">
+                <ItemsControl.ItemTemplate><DataTemplate>
+                  <DockPanel Margin="0,3,0,3">
+                    <Image DockPanel.Dock="Left" Source="{Binding Icon}" Width="20" Height="20" Margin="0,0,6,0" VerticalAlignment="Top" Focusable="False"/>
+                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"/>
+                  </DockPanel>
+                </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </Expander>
             <TextBlock x:Name="SyncStatus" TextWrapping="Wrap" FontSize="11" LineHeight="16" Foreground="{DynamicResource Muted}" Margin="4,0,0,8" Cursor="Hand" ToolTip="Codex and Claude Code found on this PC. Click to see their recent sessions and follow a folder." MouseLeftButtonUp="ShowSync"/>
             <Button Content="Refresh health" Click="RefreshHealth" Style="{StaticResource QuietButton}" Foreground="{DynamicResource Muted}" HorizontalContentAlignment="Left"/>
           </StackPanel></ScrollViewer>

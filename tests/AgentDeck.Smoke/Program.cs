@@ -24,6 +24,7 @@ static async Task<int> RunAsync(string[] args)
             await ComputeChecks.RunAsync();
             return 0;
         }
+        if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();

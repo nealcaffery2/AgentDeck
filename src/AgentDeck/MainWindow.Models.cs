@@ -202,7 +202,10 @@ public partial class MainWindow
                     var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
                     if (!installed.Completion) throw new InvalidOperationException("The model downloaded but is not available for chat in this Ollama version.");
                     settings = settings with { LocalModel = installed.Id, LocalPaused = false }; store.Save("settings", settings);
-                    roster = roster with { Models = models }; RefreshAgents("Ollama · " + installed.Label);
+                    roster = roster with { Models = models.Concat(ComputeDevices.Models(computeProbes)).ToArray() };
+                    RefreshLocalModels();
+                    RenderUsage();
+                    RefreshAgents("Ollama · " + installed.Label);
                     progress.Text = $"Ready and selected: {installed.Name}. Detected capabilities: {string.Join(", ", installed.Capabilities)}. Set worker/orchestrator choices in Edit agent.";
                 }
                 catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException)

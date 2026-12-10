@@ -19,6 +19,14 @@ public partial class MainWindow
             Dispatcher.BeginInvoke(() => UsageRefresh.Focus(), System.Windows.Threading.DispatcherPriority.Input);
     }
 
+    private void DismissUsageOnOutsideClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (UsagePopup.IsOpen && !UsageButton.IsMouseOver && !UsageRing.IsMouseOver && !UsagePopup.Child.IsMouseOver)
+            UsagePopup.IsOpen = false;
+    }
+
+    private void DismissUsageOnDeactivate(object? sender, EventArgs e) => UsagePopup.IsOpen = false;
+
     private void UsageKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key != System.Windows.Input.Key.Escape) return;

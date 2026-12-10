@@ -72,18 +72,6 @@ internal static class OllamaClient
         if (served is null or < 64000) throw new InvalidOperationException("Ollama did not report the required live 64K Hermes context. The response was not accepted as verified execution.");
     }
 
-    public static async Task<string> ResidentStatusAsync(CancellationToken ct)
-    {
-        var state = await Http.GetFromJsonAsync<JsonElement>("api/ps", ct);
-        var loaded = state.Get("models").Items().Take(4).Select(model =>
-        {
-            var vram = model.Get("size_vram");
-            var memory = vram.ValueKind == JsonValueKind.Number && vram.TryGetInt64(out var bytes) ? $" / {bytes / 1073741824.0:0.0} GiB VRAM" : "";
-            return $"{model.Str("name") ?? "Unnamed model"}{memory}";
-        }).ToArray();
-        return loaded.Length == 0 ? "No model loaded" : "Loaded: " + string.Join(", ", loaded);
-    }
-
     public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
     {
         var list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);

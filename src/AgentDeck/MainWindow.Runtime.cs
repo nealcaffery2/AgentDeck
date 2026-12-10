@@ -9,6 +9,8 @@ namespace AgentDeck;
 
 public partial class MainWindow
 {
+    internal sealed record LocalModelRow(string Label, ImageSource Icon);
+
     private Roster roster = new(false, false, []);
     private List<Assignment> usage = [];
     private List<RunRecord> runs = [];
@@ -53,18 +55,16 @@ public partial class MainWindow
         var snapshot = settings;
         CodexHealth.Text = HealthText("Codex", "codex", snapshot.CodexPaused);
         ClaudeHealth.Text = HealthText("Claude Code", "claude", snapshot.ClaudePaused);
-        LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : "Ollama · Checking local service";
+        LocalModelsSection.Header = "Checking local models…";
         var probes = RefreshComputeAsync();
         var results = await Task.WhenAll(CheckCodex(snapshot), CheckClaude(snapshot));
         LocalModel[] models = [];
-        string? resident = null;
         try
         {
             if (!snapshot.LocalPaused)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
                 models = await OllamaClient.DiscoverAsync(timeout.Token);
-                resident = await OllamaClient.ResidentStatusAsync(timeout.Token);
             }
         }
         catch (Exception) { /* Health display reports unavailability. */ }
@@ -76,14 +76,23 @@ public partial class MainWindow
         roster = new Roster(results[0].Ready, results[1].Ready, models);
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
-        LocalHealth.Text = snapshot.LocalPaused ? "Ollama · Paused" : models.Length == 0
-            ? "Ollama · No local models available" : $"Ollama · {models.Length} local models ({models.Count(m => m.Vision)} vision)" +
-                (resident is null ? "" : $"\n{resident}");
-        localModelCount = models.Length;
+        RefreshLocalModels();
         RenderUsage();
         RefreshAgents();
         if (activeRun is null)
             ComposerStatus.Text = "Read-only assistant runs · project folders are private unless you explicitly attach content.";
+    }
+
+    internal void RefreshLocalModels()
+    {
+        var models = roster.Models;
+        localModelCount = models.Length;
+        LocalModelsSection.Header = models.Length > 0 ? $"Local models ({models.Length})"
+            : settings.LocalPaused ? "Local models paused" : "No local models available";
+        LocalModelsList.ItemsSource = models.OrderByDescending(model => model.Loaded)
+            .ThenBy(model => model.Label, StringComparer.OrdinalIgnoreCase)
+            .Select(model => new LocalModelRow(model.Loaded ? $"{model.Label} · Loaded" : model.Label,
+                LocalModelArtwork.IconFor(model.Name))).ToArray();
     }
 
     private async Task<(bool Ready, string Label)> CheckCodex(Settings snapshot)

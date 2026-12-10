@@ -11,6 +11,7 @@ namespace AgentDeck;
 
 public partial class MainWindow : Window
 {
+    private const double ProjectsMinimumWidth = 200;
     private readonly DeckStore store;
     private readonly string data;
     private readonly List<Project> projects;
@@ -33,6 +34,7 @@ public partial class MainWindow : Window
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
+        ProjectsColumn.MinWidth = ProjectsMinimumWidth;
         InitWorkspace();
         InitCompute();
         LoadConnectors();
@@ -127,6 +129,7 @@ public partial class MainWindow : Window
 
     private void ToggleProjects(object sender, RoutedEventArgs e)
     {
+        ProjectsColumn.MinWidth = ProjectsPanel.Visibility == Visibility.Visible ? 0 : ProjectsMinimumWidth;
         TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
     }
@@ -143,6 +146,22 @@ public partial class MainWindow : Window
         if (visible)
             panel.SetValue(FrameworkElement.TagProperty, column.Width.Value);
         column.Width = new GridLength(visible ? 0 : ((FrameworkElement)panel).Tag as double? ?? width);
+    }
+
+    private void ToggleToolbarPanel(object sender, RoutedEventArgs e)
+    {
+        var title = (string)((Button)sender).Content;
+        if (SettingsPanel.Visibility == Visibility.Visible && SettingsTitle.Text == title)
+        {
+            CloseSettings(sender, e);
+            return;
+        }
+        switch (title)
+        {
+            case "Connectors": ShowConnectors(sender, e); break;
+            case "GitHub": ShowGitHub(sender, e); break;
+            case "Settings": ShowSettings(sender, e); break;
+        }
     }
 
     private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings(false);

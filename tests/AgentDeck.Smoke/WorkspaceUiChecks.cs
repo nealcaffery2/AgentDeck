@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -8,12 +9,12 @@ using AgentDeck;
 
 internal static class WorkspaceUiChecks
 {
-    public static void Run(bool liveBrowser = false)
+    public static void Run(bool liveBrowser = false, bool sidebarOnly = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckWorkspace(liveBrowser); }
+            try { CheckWorkspace(liveBrowser, sidebarOnly); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -22,15 +23,21 @@ internal static class WorkspaceUiChecks
         if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure}", failure);
     }
 
-    private static void CheckWorkspace(bool liveBrowser)
+    private static void CheckWorkspace(bool liveBrowser, bool sidebarOnly)
     {
         var app = new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        FeatureChecks.Run(folder);
+        if (!sidebarOnly) FeatureChecks.Run(folder);
         using var store = new DeckStore(Path.Combine(folder, "test.db"));
         store.Save("settings", new Settings(SetupComplete: true));
+        CheckSidebarAndToolbar(store, folder);
+        if (sidebarOnly)
+        {
+            app.Shutdown();
+            return;
+        }
         var window = new MainWindow(store, folder);
         var expected = new Dictionary<string, string>
         {
@@ -71,6 +78,69 @@ internal static class WorkspaceUiChecks
         CheckGoalAndChat(folder);
         if (liveBrowser) CheckLiveBrowser(folder);
         app.Shutdown();
+    }
+
+    private static void CheckSidebarAndToolbar(DeckStore store, string folder)
+    {
+        var window = new MainWindow(store, folder);
+        var root = (DockPanel)window.Content;
+        var toolbar = (StackPanel)((DockPanel)((Border)root.Children[0]).Child).Children[0];
+        void Click(string title) => toolbar.Children.OfType<Button>()
+            .Single(button => Equals(button.Content, title)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Layout()
+        {
+            root.Measure(new Size(1320, 760));
+            root.Arrange(new Rect(0, 0, 1320, 760));
+            root.UpdateLayout();
+        }
+
+        var column = (ColumnDefinition)window.FindName("ProjectsColumn");
+        var splitter = (GridSplitter)window.FindName("ProjectsSplitter");
+        void Drag(double distance)
+        {
+            splitter.RaiseEvent(new DragStartedEventArgs(0, 0));
+            splitter.RaiseEvent(new DragDeltaEventArgs(distance, 0));
+            splitter.RaiseEvent(new DragCompletedEventArgs(distance, 0, false));
+            Layout();
+        }
+        Layout();
+        Drag(-1000);
+        Require(column.ActualWidth == 200, "Dragging the sidebar stops at 200 DIP");
+        Drag(45);
+        Require(column.ActualWidth == 245, "The sidebar can be widened again from its minimum");
+        Click("Projects");
+        Layout();
+        Require(column.ActualWidth == 0 && splitter.Visibility == Visibility.Collapsed, "Projects still hides the sidebar deliberately");
+        Click("Projects");
+        Layout();
+        Require(column.ActualWidth == 245 && splitter.Visibility == Visibility.Visible, "Projects restores the dragged width");
+
+        var drawer = (FrameworkElement)window.FindName("SettingsPanel");
+        var heading = (TextBlock)window.FindName("SettingsTitle");
+        Click("Connectors");
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "Connectors", "Connectors opens its drawer");
+        Click("GitHub");
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "GitHub", "GitHub switches the open drawer");
+        Click("GitHub");
+        Require(drawer.Visibility == Visibility.Collapsed, "Clicking GitHub again closes its drawer");
+        foreach (var title in new[] { "Settings", "Connectors" })
+        {
+            Click(title);
+            Require(drawer.Visibility == Visibility.Visible && heading.Text == title, $"{title} opens its drawer");
+            Click(title);
+            Require(drawer.Visibility == Visibility.Collapsed, $"Clicking {title} again closes its drawer");
+        }
+
+        typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, new Roster(false, false, [new("gemma:latest", ["completion"]), new("qwen:9b", ["completion"], Loaded: true)]));
+        window.RefreshLocalModels();
+        var models = ((ItemsControl)window.FindName("LocalModelsList")).Items.Cast<MainWindow.LocalModelRow>();
+        Require(models.Select(model => model.Label).SequenceEqual(["qwen:9b · Loaded", "gemma:latest"]), "The sidebar lists model names with loaded models first");
+        var fallback = LocalModelArtwork.IconFor("unrecognized-model");
+        var modelIcons = LocalModelArtwork.ModelNames.Select(LocalModelArtwork.IconFor).ToArray();
+        Require(modelIcons.Length == 27 && modelIcons.Distinct().Count() == 27 && !modelIcons.Contains(fallback),
+            "Every installed model has a distinct icon and newly discovered models have a fallback");
+        window.Close();
     }
 
     private static void CheckLiveBrowser(string folder)
