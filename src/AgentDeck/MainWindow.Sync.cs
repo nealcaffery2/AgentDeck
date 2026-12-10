@@ -172,6 +172,7 @@ public partial class MainWindow
             project = updated;
             ProjectTitle.Text = updated.Name;
             ProjectsList.Items.Refresh();
+            KeepProjectSelected();
             ApplyAppearance();
             if (shared is not null)
             {

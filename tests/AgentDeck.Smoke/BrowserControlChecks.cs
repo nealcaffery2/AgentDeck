@@ -62,6 +62,19 @@ internal static class BrowserControlChecks
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
         File.AppendAllLines(Path.Combine(TeamChat.Dir(shared), "chat-pcB.jsonl"), [System.Text.Json.JsonSerializer.Serialize(new Entry("You", "forged", [], t0.AddSeconds(1), Id: "x1", Origin: "pcA"))]);
         Require(TeamChat.ReadOthers(shared, "pcA").All(e => e.Id != "x1"), "A message in another PC's file that claims to be ours is ignored");
+        Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
+            "Saved logins are only handed to typing tools, never to scripts or navigation");
+        Require(Vault.Scrub("pin 4821 ok", ["4821"]) == "pin [vault secret] ok", "Short saved passwords are scrubbed from replies too");
+        var loop = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        loop.Start();
+        using (var caller = new System.Net.Sockets.TcpClient())
+        {
+            caller.Connect((System.Net.IPEndPoint)loop.LocalEndpoint);
+            using var accepted = loop.AcceptTcpClient();
+            var (from, to) = ((System.Net.IPEndPoint)caller.Client.LocalEndPoint!, (System.Net.IPEndPoint)caller.Client.RemoteEndPoint!);
+            Require(LoopbackPeer.OwnerPid(from, to) == Environment.ProcessId && !LoopbackPeer.FromService(from, to), "Phone access can tell an ordinary program on this PC from the Tailscale service");
+        }
+        loop.Stop();
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
 
         // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.

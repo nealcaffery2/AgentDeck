@@ -124,6 +124,9 @@ internal static class OllamaClient
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (body.Str("error") is not null || !response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Ollama: {TextSafety.Clean(body.Str("error") ?? response.StatusCode.ToString())}");
+        // A step cut off at the output cap may have lost its tool call (a half-written file). Never pass that on as a finished answer.
+        if (body.Str("done_reason") == "length")
+            throw new InvalidOperationException("The local model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
     }
 
@@ -150,7 +153,7 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 1536 }
+                options = new { temperature = 0.2, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);
@@ -175,6 +178,13 @@ internal static class OllamaClient
             {
                 if (string.IsNullOrWhiteSpace(text.ToString()))
                     throw new InvalidOperationException($"Ollama returned no answer ({message.Str("done_reason") ?? "no reason reported"}). Try a different local model.");
+                if (message.Str("done_reason") == "length")
+                {
+                    if (schema is not null) throw new InvalidOperationException("The local model reached its output limit before finishing its structured reply. Try a smaller request or a different local model.");
+                    const string cut = "\n\n[The local model reached its length limit, so this answer stops early. Ask it to continue.]";
+                    text.Append(cut);
+                    delta(cut);
+                }
                 return new AgentResult(TextSafety.Clean(text.ToString()), message.Int("prompt_eval_count"), message.Int("eval_count"));
             }
         }

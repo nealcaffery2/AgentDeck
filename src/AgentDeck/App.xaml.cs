@@ -18,6 +18,11 @@ public partial class App : Application
             Shutdown(DeckTools.RunMcp());
             return;
         }
+        if (e.Args is ["--browser-proxy"])
+        {
+            Shutdown(Task.Run(BrowserProxy.RunAsync).GetAwaiter().GetResult());
+            return;
+        }
         if (e.Args is ["--transcribe", var wav, var output]) // voice self-test for the installed single-file build
         {
             try { System.IO.File.WriteAllText(output, Task.Run(() => AgentDeck.MainWindow.Transcribe(System.IO.File.ReadAllBytes(wav)[44..])).GetAwaiter().GetResult()); }

@@ -430,6 +430,10 @@ internal static class WorkspaceUiChecks
             var blocked = http.GetAsync($"http://127.0.0.1:{MainWindow.RemotePort}/thread").GetAwaiter().GetResult().StatusCode;
             using var asked = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
             asked.Headers.Add("Tailscale-User-Login", "you@example.com");
+            using var forged = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
+            forged.Headers.Add("Tailscale-User-Login", "you@example.com");
+            Require(http.Send(forged).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses a local program that types the Tailscale header itself");
+            window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service, which the test cannot be
             var page = http.Send(asked);
             Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
                 "Phone access page answers only requests that come through Tailscale serve");

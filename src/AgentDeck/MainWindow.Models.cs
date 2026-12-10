@@ -144,8 +144,9 @@ public partial class MainWindow
                     Motion.Enter(card, 6);
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { if (!ct.IsCancellationRequested) status.Text = "Hugging Face took too long to answer. Try again."; } // a timeout, not a newer search
             catch (HttpRequestException ex) { status.Text = "Hugging Face did not answer: " + ex.Message; }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException) { status.Text = "Hugging Face sent an answer AgentDeck could not read. Check the connection and try again."; }
         }
         search.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Run(); } };
         foreach (var (label, text) in Goals)

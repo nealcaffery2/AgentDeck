@@ -176,6 +176,23 @@ internal static partial class GitWorkspace
         await RunAsync(worktree, ["clean", "-fd", "--quiet"], ct);
     }
 
+    /// <summary>Deletes an app-managed worktree and its agentdeck branch. Only for trees whose work was exported, discarded or never kept.</summary>
+    internal static async Task RemoveAsync(string project, string worktree, string storage, CancellationToken ct)
+    {
+        await Managed(worktree, storage, ct);
+        var id = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktree)));
+        using var lease = await LocalLease.AcquireAsync(Path.Combine(storage, "git-worktree.lock"), ct);
+        await RunAsync(project, ["worktree", "remove", "--force", worktree], ct);
+        await RunAsync(project, ["branch", "-D", "--quiet", $"agentdeck/{id}"], ct);
+    }
+
+    /// <summary>Best-effort cleanup on a failure path: the original error matters more than a leftover folder.</summary>
+    internal static async Task TryRemoveAsync(string project, string worktree, string storage)
+    {
+        try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)); await RemoveAsync(project, worktree, storage, timeout.Token); }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or OperationCanceledException) { }
+    }
+
     private static async Task<string> Managed(string worktree, string storage, CancellationToken ct)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktree));

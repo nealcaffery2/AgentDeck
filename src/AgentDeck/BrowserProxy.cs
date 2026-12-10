@@ -53,6 +53,9 @@ internal static class BrowserProxy
             if (request?["method"]?.GetValue<string>() != "tools/call" || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
             try
             {
+                // A script or navigation tool could hand the real value straight back (or to another site), so only typing tools get one.
+                var tool = request["params"]?["name"]?.GetValue<string>() ?? "";
+                if (!FillTool(tool)) throw new InvalidOperationException($"Saved logins can only be typed into a page (fill, fill_form or type_text), not passed to '{tool}'.");
                 var host = await SelectedHostAsync(ToChild);
                 using var store = OpenStore();
                 var entries = Vault.Load(store);
@@ -74,6 +77,8 @@ internal static class BrowserProxy
         await Task.WhenAny(pump, Task.Delay(1000));
         return 0;
     }
+
+    internal static bool FillTool(string name) => name is "fill" or "fill_form" || name.StartsWith("type", StringComparison.Ordinal);
 
     static DeckStore OpenStore()
     {

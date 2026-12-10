@@ -183,7 +183,8 @@ internal sealed partial class WorkerSandbox
         var argv = validation.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        using var process = new ProviderProcess(argv[0], Root, argv[1..]);
+        // The command runs code a model just wrote (for a team job, from a teammate's prompt), so it gets no connector keys.
+        using var process = new ProviderProcess(argv[0], Root, argv[1..], withoutConnectorSecrets: true);
         try
         {
             await process.WriteAndCloseAsync("", timeout.Token);

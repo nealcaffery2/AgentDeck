@@ -64,7 +64,7 @@ public partial class MainWindow : Window
 
     private void ProjectChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ProjectsList.SelectedItem is not Project selected)
+        if (keepingSelection || ProjectsList.SelectedItem is not Project selected)
             return;
         if (offeredWorker is { } previous && (previous.ProjectId != selected.Id || previous.Folder != selected.Team))
         {

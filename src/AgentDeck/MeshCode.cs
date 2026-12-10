@@ -12,6 +12,8 @@ internal static class MeshCode
 
         var tree = await GitWorkspace.CreateAtHeadAsync(root, request.BaseCommit, storage, ct);
         // Only the local operator can supply this command. A remote request cannot configure validation.
+        try
+        {
         var sandbox = new WorkerSandbox(tree, storage, validation);
         var task = new WorkTask("mesh", "Team coding job", request.Prompt,
             "Make the requested changes within this worktree. Summarize the changes and report checks and open issues.", []);
@@ -30,6 +32,9 @@ internal static class MeshCode
         ct.ThrowIfCancellationRequested();
         TeamWorkers.Complete(folder, request, machine, reply.Text + evidence, model: model.Name, edits: edits,
             validationExit: validationExit);
+        }
+        // The result travels as file text, so the scratch checkout and its branch are done with either way.
+        finally { await GitWorkspace.TryRemoveAsync(root, tree, storage); }
     }
 
     internal static async Task<MeshEdit[]> ExportAsync(WorkerSandbox sandbox, CancellationToken ct)
@@ -69,7 +74,7 @@ internal static class MeshCode
         }
         catch
         {
-            await GitWorkspace.DiscardAsync(tree, storage, CancellationToken.None);
+            await GitWorkspace.TryRemoveAsync(root, tree, storage);
             throw;
         }
     }

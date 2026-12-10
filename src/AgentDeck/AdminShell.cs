@@ -18,15 +18,25 @@ internal static class AdminShell
         {
             UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Minimized,
         }) ?? throw new InvalidOperationException("Windows did not start PowerShell.");
-        await shell.WaitForExitAsync();
-        var output = File.Exists(log) ? await File.ReadAllTextAsync(log) : "";
-        return (shell.ExitCode, output.Length > 20000 ? output[..20000] + "\n… (cut at 20,000 characters)" : output.TrimEnd());
+        try
+        {
+            await shell.WaitForExitAsync();
+            var output = File.Exists(log) ? await File.ReadAllTextAsync(log) : "";
+            return (shell.ExitCode, output.Length > 20000 ? output[..20000] + "\n… (cut at 20,000 characters)" : output.TrimEnd());
+        }
+        finally
+        {
+            // The command text and its elevated output should not pile up on disk.
+            foreach (var file in new[] { script, log })
+                try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     // -EncodedCommand avoids every quoting layer between ShellExecute and PowerShell.
     internal static string Arguments(string script, string log)
     {
-        var wrapper = $"& '{script.Replace("'", "''")}' *>&1 | Out-File -Encoding utf8 -Width 400 '{log.Replace("'", "''")}'; exit $LASTEXITCODE";
+        // A script made only of cmdlets leaves $LASTEXITCODE empty even when they fail, so an error that reached the output also counts.
+        var wrapper = $"$failed = $false; & '{script.Replace("'", "''")}' *>&1 | ForEach-Object {{ if ($_ -is [System.Management.Automation.ErrorRecord]) {{ $failed = $true }}; $_ }} | Out-File -Encoding utf8 -Width 400 '{log.Replace("'", "''")}'; if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; if ($failed) {{ exit 1 }}; exit 0";
         return "-NoProfile -ExecutionPolicy Bypass -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(wrapper));
     }
 }

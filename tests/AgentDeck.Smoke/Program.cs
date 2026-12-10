@@ -338,6 +338,9 @@ static async Task CheckMesh(string directory, string requesterRoot, string worke
         sandbox.Write("mesh-note.txt", "MESH_OK");
         TeamWorkers.Complete(peer, code, worker, "Added the note.", model: "fixture", edits: await MeshCode.ExportAsync(sandbox, ct));
     }
+    var scratch = await GitWorkspace.CreateAtHeadAsync(workerRoot, baseCommit, workerStorage, ct);
+    await GitWorkspace.RemoveAsync(workerRoot, scratch, workerStorage, ct);
+    Require(!Directory.Exists(scratch) && !(await GitWorkspace.BranchesAsync(workerRoot, ct)).Contains("agentdeck/" + Path.GetFileName(scratch)), "A finished scratch worktree and its branch are removed");
     File.Copy(Path.Combine(peerFiles, $"result-{code.Id:N}.json"), Path.Combine(originFiles, $"result-{code.Id:N}.json"));
     var completed = TeamWorkers.Status(origin, code, now);
     Require(completed is { State: MeshJobState.Completed, Result.Edits: { Length: 1 } }, "Mesh receives the worker's code result through the second synced folder");

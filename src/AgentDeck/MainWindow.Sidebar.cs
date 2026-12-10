@@ -28,7 +28,18 @@ public partial class MainWindow
             SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
         ProjectsList.Items.Refresh();
+        KeepProjectSelected();
         RefreshAgents();
+    }
+
+    // Replacing a chat's record (rename, project settings) drops the list's selection. Put it back without treating it as a chat switch.
+    private bool keepingSelection;
+    internal void KeepProjectSelected()
+    {
+        if (project is null || ProjectsList.SelectedItem is Project { } shown && shown.Id == project.Id) return;
+        keepingSelection = true;
+        try { ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == project.Id); }
+        finally { keepingSelection = false; }
     }
 
     // A reply that lands while you're elsewhere gets a blue dot on its chat and its agent.

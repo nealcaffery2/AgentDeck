@@ -17,6 +17,7 @@ public partial class MainWindow
     private List<WorkPlan> plans = [];
     private static readonly string[] RunModes = ["Ask", "Plan", "Build", "Full", "Orchestrate", "Swarm"];
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
+    private int runsStarted;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
     private CancellationTokenSource? activeRun;
     private bool preparing;
@@ -126,7 +127,9 @@ public partial class MainWindow
         catch (Exception ex) { return (false, $"Claude Code · {ShortError(ex)}"); }
     }
 
-    private async void Submit(object sender, RoutedEventArgs e)
+    private async void Submit(object sender, RoutedEventArgs e) => await SubmitAsync();
+
+    private async Task SubmitAsync()
     {
         if (preparing || activeRun is not null) return;
         preparing = true;
@@ -293,6 +296,7 @@ public partial class MainWindow
         WorkspaceSession.Current.Value = session;
         CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(question, ct)).Task;
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(request, ct)).Task;
+        runsStarted++;
         activeRun = cancellation; // after the setup above, which can throw, so a failed start never leaves Run disabled
         SetBusy(true);
         RefreshOverview();
@@ -454,6 +458,20 @@ public partial class MainWindow
         var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · Worktree {worktree}");
         var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
+        try { return await RunWorktreeAsync(run, owner, worktree, box, route, context, images, approved, autoKeep, show, ct); }
+        catch
+        {
+            // A failed or cancelled run must not strand its checkout: offer partial edits for review, otherwise remove it.
+            if (box.Changed.Count > 0)
+                AddReview(new Entry("AgentDeck · Review worker changes", $"The run stopped before it finished. These partial changes are in the worktree.\n\nWorktree: {worktree}", []), worktree, run.Objective, box.Changed);
+            else await GitWorkspace.TryRemoveAsync(owner.Root!, worktree, WorktreeStorage);
+            throw;
+        }
+    }
+
+    private async Task<bool> RunWorktreeAsync(RunRecord run, Project owner, string worktree, WorkerSandbox box, (Agent Agent, LocalModel? Model) route,
+        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
+    {
         var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show,
             RecordAssignment, ct, route.Agent == Agent.Ollama ? route.Model : null);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
@@ -516,14 +534,16 @@ public partial class MainWindow
         SaveEntries();
         var card = (StackPanel)RenderEntry(entry).Parent;
         var build = new Button { Content = "Build this plan in a worktree" };
-        build.Click += (_, _) =>
+        build.Click += async (_, _) =>
         {
-            if (activeRun is not null) return;
+            if (preparing || activeRun is not null) return;
             approvedPlan = (prompt, tasks);
             RunMode.SelectedItem = "Build";
             Prompt.Text = prompt;
             build.IsEnabled = false;
-            Submit(build, new RoutedEventArgs());
+            var before = runsStarted;
+            await SubmitAsync();
+            if (runsStarted == before) build.IsEnabled = true; // approval was cancelled or setup failed: the plan can still be built
         };
         card.Children.Add(build);
         ConversationScroll.ScrollToEnd();

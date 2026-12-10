@@ -10,7 +10,7 @@ internal sealed class ProviderProcess : IDisposable
     private readonly Process process;
     private readonly Task<string> error;
 
-    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null)
+    public ProviderProcess(string command, string cwd, IEnumerable<string> args, IReadOnlyDictionary<string, string>? environment = null, bool withoutConnectorSecrets = false)
     {
         var executable = Path.IsPathFullyQualified(command) && File.Exists(command) ? command : ToolPath.Find(command);
         var start = new ProcessStartInfo(executable ?? throw new InvalidOperationException($"{command} executable was not found."))
@@ -24,7 +24,8 @@ internal sealed class ProviderProcess : IDisposable
             if ((command == "git" && key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)) || key.StartsWith("OPENAI_", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("ANTHROPIC_", StringComparison.OrdinalIgnoreCase) ||
                 key.StartsWith("CLAUDE_CODE_", StringComparison.OrdinalIgnoreCase) ||
-                key is "CODEX_API_KEY" or "CLAUDECODE" or "OTEL_EXPORTER_OTLP_HEADERS")
+                key is "CODEX_API_KEY" or "CLAUDECODE" or "OTEL_EXPORTER_OTLP_HEADERS" ||
+                (withoutConnectorSecrets && key.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase)))
                 start.Environment.Remove(key);
         }
         if (command == "claude")
