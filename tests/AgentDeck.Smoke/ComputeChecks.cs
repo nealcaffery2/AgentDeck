@@ -26,7 +26,8 @@ internal static class ComputeChecks
         var key = ComputeHost.NewKey(); var backend = new Backend(); var policy = new ComputeShare(true, ["fixture"], 4096, Browser: true);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)); var ct = timeout.Token;
         var node = new ComputeNode("home", "Home PC", $"http://127.0.0.1:{port}", Connectors.Protect(key));
-        LocalModel[] inventory = [new("fixture", ["completion", "tools"], Bytes: 1_000_000)];
+        // Size 0 (unknown) so the check does not depend on this PC's free memory: a sized model is hidden when the device is short on RAM.
+        LocalModel[] inventory = [new("fixture", ["completion", "tools"], Bytes: 0)];
         using (var host = new ComputeHost(policy, key, port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)) { Tools = (name, _, _) => Task.FromResult("owner tool: " + name) })
         {
             using var wrong = new HttpClient();

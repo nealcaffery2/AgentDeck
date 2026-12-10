@@ -46,7 +46,7 @@
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="CloseWindow" AutomationProperties.Name="Close"><TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="24" Height="24"><Path Data="M 12,2 L 22,12 12,22 2,12 Z M 12,7 L 17,12 12,17 7,12 Z" Stroke="{DynamicResource Mint}" StrokeThickness="1.5"/></Canvas></Viewbox>
+          <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="32" Height="32"><Path Data="M 2,9 L 30,2 30,7 2,14 Z M 2,17 L 30,10 30,15 2,22 Z M 2,25 L 30,18 30,23 2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox>
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
         </StackPanel>
       </DockPanel>

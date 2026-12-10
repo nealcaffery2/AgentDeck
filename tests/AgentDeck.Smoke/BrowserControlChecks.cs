@@ -65,6 +65,19 @@ internal static class BrowserControlChecks
         Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
             "Saved logins are only handed to typing tools, never to scripts or navigation");
         Require(Vault.Scrub("pin 4821 ok", ["4821"]) == "pin [vault secret] ok", "Short saved passwords are scrubbed from replies too");
+        var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
+        var savedPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(npm, "node_modules", "pkg", "bin"));
+            File.WriteAllText(Path.Combine(npm, "node_modules", "pkg", "bin", "tool.exe"), "");
+            File.WriteAllText(Path.Combine(npm, "adshimtest.cmd"), "@ECHO off\r\n\"%dp0%\\node_modules\\pkg\\bin\\tool.exe\"   %*\r\n");
+            File.WriteAllText(Path.Combine(npm, "adshimescape.cmd"), "\"%dp0%\\..\\outside.exe\" %*");
+            Environment.SetEnvironmentVariable("PATH", npm + Path.PathSeparator + savedPath);
+            Require(ToolPath.Find("adshimtest") == Path.Combine(npm, "node_modules", "pkg", "bin", "tool.exe") && ToolPath.Find("adshimescape") is null,
+                "An npm-installed provider is found through its .cmd shim, and only inside the npm folder");
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", savedPath); Directory.Delete(npm, true); }
         var loop = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
         loop.Start();
         using (var caller = new System.Net.Sockets.TcpClient())
