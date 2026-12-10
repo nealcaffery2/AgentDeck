@@ -86,7 +86,8 @@ details p {margin:-.25rem 2rem 1.5rem 2.55rem;color:var(--subink);max-width:40ch
 .pull h2 span {color:var(--mint)}
 .pull .flow-heading p {color:var(--muted);max-width:40ch}
 .pull .figure {max-width:none;margin-top:clamp(1.75rem,3vw,3rem)}
-.hole-stage {aspect-ratio:21/10;overflow:hidden;isolation:isolate}
+#galaxy {position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none}
+.hole-stage {aspect-ratio:21/10;overflow:hidden;isolation:isolate;background:none}
 .hole-stage.no-gl {background:radial-gradient(circle at 36% 50%,#000 0 5%,#1f4a3b 6%,var(--stage) 30%)}
 .hole-stage canvas {position:absolute;inset:0;width:100%;height:100%;display:block}
 .deck-out {position:absolute;inset:0 0 0 62%;display:grid;align-content:center;justify-items:start;padding-right:3%;pointer-events:none}

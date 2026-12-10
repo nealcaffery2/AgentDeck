@@ -54,9 +54,9 @@ vec4 disk(vec2 p){
 void main(){
   vec2 p = (gl_FragCoord.xy - uC) / uR;
   float r = length(p);
-  vec3 col = vec3(.082, .09, .094);
+  vec3 col = vec3(0.); // light only: the page galaxy shows through wherever nothing covers it
   vec2 lp = p * (1. - 1.8 / (r * r + .05));
-  col += vec3(.75, .92, .86) * stars(lp * uR / (34. * uPx)) * .55;
+  col += vec3(.75, .92, .86) * stars(lp * uR / (34. * uPx)) * .55 * smoothstep(6., 2.5, r);
   col += vec3(.16, .5, .38) * .12 * exp(-r * .42) * (1. + uCharge);
   vec4 d = disk(p);
   float front = step(p.y, 0.);
@@ -66,18 +66,18 @@ void main(){
   halo *= (.5 + .5 * smoothstep(-.7, .7, p.y / r)) * (1. - .35 * p.x / r);
   col += vec3(.62, .95, .8) * halo * (.85 + uCharge);
   col += vec3(.92, 1., .96) * exp(-pow((r - 1.04) / .028, 2.)) * .9;
-  float shadow = smoothstep(.95, 1.03, r);
-  col *= shadow;
-  col = col * (1. - d.a * .55 * front) + d.rgb * front;
+  vec2 e = min(gl_FragCoord.xy, uRes - gl_FragCoord.xy);
+  float edge = smoothstep(0., 90. * uPx, min(e.x, e.y)); // the burst fades out before the frame, so no hard cut
   float along = dot(p, uDir), perp = dot(p, vec2(-uDir.y, uDir.x));
-  float jet = smoothstep(0., 1.4, along) * exp(-pow(perp / (.4 + .34 * along), 2.)) * exp(-along * .15);
-  col += vec3(.57, .9, .74) * jet * uFlash * (.65 + .5 * noise(vec2(along * 1.4 - uT * 7., perp * 3.)));
-  col += vec3(.8, 1., .9) * uFlash * exp(-r * r * .07) * .9 * (shadow + (1. - shadow) * (1. - front) * 0.);
-  col = mix(col, col * shadow, 1. - front * d.a);
+  float jet = smoothstep(0., 1.4, along) * exp(-pow(perp / (.4 + .34 * along), 2.)) * exp(-along * .24);
+  col += vec3(.57, .9, .74) * jet * uFlash * edge * (.65 + .5 * noise(vec2(along * 1.4 - uT * 7., perp * 3.)));
+  col += vec3(.8, 1., .9) * uFlash * edge * exp(-r * r * .13) * .7;
+  float shadow = smoothstep(.95, 1.03, r), cover = d.a * .55 * front;
+  col = col * shadow * (1. - cover) + d.rgb * front;
   col += (hash(gl_FragCoord.xy + uT) - .5) / 255.;
-  gl_FragColor = vec4(col, 1.);
+  gl_FragColor = vec4(col, 1. - shadow * (1. - cover));
 }`;
-  const gl = glc.getContext('webgl', { antialias: false, alpha: false });
+  const gl = glc.getContext('webgl', { antialias: false });
   let uni = null;
   if (gl) {
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
