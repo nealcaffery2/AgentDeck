@@ -21,14 +21,15 @@ internal static class BrowserProxy
 
     public static async Task<int> RunAsync()
     {
-        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        // Raw streams, not Console encodings: the desktop exe has no console, and setting an encoding on one throws.
+        var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} " + Connect)
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false)
         }) ?? throw new InvalidOperationException("Could not start chrome-devtools-mcp.");
         var childIn = child.StandardInput;
-        var stdout = Console.Out;
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
         var writeLock = new object();
         void ToChild(string line) { lock (childIn) { childIn.WriteLine(line); childIn.Flush(); } }
         void ToClient(string line) { lock (writeLock) { stdout.WriteLine(line); stdout.Flush(); } }
@@ -45,7 +46,7 @@ internal static class BrowserProxy
             }
         });
 
-        while (Console.ReadLine() is string input)
+        while (stdin.ReadLine() is string input)
         {
             if (string.IsNullOrWhiteSpace(input)) continue;
             JsonNode? request = null;
