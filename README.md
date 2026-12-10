@@ -1,5 +1,14 @@
 # AgentDeck
 
+<p>
+  <a href="https://github.com/ToolerPrime/AgentDeck/releases/download/v0.2.0-preview.1/AgentDeck-0.2.0-preview.1-win-x64.zip"><img alt="Download for Windows" src="https://img.shields.io/badge/Download%20for%20Windows-x64%20ZIP-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://agentdeck-preview.pages.dev"><img alt="Website" src="https://img.shields.io/badge/Website-agentdeck--preview.pages.dev-F38020?style=for-the-badge&logo=cloudflare&logoColor=white"></a>
+</p>
+
+**Website:** https://agentdeck-preview.pages.dev
+
+**Easy install:** click **Download for Windows**, extract the ZIP, and open `AgentDeck.exe`. No installer or .NET install needed; the desktop runtime is bundled. Install Codex, Claude Code, Ollama, and Git separately for the providers you want.
+
 AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It supports resumable multi-provider text objectives and Qwen-powered edits in isolated Git worktrees.
 
 ## Smart routing, devices and routines
