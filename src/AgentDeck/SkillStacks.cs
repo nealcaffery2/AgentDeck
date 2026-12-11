@@ -28,7 +28,7 @@ internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, 
             ["composio"], "SEO strategist. Audits sites, finds what blocks rankings and AI citations, and fixes the highest-impact items first."),
         new("Research", "Deep research with sources, notes and summaries.",
             ["research", "deep-research", "search", "scrap", "firecrawl", "market", "osint", "youtube", "watch"],
-            ["obsidian"], "Researcher. Finds primary sources, checks claims, and writes short answers with links."),
+            [], "Researcher. Finds primary sources, checks claims, and writes short answers with links."),
         new("Sales and outreach", "Leads, outreach sequences and follow-ups.",
             ["lead", "outreach", "sales", "investor", "offer", "pricing", "email-ops", "messages"],
             ["composio", "agentmail", "agentphone"], "Sales rep. Finds the right people, writes short personal outreach and follows up until there is an answer."),
@@ -37,6 +37,6 @@ internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, 
             ["composio"], "Analyst. Turns files and numbers into clean documents, sheets, decks and charts."),
         new("Personal assistant", "Calendar, inbox, notes and errands.",
             ["calendar", "email", "obsidian", "notion", "google-workspace", "morning", "recap", "task"],
-            ["composio", "agentmail", "obsidian"], "Personal assistant. Keeps the calendar, inbox and notes in order and asks before sending anything.")
+            ["composio", "agentmail"], "Personal assistant. Keeps the calendar, inbox and notes in order and asks before sending anything.")
     ];
 }

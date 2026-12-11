@@ -23,7 +23,7 @@ internal static class Connectors
             "Composio API key", null, null, null, "https://dashboard.composio.dev", "Free tier; paid plans from $29/mo", "https://connect.composio.dev/mcp"),
         new("agentmail", "AgentMail", "Real email inboxes for agents: send, receive and read mail.",
             "AgentMail API key", "https://mcp.agentmail.to/mcp", "x-api-key", "", "https://console.agentmail.to", "Free: 3 inboxes, 3,000 emails a month", "https://mcp.agentmail.to/mcp"),
-        new("obsidian", "Obsidian", "Live vault search and edits through the Local REST API plugin (Obsidian must be open). The Library folder in Settings works without this.",
+        new("obsidian", "Obsidian", "Optional. Live edits through Obsidian's Local REST API plugin, which needs its own key and Obsidian open. Agents already read and write your second brain folder without it.",
             "Local REST API key", "http://127.0.0.1:27123/mcp/", "Authorization", "Bearer ", "https://github.com/coddingtonbear/obsidian-local-rest-api", "Free"),
         new("agentphone", "AgentPhone", "Phone numbers, SMS and voice calls for agents (US and Canada). Every call and text asks you to confirm first.",
             "AgentPhone API key", "https://mcp.agentphone.ai/mcp", "Authorization", "Bearer ", "https://agentphone.ai", "Paid after $5 credit: $3/mo a number, 13c/min, 2c/SMS", "https://mcp.agentphone.ai/mcp"),

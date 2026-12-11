@@ -7,7 +7,7 @@ using System.Windows.Shapes;
 
 namespace AgentDeck;
 
-// First-run tour: six short steps, space themed. Replay it from Help or Settings.
+// First-run tour: seven short steps, space themed. Replay it from Help or Settings.
 public partial class MainWindow
 {
     internal sealed record TourStep(string Kicker, string Title, string Body, Func<FrameworkElement?>? Extra = null, Func<bool>? Ready = null);
@@ -26,6 +26,8 @@ public partial class MainWindow
             "Smart routing picks the right engine for the job. Type / for commands like /compact and /finish. Type @ to bring in a connector like Gmail or GitHub."),
         new("COMMS", "Plug in your tools.",
             "Composio is on board: 1,000+ apps like Gmail, Slack and GitHub. Sign in once, no keys to copy. The right panel shows what the agent used, changed and handed you.", ComposioSignIn),
+        new("SECOND BRAIN", "Your notes, shared with every agent.",
+            "AgentDeck made you a second brain: an Obsidian vault agents read before they ask and write to when something is worth keeping. Drop anything in raw/ and ask an agent to process it. Already have a vault? Use it instead.", SecondBrainChoice),
         new("T-MINUS ZERO", "Ready for launch.",
             "Pick your theme. Change it any time in Settings, and replay this tour from Help.", ThemePicker),
     ];

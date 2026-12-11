@@ -1,0 +1,8 @@
+.DS_Store
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.trash/
+.stversions/
+scripts/runner.log
+scripts/yt-dlp-archive.txt
+__pycache__/

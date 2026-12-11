@@ -32,6 +32,9 @@ internal static class RenderAudit
         window.ModelSuggestCard(new ModelIdea("vision", "Want a local model that can read images?", "None of your local models can look at pictures, so image messages need Codex.", "vl"),
             new ModelPick("Qwen/Qwen3-VL-8B-Instruct-GGUF", 120000, 800, new Quant("Q4_K_M", 5_400_000_000, "qwen3-vl-8b-q4_k_m.gguf"), "Runs on your GPU"), @"A:\Ollama\models");
         Snap(root, 1320, 820, Path.Combine(output, "model-suggest.png"));
+        // Tour step 6: the second brain, with open, attach and profile buttons, on the tour's dark sky.
+        var brain = (FrameworkElement)typeof(MainWindow).GetMethod("SecondBrainChoice", Flags)!.Invoke(window, null)!;
+        Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = brain }, 760, 140, Path.Combine(output, "tour-second-brain.png"));
         // Chat bubbles follow the theme: one shot per theme family, no custom colors set.
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("You", "Check the comps on 123 Main St", [])]);
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("Hermes", "Hello. **How can I assist** you today?", [])]);

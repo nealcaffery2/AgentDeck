@@ -14,6 +14,7 @@
     <Content Include="Terminal\**" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="AgentDeck.ico" />

@@ -338,6 +338,38 @@ internal static class FeatureChecks
             "The second brain vault is created as an Obsidian vault and keeps the old Library notes");
         Check(vaults.Count == 2 && vaults.Single(v => v.Value!["path"]!.GetValue<string>() == vault).Value!["open"]!.GetValue<bool>() && vaults["a1"]!["open"] is null,
             "The vault is registered in Obsidian once, opens by default, and other vaults are kept");
+
+        // The template: rules, prompt, index and a blank profile; seeding fills gaps and never overwrites.
+        var template = BrainTemplateSource();
+        var fresh = Path.Combine(folder, "fresh");
+        MainWindow.CreateVault(fresh, Path.Combine(folder, "none"), template);
+        Check(new[] { "CLAUDE.md", "AGENTS.md", "README.md", "prompts/translate.md", "wiki/index.md", "wiki/_log.md", "wiki/personal/profile.md", "raw/research/.gitkeep", "archive/.gitkeep", "projects/.gitkeep" }
+                .All(f => File.Exists(Path.Combine(fresh, f))),
+            "A new second brain gets the rules, translate prompt, index, run log, profile and folders from the template");
+        var mine = Path.Combine(folder, "mine");
+        Directory.CreateDirectory(Path.Combine(mine, "wiki")); File.WriteAllText(Path.Combine(mine, "CLAUDE.md"), "my rules"); File.WriteAllText(Path.Combine(mine, "wiki", "index.md"), "my index");
+        var added = MainWindow.SeedVault(mine, template);
+        Check(File.ReadAllText(Path.Combine(mine, "CLAUDE.md")) == "my rules" && File.ReadAllText(Path.Combine(mine, "wiki", "index.md")) == "my index"
+                && File.Exists(Path.Combine(mine, "prompts", "translate.md")) && added > 0 && MainWindow.SeedVault(mine, template) == 0,
+            "Attaching a vault adds only what is missing and keeps the user's own CLAUDE.md and index");
+
+        // Setup only: the template never carries anyone's personal notes, names, companies or machines.
+        var personal = new System.Text.RegularExpressions.Regex(@"\b(trevor|trevo|tyler|home ?pros|selltohomepros|compr|clozr|buyr|talkr|findr|jarvis|nealcaffery|san antonio)\b|100\.(87|92)\.\d",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var leaks = Directory.GetFiles(template, "*", SearchOption.AllDirectories).Where(f => personal.IsMatch(File.ReadAllText(f))).Select(f => Path.GetRelativePath(template, f)).ToArray();
+        Check(leaks.Length == 0, "The second brain template holds no personal info" + (leaks.Length > 0 ? ": " + string.Join(", ", leaks) : ""));
+        Check(!Directory.EnumerateDirectories(template, "*", SearchOption.AllDirectories).Any(d => Path.GetFileName(d) is "__pycache__" or ".git" or ".claude")
+                && File.ReadAllLines(Path.Combine(template, "wiki", "personal", "profile.md")).Contains("- Name:"),
+            "The template ships no caches, git history or skills, and the profile starts blank");
+        Check(SkillStack.All.All(s => !s.Connectors.Contains("obsidian")), "No skill stack turns on the Obsidian API-key connector");
+    }
+
+    // The template as committed in the repo, so the privacy scan checks what ships.
+    private static string BrainTemplateSource()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (Directory.Exists(Path.Combine(dir.FullName, "src", "AgentDeck", "SecondBrain", "template"))) return Path.Combine(dir.FullName, "src", "AgentDeck", "SecondBrain", "template");
+        return MainWindow.BrainTemplate;
     }
 
     private static async Task RunAsync(string folder)
