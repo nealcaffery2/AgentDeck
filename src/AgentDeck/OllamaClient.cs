@@ -22,13 +22,14 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
 
 internal static class OllamaClient
 {
+    // Ollama's own OLLAMA_HOST setting, so a custom port or address is found too; 0.0.0.0 means this PC.
+    // Must stay above Http: static fields run top to bottom, and below it Http was built with no address, so no Ollama model was ever found.
+    internal static Uri Address { get; } = Resolve(Environment.GetEnvironmentVariable("OLLAMA_HOST"));
+
     private static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
     {
         BaseAddress = Address, Timeout = Timeout.InfiniteTimeSpan
     };
-
-    // Ollama's own OLLAMA_HOST setting, so a custom port or address is found too; 0.0.0.0 means this PC.
-    internal static Uri Address { get; } = Resolve(Environment.GetEnvironmentVariable("OLLAMA_HOST"));
 
     internal static Uri Resolve(string? host)
     {
