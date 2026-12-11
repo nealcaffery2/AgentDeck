@@ -98,6 +98,10 @@ public partial class MainWindow
         var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
         var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
+        var escalate = new CheckBox { Content = Wrapped("When a model fails at a task, hand it to a better-suited model automatically"), IsChecked = settings.AutoEscalation,
+            ToolTip = "Missing tools, answers without acting, or a context limit move the task on. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
+        var perAgent = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.MaxFailedAttemptsPerAgent, 1, 3));
+        var totalTries = Pick(new[] { 2, 3, 4, 5, 6 }, Math.Clamp(settings.MaxTotalAttempts, 2, 6));
         var style = Pick(Smart.OutputStyles, settings.OutputStyle);
         var jev = new CheckBox { Content = Wrapped(Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to TypeSafe)"
             : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)"), IsChecked = settings.JevRouting,
@@ -140,6 +144,9 @@ public partial class MainWindow
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
+                AutoEscalation = escalate.IsChecked == true,
+                MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
+                MaxTotalAttempts = totalTries.SelectedItem is int total ? total : settings.MaxTotalAttempts,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
@@ -312,6 +319,8 @@ public partial class MainWindow
 
         Section(Page("Routing", "", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
             new TextBlock { Text = "Ollama model" }, model,
+            Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
+                new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
             Fold("Advanced", "Parallel tasks, answer length, difficulty routing, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
                 new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills));
 

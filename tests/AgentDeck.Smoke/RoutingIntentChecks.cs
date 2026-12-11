@@ -1,8 +1,16 @@
+using System.IO;
 using AgentDeck;
 
 // Routing the user asks for in chat, parsed before any model runs (spec: deterministic overrides, quoted text is data).
 internal static class RoutingIntentChecks
 {
+    private static string SourceFile(string name)
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "src", "AgentDeck", name))) return Path.Combine(dir.FullName, "src", "AgentDeck", name);
+        throw new FileNotFoundException(name);
+    }
+
     private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
 
     public static void Run()
@@ -33,5 +41,18 @@ internal static class RoutingIntentChecks
 
         Check(MainWindow.IsCloudPick("Codex") && MainWindow.IsCloudPick("Gemini CLI") && MainWindow.IsCloudPick("Grok · grok-4") && !MainWindow.IsCloudPick("Ollama · qwen3.5:9b") && !MainWindow.IsCloudPick("Hermes"),
             "Local-only blocks Codex, Claude, Gemini and Grok picks and allows local models");
+
+        // Escalation limits (Settings defaults: 2 tries per model, 4 per task, on).
+        var d = new Settings();
+        Check(d.AutoEscalation && d.MaxFailedAttemptsPerAgent == 2 && d.MaxTotalAttempts == 4, "Escalation is on by default with 2 tries per model and 4 per task");
+        Check(RouteFailure.Next(FailureKind.Network, 0, 1, 2, 4) == NextStep.RetrySame && RouteFailure.Next(FailureKind.Network, 0, 1, 1, 4) == NextStep.SwitchRoute,
+            "A passing error retries the same model only while that model has tries left");
+        Check(RouteFailure.Next(FailureKind.MissingTool, 0, 1, 2, 4) == NextStep.SwitchRoute && RouteFailure.Next(FailureKind.MissingTool, 0, 4, 2, 4) == NextStep.Stop,
+            "A missing tool moves on at once, and the task stops when its tries are used up");
+        Check(RouteFailure.Next(FailureKind.PermissionDenied, 0, 1, 2, 4) == NextStep.Stop && RouteFailure.Classify(new InvalidOperationException("The provider declined the request")) == FailureKind.PermissionDenied,
+            "Permission denials and declines are never worked around");
+        var runtime = File.ReadAllText(SourceFile("MainWindow.Runtime.cs")) + File.ReadAllText(SourceFile("MainWindow.Llm.cs"));
+        Check(!runtime.Contains("RefusalFallback") && !System.Text.RegularExpressions.Regex.IsMatch(runtime, "uncensored|abliterat|dolphin"),
+            "A declined request is never re-sent to an uncensored local model");
     }
 }

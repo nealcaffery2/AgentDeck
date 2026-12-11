@@ -37,21 +37,21 @@ public partial class MainWindow
         return reasons.Length == 0 ? "No agent fits the selected routing mode. Change the mode in Settings." : "No agent can answer: " + string.Join("; ", reasons) + ". Change this in Settings.";
     }
 
-    /// <summary>The local model that answers when Codex or Claude declines: an uncensored one if installed, else the chosen local model.</summary>
+    /// <summary>Who finishes when Codex or Claude runs out of plan usage mid-run: the other one, else the chosen local model.</summary>
     private (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed)
     {
         var settings = Effective(); var available = EffectiveRoster();
         if (failed == Agent.Codex && available.Claude && !settings.ClaudePaused) return (Agent.Claude, null);
         if (failed == Agent.Claude && available.Codex && !settings.CodexPaused) return (Agent.Codex, null);
-        return RefusalFallback() is { } local ? (Agent.Ollama, local) : null;
+        return LocalBackup() is { } local ? (Agent.Ollama, local) : null;
     }
 
-    internal LocalModel? RefusalFallback()
+    // Usage-limit backup only, never a way around a refusal: the chosen local model, else the first one that can answer.
+    internal LocalModel? LocalBackup()
     {
         if (settings.LocalPaused) return null;
         var models = EffectiveRoster().Models.Where(m => m.Completion).ToArray();
-        return models.FirstOrDefault(m => System.Text.RegularExpressions.Regex.IsMatch(m.Name, "uncensored|abliterat|dolphin", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-            ?? models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
+        return models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
     }
 
     internal string? SwitchNotice()

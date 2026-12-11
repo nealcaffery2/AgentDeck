@@ -46,6 +46,15 @@ internal static class RouteFailure
         _ => NextStep.Stop // permission, cancellation, unknown: never worked around
     };
 
+    /// <summary>The same decision inside the attempt limits from Settings: attemptsUsed counts every try for this request,
+    /// the first included. An agent that used its own tries moves on; a request that used them all stops.</summary>
+    public static NextStep Next(FailureKind kind, int sameRouteRetries, int attemptsUsed, int maxPerAgent, int maxTotal)
+    {
+        if (attemptsUsed >= Math.Max(1, maxTotal)) return NextStep.Stop;
+        var step = Next(kind, sameRouteRetries);
+        return step == NextStep.RetrySame && sameRouteRetries + 1 >= Math.Max(1, maxPerAgent) ? NextStep.SwitchRoute : step;
+    }
+
     /// <summary>Outages, permission refusals, plan limits and cancellations are not the executor's fault and do not lower its record.</summary>
     public static bool Blames(FailureKind kind) => kind is FailureKind.MissingTool or FailureKind.FalseClaim or FailureKind.InvalidOutput or FailureKind.ContextLimit or FailureKind.Unknown;
 
