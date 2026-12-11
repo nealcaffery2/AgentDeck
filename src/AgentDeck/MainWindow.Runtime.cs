@@ -285,7 +285,7 @@ public partial class MainWindow
                     return;
             }
         }
-        catch (Exception ex) { ComposerStatus.Text = ShortError(ex); return; }
+        catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
@@ -365,7 +365,19 @@ public partial class MainWindow
             }
             else
             {
-                try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token); }
+                string? answer = null;
+                try
+                {
+                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Final && e.Output is not null) answer = e.Output; }, RecordAssignment, cancellation.Token);
+                    // A cloud provider that declines hands the same request to a local model, which follows only its own rules.
+                    if (route.Agent != Agent.Ollama && settings.Mode != "Manual assignment" && Coordinator.LooksLikeRefusal(answer) && RefusalFallback() is { } open)
+                    {
+                        routeLine = $"{route.Agent} declined · answering with {open.Label}";
+                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
+                        route = (Agent.Ollama, open);
+                        await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    }
+                }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
                     (ex is UnexecutedToolTaskException || ex is System.Net.Http.HttpRequestException))
                 {

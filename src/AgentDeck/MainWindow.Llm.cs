@@ -22,6 +22,29 @@ public partial class MainWindow
 
     internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray() };
 
+    /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
+    internal string NoAgentReason()
+    {
+        var limit = settings.SwitchAtPercent;
+        string? Cloud(string name, bool paused, bool ready, double? used, bool needsCredits = false) =>
+            paused ? $"{name} is paused" :
+            needsCredits ? $"{name} needs the usage credits box ticked" :
+            limit < 100 && used >= limit ? $"{name} is at {used:0}% of its plan and auto-switch is set to {limit}%" :
+            ready ? null : $"{name} is not ready";
+        var local = settings.LocalPaused ? "Ollama is paused" : EffectiveRoster().Models.Any(m => m.Completion) ? null : "no local model is installed";
+        var reasons = new[] { Cloud("Codex", settings.CodexPaused, roster.Codex, CodexUsedPercent), Cloud("Claude Code", settings.ClaudePaused, roster.Claude, ClaudeUsedPercent, !settings.ClaudeCreditsOff), local }.OfType<string>().ToArray();
+        return reasons.Length == 0 ? "No agent fits the selected routing mode. Change the mode in Settings." : "No agent can answer: " + string.Join("; ", reasons) + ". Change this in Settings.";
+    }
+
+    /// <summary>The local model that answers when Codex or Claude declines: an uncensored one if installed, else the chosen local model.</summary>
+    internal LocalModel? RefusalFallback()
+    {
+        if (settings.LocalPaused) return null;
+        var models = EffectiveRoster().Models.Where(m => m.Completion).ToArray();
+        return models.FirstOrDefault(m => System.Text.RegularExpressions.Regex.IsMatch(m.Name, "uncensored|abliterat|dolphin", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            ?? models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
+    }
+
     internal string? SwitchNotice()
     {
         var limit = settings.SwitchAtPercent;

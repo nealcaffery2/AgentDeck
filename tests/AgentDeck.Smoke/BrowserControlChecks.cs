@@ -65,6 +65,9 @@ internal static class BrowserControlChecks
         Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
             "Saved logins are only handed to typing tools, never to scripts or navigation");
         Require(Vault.Scrub("pin 4821 ok", ["4821"]) == "pin [vault secret] ok", "Short saved passwords are scrubbed from replies too");
+        Require(Coordinator.LooksLikeRefusal("I’m sorry, but I can’t help with that.") && Coordinator.LooksLikeRefusal("I cannot assist with this request.")
+            && !Coordinator.LooksLikeRefusal("Here is the plan. I can't help noticing the tests are slow.") && !Coordinator.LooksLikeRefusal("Sorry for the delay, here is the summary."),
+            "A short opening refusal is recognised, and ordinary answers are not");
         var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
         var savedPath = Environment.GetEnvironmentVariable("PATH");
         try

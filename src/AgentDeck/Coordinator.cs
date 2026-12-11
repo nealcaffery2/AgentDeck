@@ -73,6 +73,12 @@ internal static class Coordinator
         return permitted.Agent == Agent.Ollama ? permitted : Route(settings, capable, usage, vision, false, true, now);
     }
 
+    /// <summary>A short answer that opens by declining. Long answers and ones that merely mention limits are not refusals.</summary>
+    public static bool LooksLikeRefusal(string? answer) => answer is { Length: > 0 and < 700 } &&
+        System.Text.RegularExpressions.Regex.IsMatch(answer.TrimStart()[..Math.Min(220, answer.TrimStart().Length)],
+            @"^(I'?m sorry|I am sorry|Sorry|I apologi[sz]e)?[,.! ]*(but )?(I|we) (can'?t|cannot|won'?t|will not|am not able to|'?m not able to|am unable to|'?m unable to) (help|assist|comply|do that|do this|provide|create|write|generate|continue|engage|produce|fulfil)".Replace("'", "['’]"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public static bool IsSimple(string prompt) =>
         new[] { "summarize", "extract", "format", "classify", "list", "explain", "translate" }
             .Any(verb => prompt.TrimStart().StartsWith(verb + " ", StringComparison.OrdinalIgnoreCase))
