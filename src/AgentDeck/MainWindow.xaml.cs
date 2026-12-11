@@ -767,10 +767,10 @@ public partial class MainWindow : Window
         var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (human)
-            row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
-                HorizontalAlignment = row.HorizontalAlignment }.Themed(TextBlock.ForegroundProperty, "Muted"));
+            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
+                HorizontalAlignment = row.HorizontalAlignment }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
         else
-            row.Children.Add(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"));
+            row.Children.Add(CopyOnDoubleClick(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"), t => t.Text));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -786,6 +786,8 @@ public partial class MainWindow : Window
             Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
         System.Windows.Documents.Block.SetLineHeight(rich, ChatSize * 1.5);
         content.Tag = rich;
+        CopyOnDoubleClick(content, t => t.Text);
+        CopyOnDoubleClick(rich, r => new System.Windows.Documents.TextRange(r.Document.ContentStart, r.Document.ContentEnd).Text);
         card.Children.Add(rich);
         var files = new WrapPanel();
         foreach (var attachment in entry.Attachments)

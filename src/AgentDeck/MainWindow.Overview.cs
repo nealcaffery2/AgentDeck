@@ -128,7 +128,7 @@ public partial class MainWindow
         if (agent is not null)
         {
             header.Children.Add(new ContentControl { Content = Avatar(agent, 64), HorizontalAlignment = HorizontalAlignment.Center });
-            header.Children.Add(new TextBlock { Text = agent.Name, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) });
+            header.Children.Add(CopyOnDoubleClick(new TextBlock { Text = agent.Name, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) }, t => t.Text));
             if (agent.Role.Length > 0)
                 header.Children.Add(new TextBlock { Text = agent.Role, ToolTip = agent.Role, Foreground = (Brush)FindResource("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 52, Margin = new Thickness(12, 3, 12, 0) });

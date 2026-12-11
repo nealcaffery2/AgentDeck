@@ -53,14 +53,28 @@ public partial class MainWindow
         return button;
     }
 
+    // Double-click copies the whole thing (a message, an author or agent name) instead of one word, and selects it where text can be selected.
+    // Dragging still selects part of a message.
+    internal static Func<string, bool> CopyText = TryCopy; // tests swap this so they never touch the shared clipboard
+    internal T CopyOnDoubleClick<T>(T element, Func<T, string> text) where T : UIElement
+    {
+        element.PreviewMouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount != 2 || text(element).Trim() is not { Length: > 0 } value) return;
+            (element as System.Windows.Controls.Primitives.TextBoxBase)?.SelectAll();
+            ComposerStatus.Text = CopyText(value) ? "Copied." : "Copy failed. Try again.";
+            e.Handled = true;
+        };
+        return element;
+    }
+
     // Copy and reply under each message; faint until the pointer is over the message.
     private FrameworkElement MessageActions(Entry entry)
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         bar.Children.Add(ActionButton("M9,9 H20 V20 H9 Z M5,15 V4 H15", "Copy", () =>
         {
-            Clipboard.SetText(TextSafety.Answer(entry.Text));
-            ComposerStatus.Text = "Copied.";
+            ComposerStatus.Text = TryCopy(TextSafety.Answer(entry.Text)) ? "Copied." : "Copy failed. Try again.";
         }));
         bar.Children.Add(ActionButton("M9,14 L4,9 L9,4 M4,9 H14 A6,6 0 0 1 14,21 H11", "Reply", () => ReplyTo(entry)));
         return bar;
