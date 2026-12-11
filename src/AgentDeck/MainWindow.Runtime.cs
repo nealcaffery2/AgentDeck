@@ -265,6 +265,14 @@ public partial class MainWindow
         // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
         var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
         var hermesOptions = HermesSettings;
+        // uv moved or removed the Python Hermes's environment was built on: rebuild it once (the pinned source and settings stay) instead of failing every run.
+        if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
+        {
+            ComposerStatus.Text = "Repairing Hermes's Python…";
+            using var repair = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            try { hermesOptions = await SetUpHermesAsync(line => ComposerStatus.Text = line, hermesOptions.Model.Length > 0 ? hermesOptions.Model : null, repair.Token); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { routeTrace.Fail("Hermes repair failed: " + ex.Message); }
+        }
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)
             hermesOptions = hermesOptions with { On = true, Model = agent.Thinker[7..], BaseUrl = "https://api.x.ai/v1", Secret = store.Load<string?>("xai-key", null) };
