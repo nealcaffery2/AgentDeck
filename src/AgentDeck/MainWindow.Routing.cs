@@ -22,6 +22,7 @@ public partial class MainWindow
         _ = Task.Run(() => PolicyGate.Evaluate(active, history, DateTimeOffset.Now))
             .ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => Judge(active, t.Result)); }, TaskScheduler.Default);
         LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
+        LocalServers.Urls = settings.LocalServers ?? [];
         ComposerStatus.Cursor = Cursors.Hand;
         ComposerStatus.ToolTip = "Click to see why this route was chosen";
         ComposerStatus.MouseLeftButtonUp += (_, _) => ShowRouting();

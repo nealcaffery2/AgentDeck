@@ -35,6 +35,22 @@ public partial class MainWindow
         var llm = LlmSettings(out var applyLlm);
         var intro = Note("Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.");
         var tour = new Button { Content = "Take the tour", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        // Local OpenAI-compatible servers (LM Studio, Lemonade, llama-server): off while the list is empty.
+        var servers = new TextBox { Text = string.Join(Environment.NewLine, settings.LocalServers ?? []), AcceptsReturn = true, MinHeight = 56, Margin = new Thickness(0, 4, 0, 6),
+            TextWrapping = TextWrapping.NoWrap, ToolTip = "One address per line, for example http://127.0.0.1:1234/v1. Only addresses on this PC are used." };
+        AutomationProperties.SetName(servers, "Local server addresses");
+        var detect = new Button { Content = "Find servers running on this PC", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
+        var serversNote = Note("Empty means off. Ollama and AgentDeck's own GGUF runtime are unaffected.");
+        detect.Click += async (_, _) =>
+        {
+            detect.IsEnabled = false; serversNote.Text = "Looking for LM Studio, Lemonade and llama.cpp servers…";
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var found = await LocalServers.DetectAsync(timeout.Token);
+            var listed = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            servers.Text = string.Join(Environment.NewLine, listed.Concat(found).Distinct(StringComparer.OrdinalIgnoreCase));
+            serversNote.Text = found.Length == 0 ? "No server answered. Start one in LM Studio, Lemonade or llama-server, then try again." : $"Found {found.Length}. Save to use their models.";
+            detect.IsEnabled = true;
+        };
         tour.Click += (_, _) => ShowTour();
 
         // Devices and tools
@@ -155,7 +171,9 @@ public partial class MainWindow
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
-                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true };
+                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
+                LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
+            LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
             this.notify = readNotify();
             store.Save("notify", this.notify);
@@ -311,7 +329,8 @@ public partial class MainWindow
 
         var agentsPage = Page("Agents and models", "", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, Ollama {(local.IsChecked == true ? "paused" : "on")}");
         agentsPage.Children.Add(intro);
-        Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]));
+        Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]),
+            Fold("Local servers", "LM Studio, Lemonade or llama.cpp server on this PC", (settings.LocalServers?.Length ?? 0) == 0 ? "Off" : $"{settings.LocalServers!.Length} listed", servers, detect, serversNote));
 
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));

@@ -90,7 +90,7 @@ public partial class MainWindow
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.GgufPath is not null ? m.Label : "Ollama · " + m.Label)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {

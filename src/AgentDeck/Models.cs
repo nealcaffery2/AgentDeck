@@ -29,7 +29,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
     string UserName = "", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "",
     bool CaptureChats = true, bool BrainSearch = true,
-    bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4);
+    bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

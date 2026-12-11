@@ -33,21 +33,23 @@ internal static class LocalInference
                 .ToArray()
             : [];
 
+        var servers = LocalServers.Urls.Length == 0 ? Task.FromResult<LocalModel[]>([]) : LocalServers.DiscoverAsync(LocalServers.Urls, ct);
         // No shorter limit here than the caller's: starting Ollama from cold takes up to 10 seconds, and a 3 second cap hid every Ollama model.
         try
         {
-            return [.. gguf, .. await OllamaClient.DiscoverAsync(ct)];
+            return [.. gguf, .. await servers, .. await OllamaClient.DiscoverAsync(ct)];
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
             ex is OperationCanceledException)
         {
-            return gguf;
+            return [.. gguf, .. servers.IsCompletedSuccessfully ? servers.Result : []];
         }
     }
 
     public static Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
         Action<string> delta, CancellationToken ct, object? schema = null) =>
-        model.GgufPath is null
+        model.Server is not null ? LocalServers.RunAsync(model, prompt, images, delta, ct, schema)
+        : model.GgufPath is null
             ? OllamaClient.RunAsync(model, prompt, images, delta, ct, schema)
             : RunGgufAsync(model.GgufPath, prompt, images, delta, ct, schema);
 
@@ -154,7 +156,7 @@ internal static class LocalInference
         throw new InvalidOperationException($"llama.cpp exited before loading the model (exit code {server.ExitCode}).");
     }
 
-    private static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct)
+    internal static async Task<AgentResult> ReadCompletionAsync(HttpResponseMessage response, Action<string> delta, CancellationToken ct, string source = "llama.cpp")
     {
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         var text = new StringBuilder();
@@ -167,13 +169,13 @@ internal static class LocalInference
             if (data == "[DONE]")
             {
                 if (string.IsNullOrWhiteSpace(text.ToString()))
-                    throw new InvalidOperationException("llama.cpp returned no answer.");
+                    throw new InvalidOperationException($"{source} returned no answer.");
                 return new AgentResult(TextSafety.Clean(text.ToString()), input, output);
             }
             using var document = JsonDocument.Parse(data);
             var chunk = document.RootElement;
             if (chunk.Get("error").Str("message") is string message)
-                throw new InvalidOperationException($"llama.cpp: {TextSafety.Clean(message)}");
+                throw new InvalidOperationException($"{source}: {TextSafety.Clean(message)}");
             if (chunk.Get("choices").Items().FirstOrDefault().Get("delta").Str("content") is { Length: > 0 } content)
             {
                 text.Append(content);
@@ -182,6 +184,6 @@ internal static class LocalInference
             input = chunk.Get("usage").Int("prompt_tokens") ?? input;
             output = chunk.Get("usage").Int("completion_tokens") ?? output;
         }
-        throw new InvalidOperationException("llama.cpp stream ended before completion.");
+        throw new InvalidOperationException($"{source} stream ended before completion.");
     }
 }

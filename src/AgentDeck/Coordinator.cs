@@ -358,7 +358,7 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
-                    result = localModel.GgufPath is not null
+                    result = !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
                         : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)

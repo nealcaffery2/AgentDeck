@@ -1,0 +1,82 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using AgentDeck;
+
+// OpenAI-compatible servers on this PC (LM Studio, Lemonade, llama-server), checked against a fake loopback server.
+internal static class LocalServerChecks
+{
+    private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+
+    public static async Task RunAsync()
+    {
+        Check(new Settings().LocalServers is null && LocalServers.Urls.Length == 0, "Local servers are off by default");
+        Check(LocalServers.Parse("http://127.0.0.1:1234/v1")?.AbsoluteUri == "http://127.0.0.1:1234/v1/" && LocalServers.Parse("http://localhost:13305/v1/") is not null && LocalServers.Parse("http://[::1]:8080/v1") is not null,
+            "Addresses on this PC are accepted");
+        Check(LocalServers.Parse("https://api.openai.com/v1") is null && LocalServers.Parse("http://100.87.144.23:1234/v1") is null && LocalServers.Parse("http://192.168.1.5:1234/v1") is null
+            && LocalServers.Parse("http://user:pw@127.0.0.1:1234/v1") is null && LocalServers.Parse("file:///C:/x") is null, "Cloud, LAN, tailnet, credential and file addresses are refused");
+        Check(LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:1234/v1")!) == "LM Studio" && LocalServers.ProfileOf(LocalServers.Parse("http://127.0.0.1:9999/v1")!) == "Local server", "Known ports are named; others are a plain local server");
+
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        using var server = new HttpListener();
+        server.Prefixes.Add($"http://127.0.0.1:{port}/");
+        server.Start();
+        string? body = null;
+        _ = Task.Run(async () =>
+        {
+            while (server.IsListening)
+            {
+                HttpListenerContext context;
+                try { context = await server.GetContextAsync(); } catch (Exception) { return; }
+                var path = context.Request.Url!.AbsolutePath;
+                var response = context.Response;
+                byte[] Text(string text) => Encoding.UTF8.GetBytes(text);
+                byte[] reply;
+                if (path == "/v1/models") { response.ContentType = "application/json"; reply = Text("{\"object\":\"list\",\"data\":[{\"id\":\"qwen3-8b\"},{\"id\":\"gemma-3-4b\"}]}"); }
+                else if (path == "/v1/chat/completions")
+                {
+                    body = await new StreamReader(context.Request.InputStream).ReadToEndAsync();
+                    if (body.Contains("TOO LONG", StringComparison.Ordinal)) { response.StatusCode = 400; reply = Text("{\"error\":{\"message\":\"the request exceeds the available context size\"}}"); }
+                    else { response.ContentType = "text/event-stream"; reply = Text("data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" there\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2}}\n\ndata: [DONE]\n\n"); }
+                }
+                else if (path == "/moved/models" || path == "/moved/chat/completions") { response.StatusCode = 302; response.RedirectLocation = "https://example.com/v1/models"; reply = []; }
+                else { response.StatusCode = 404; reply = []; }
+                await response.OutputStream.WriteAsync(reply);
+                response.Close();
+            }
+        });
+        try
+        {
+            var url = $"http://127.0.0.1:{port}/v1";
+            var models = await LocalServers.DiscoverAsync([url, "https://api.openai.com/v1", $"http://127.0.0.1:{port}/moved"], CancellationToken.None);
+            Check(models.Length == 2 && models.All(m => m.Server is { } s && s.Base.Port == port && !m.ViaOllama && m.Source == "local") && models[0].Name == "Local server · qwen3-8b",
+                "Models are listed from the local server only; the cloud address and the redirecting server add nothing");
+            var streamed = new StringBuilder();
+            var result = await LocalInference.RunAsync(models[0], "Say hello", [], d => streamed.Append(d), CancellationToken.None);
+            using (var sent = JsonDocument.Parse(body!))
+                Check(result.Text == "Hello there" && streamed.ToString() == "Hello there" && result.InputTokens == 7 && result.OutputTokens == 2 && sent.RootElement.GetProperty("model").GetString() == "qwen3-8b",
+                    "A chat streams through the server with the served model id and real token counts");
+            try { await LocalInference.RunAsync(models[0], "TOO LONG", [], _ => { }, CancellationToken.None); Check(false, "context error"); }
+            catch (InvalidOperationException ex) { Check(RouteFailure.Classify(ex) == FailureKind.ContextLimit, "A context overflow from the server is classified as a context limit, not retried as is"); }
+            try { await LocalInference.RunAsync(models[0], "look", [new Attachment("a.png", "a.png", 1, 1, 1)], _ => { }, CancellationToken.None); Check(false, "image"); }
+            catch (InvalidOperationException ex) { Check(RouteFailure.Classify(ex) == FailureKind.MissingTool, "An image sent to a text-only server route is a missing ability"); }
+            var moved = models[0] with { Server = models[0].Server! with { Base = new Uri($"http://127.0.0.1:{port}/moved/") } };
+            try { await LocalInference.RunAsync(moved, "hi", [], _ => { }, CancellationToken.None); Check(false, "redirect"); }
+            catch (HttpRequestException) { Check(true, "A server that redirects is not followed off this PC"); }
+            var tampered = models[0] with { Server = models[0].Server! with { Base = new Uri("https://api.openai.com/v1/") } };
+            try { await LocalInference.RunAsync(tampered, "hi", [], _ => { }, CancellationToken.None); Check(false, "cloud"); }
+            catch (UnauthorizedAccessException) { Check(true, "A model pointing anywhere but this PC is refused before any request"); }
+
+            LocalServers.Urls = [url];
+            var all = await LocalInference.DiscoverAsync(CancellationToken.None);
+            Check(all.Count(m => m.Server is not null) == 2, "With the setting on, discovery includes the server's models next to Ollama and GGUF");
+        }
+        finally { LocalServers.Urls = []; server.Stop(); }
+    }
+}

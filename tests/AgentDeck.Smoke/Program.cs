@@ -23,6 +23,7 @@ static async Task<int> RunAsync(string[] args)
         {
             CapabilityChecks.Run();
             await AdaptiveRoutingChecks.RunAsync();
+            await LocalServerChecks.RunAsync();
             await GeneralWorkspaceChecks.RunAsync();
             await ComputeChecks.RunAsync();
             return 0;
@@ -43,6 +44,7 @@ static async Task<int> RunAsync(string[] args)
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();
         await AdaptiveRoutingChecks.RunAsync();
+        await LocalServerChecks.RunAsync();
         await GeneralWorkspaceChecks.RunAsync();
         await ComputeChecks.RunAsync();
         VaultChecks.Run();
