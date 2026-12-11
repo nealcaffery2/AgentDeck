@@ -18,7 +18,7 @@ public partial class MainWindow
         new("WELCOME ABOARD", "Hop on deck.",
             "AgentDeck puts Codex, Claude Code, Ollama and Hermes on one bridge. You give the mission. Your crew does the work."),
         new("PRE-FLIGHT CHECK", "Engines.",
-            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex and Claude when you want more power.", PreflightList,
+            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex, Claude, Gemini or Grok when you want more power. Each signs in with its own account, no key to paste.", PreflightList,
             () => HermesClient.Installed(HermesSettings)),
         new("YOUR CREW", "Chats and agents live on the left.",
             "Press + to start a chat, open a project folder, or hire an agent. A blue dot means someone answered you. Right-click a chat to pick who works on it."),
@@ -42,6 +42,9 @@ public partial class MainWindow
             ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
             ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
             // Hermes is built in: its button installs and checks it right here, and the step waits for it.
+            // Gemini and Grok: Set up installs the CLI if needed and runs its own browser sign-in in a console window.
+            ("Gemini CLI", ToolPath.Find("gemini") is not null, () => { }),
+            ("Grok Build", ToolPath.Find("grok") is not null, () => { }),
             ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
         ];
         foreach (var (name, ready, get) in engines)
@@ -64,6 +67,30 @@ public partial class MainWindow
                     tourGate?.Invoke();
                 };
                 list.Children.Add(row); list.Children.Add(progress);
+            }
+            else if (state is Button cli && (name.StartsWith("Gemini") ? CliAgent.Gemini : name.StartsWith("Grok") ? CliAgent.Grok : null) is { } agent)
+            {
+                cli.Content = "Set up";
+                cli.Click += async (_, _) =>
+                {
+                    cli.IsEnabled = false; cli.Content = "Finish in the window…";
+                    var exit = -1;
+                    try
+                    {
+                        var script = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes($"$Host.UI.RawUI.WindowTitle = 'Set up {agent.Label}'; {agent.SetupScript}"));
+                        using var setup = Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -ExecutionPolicy Bypass -EncodedCommand {script}") { UseShellExecute = true });
+                        if (setup is not null) { await setup.WaitForExitAsync(); exit = setup.ExitCode; }
+                    }
+                    catch (System.ComponentModel.Win32Exception) { }
+                    // The install added folders to PATH after AgentDeck started (npm globals, ~/.grok/bin): pick them up so the CLI is found now.
+                    var machinePath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine);
+                    var userPath = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User);
+                    var current = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    var added = $"{machinePath};{userPath}".Split(';', StringSplitOptions.RemoveEmptyEntries).Where(f => !current.Split(';').Contains(f, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase);
+                    Environment.SetEnvironmentVariable("PATH", string.Join(";", new[] { current }.Concat(added)));
+                    var ready = exit == 0 && ToolPath.Find(agent.Command) is not null; // installed and the sign-in window closed cleanly
+                    cli.Content = ready ? "Ready" : "Set up"; cli.IsEnabled = !ready;
+                };
             }
             else if (state is Button other) other.Click += (_, _) => get();
             DockPanel.SetDock(state, Dock.Right);

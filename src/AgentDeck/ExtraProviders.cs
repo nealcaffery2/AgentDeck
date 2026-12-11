@@ -45,6 +45,15 @@ internal sealed record CliAgent(string Label, string Command, string Install, st
         "In PowerShell: irm https://x.ai/cli/unified/install.ps1 | iex, then grok login (SuperGrok, X Premium or Cursor account) or set XAI_API_KEY.",
         ["-p", "--permission-mode", "plan"]); // bare -p: Grok reads the whole prompt from stdin
 
+    // PowerShell for the tour's Set up button: install the CLI if it is missing, then its own browser sign-in. No key to paste.
+    public string SetupScript => Command == "gemini"
+        ? "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements; " +
+          "$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }; " +
+          "if (-not (Get-Command gemini -ErrorAction SilentlyContinue)) { npm install -g @google/gemini-cli }; " +
+          "Write-Host 'Choose Sign in with Google. When Gemini says you are signed in, type /quit to come back to AgentDeck.' -ForegroundColor Cyan; gemini"
+        : "if (-not (Get-Command grok -ErrorAction SilentlyContinue)) { irm https://x.ai/cli/unified/install.ps1 | iex; $env:Path += ';' + (Join-Path $HOME '.grok\\bin') }; " +
+          "Write-Host 'Sign in with your SuperGrok, X Premium or Cursor account.' -ForegroundColor Cyan; grok login";
+
     public async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct)
     {
         if (ToolPath.Find(Command) is null) throw new InvalidOperationException($"{Label} is not installed. {Install}");
