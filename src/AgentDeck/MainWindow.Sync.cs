@@ -102,7 +102,8 @@ public partial class MainWindow
         var list = id == project?.Id ? entries : live.TryGetValue(id, out var chat) ? chat.Entries : null;
         if (list is null) return;
         store.Save($"entries:{id}", list);
-        if (project is { Team: { Length: > 0 } folder } && project.Id == id)
+        if (project is { Team: { } space } && IsCloud(space) && project.Id == id) PushSpace(SpaceId(space), entries);
+        else if (project is { Team: { Length: > 0 } folder } && project.Id == id)
         {
             try { TeamChat.Write(folder, machine, entries); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Team folder is not writable: " + ex.Message); }
@@ -111,7 +112,7 @@ public partial class MainWindow
 
     private void PollTeam()
     {
-        if (project is not { Team: { Length: > 0 } folder } || activeRun is not null) return;
+        if (project is not { Team: { Length: > 0 } folder } || IsCloud(folder) || activeRun is not null) return;
         if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine))) return;
         store.Save($"entries:{project.Id}", entries);
         RenderAll();
@@ -170,7 +171,7 @@ public partial class MainWindow
             var shared = team.IsChecked == true && Directory.Exists(folder.Text.Trim()) ? folder.Text.Trim() : null;
             if (team.IsChecked == true && shared is null) { MessageBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
             var image = background.Text.Trim().Length > 0 && File.Exists(background.Text.Trim()) ? background.Text.Trim() : null;
-            var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = shared, Background = image };
+            var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = IsCloud(current.Team) ? current.Team : shared, Background = image };
             projects[projects.FindIndex(p => p.Id == current.Id)] = updated;
             store.Save("projects", projects);
             project = updated;
@@ -178,7 +179,7 @@ public partial class MainWindow
             ProjectsList.Items.Refresh();
             KeepProjectSelected();
             ApplyAppearance();
-            if (shared is not null)
+            if (shared is not null && !IsCloud(current.Team))
             {
                 entries = entries.Select(x => Stamp(x)).ToList();
                 TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));

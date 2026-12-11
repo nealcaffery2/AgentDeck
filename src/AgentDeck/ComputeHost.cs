@@ -18,7 +18,7 @@ internal sealed class ComputeHost : IDisposable
     private readonly CancellationTokenSource stop = new();
     private readonly SemaphoreSlim slot = new(1);
     private readonly ComputeShare policy;
-    private readonly byte[] keyHash;
+    private readonly byte[][] keyHashes;
     private readonly bool requireIdentity;
     private readonly HttpClient backend;
     private readonly Func<CancellationToken, Task<LocalModel[]>> inventory;
@@ -27,11 +27,12 @@ internal sealed class ComputeHost : IDisposable
     private int busy;
     public static string NewKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
 
-    public ComputeHost(ComputeShare policy, string key, int port = Port, bool requireIdentity = true, HttpMessageHandler? handler = null, Func<CancellationToken, Task<LocalModel[]>>? inventory = null, Func<CancellationToken, Task<IDisposable?>>? lease = null)
+    public ComputeHost(ComputeShare policy, string key, int port = Port, bool requireIdentity = true, HttpMessageHandler? handler = null, Func<CancellationToken, Task<LocalModel[]>>? inventory = null, Func<CancellationToken, Task<IDisposable?>>? lease = null, IEnumerable<string>? grants = null)
     {
         if (!policy.On || key.Length < 32 || policy.Models is not { Length: > 0 }) throw new InvalidOperationException("Enable sharing and choose at least one model before starting the device host.");
         this.policy = policy; this.requireIdentity = requireIdentity;
-        keyHash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+        // The owner's pairing key plus one key per approved borrow request, each revocable on its own.
+        keyHashes = [SHA256.HashData(Encoding.UTF8.GetBytes(key)), .. (grants ?? []).Where(g => g.Length >= 32).Select(g => SHA256.HashData(Encoding.UTF8.GetBytes(g)))];
         backend = handler is null ? new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) : new HttpClient(handler, false);
         backend.BaseAddress = OllamaClient.Address; backend.Timeout = Timeout.InfiniteTimeSpan;
         this.inventory = inventory ?? OllamaClient.DiscoverAsync;
@@ -50,7 +51,7 @@ internal sealed class ComputeHost : IDisposable
         }
     }
     internal bool Authenticated(string? authorization) => authorization is { } header && header.StartsWith("Bearer ", StringComparison.Ordinal)
-        && CryptographicOperations.FixedTimeEquals(keyHash, SHA256.HashData(Encoding.UTF8.GetBytes(header[7..])));
+        && SHA256.HashData(Encoding.UTF8.GetBytes(header[7..])) is var given && keyHashes.Aggregate(false, (hit, hash) => CryptographicOperations.FixedTimeEquals(hash, given) | hit);
     private static async Task<JsonObject> Body(HttpListenerRequest request, CancellationToken ct)
     {
         const int max = 36 * 1024 * 1024;

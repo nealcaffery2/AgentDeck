@@ -54,6 +54,14 @@ internal static class ComputeChecks
         }
         using (var revoked = new ComputeHost(policy, ComputeHost.NewKey(), port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)))
             Check((await ComputeDevices.ProbeAsync(node, ct)).Manifest is null, "Rotating the owner's key revokes an existing pairing");
+        var grant = ComputeHost.NewKey();
+        var borrowed = node with { Id = "borrowed", ProtectedKey = Connectors.Protect(grant) };
+        using (var granted = new ComputeHost(policy, ComputeHost.NewKey(), port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null), [grant]))
+            Check((await ComputeDevices.ProbeAsync(borrowed, ct)).Manifest is not null && (await ComputeDevices.ProbeAsync(node, ct)).Manifest is null, "An approved borrow key works on its own; the owner's other keys stay separate");
+        using (var ended = new ComputeHost(policy, ComputeHost.NewKey(), port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null), []))
+            Check((await ComputeDevices.ProbeAsync(borrowed, ct)).Manifest is null, "Ending a borrow removes its key");
+        var threw = false; try { ComputeDevices.Endpoint("http://203.0.113.5:4000"); } catch (InvalidOperationException) { threw = true; }
+        Check(threw && ComputeDevices.Endpoint("http://203.0.113.5:4000", allowHttp: true).Port == 4000, "Plain HTTP stays refused for paired devices and is allowed only for rented Ollama machines");
         using (var privateHost = new ComputeHost(policy, key, port, requireIdentity: true, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)))
         {
             using var client = ComputeDevices.Client(node);

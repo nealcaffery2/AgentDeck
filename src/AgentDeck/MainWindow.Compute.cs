@@ -16,6 +16,7 @@ public partial class MainWindow
 
     private void InitCompute()
     {
+        InitCloud();
         computeNodes = store.Load<List<ComputeNode>>("compute-nodes", []);
         ComputeDevices.Configure(computeNodes);
         ApplyComputeShare();
@@ -30,7 +31,7 @@ public partial class MainWindow
         try
         {
             var key = Connectors.Unprotect(store.Load("compute-share-key", ""));
-            computeHost = new ComputeHost(share, key)
+            computeHost = new ComputeHost(share, key, grants: BorrowGrants().Select(g => Connectors.Unprotect(g.ProtectedKey)))
             {
                 Tools = (name, args, ct) => Dispatcher.InvokeAsync(async () =>
                 {

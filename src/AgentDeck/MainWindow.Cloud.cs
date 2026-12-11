@@ -1,0 +1,571 @@
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace AgentDeck;
+
+internal sealed record BorrowGrant(string RequestId, string Login, string ProtectedKey);
+internal sealed record DeviceChoice(string Id, string Name);
+internal sealed record DeviceListing(bool Public = false, string Name = "", bool Saved = false);
+
+// Accounts and sharing: shared chats and agents, the public device list, borrow requests the owner approves, rented GPUs,
+// and the compute side of smart routing (a local model too big for this PC moves to a device that can run it, or asks).
+public partial class MainWindow
+{
+    private DispatcherTimer? cloudTimer;
+    private bool cloudPolling, pushing, pushAgain;
+    private int cloudTicks;
+    private string lastCloudError = "";
+    private readonly Dictionary<string, string> cloudSeen = [];
+    private readonly Dictionary<string, int> cloudSent = [];
+    private readonly HashSet<string> askedBorrow = [];
+    private Dictionary<string, string> devicePrefs = [];
+
+    private static string Shorten(string text, int max) => text.Length > max ? text[..max] : text;
+    private static bool IsCloud(string? team) => team?.StartsWith("cloud:", StringComparison.Ordinal) == true;
+    private static string SpaceId(string team) => team["cloud:".Length..];
+    private List<BorrowGrant> BorrowGrants() => store.Load<List<BorrowGrant>>("borrow-grants", []);
+    private List<RentedGpu> Rentals() => store.Load<List<RentedGpu>>("gpu-rentals", []);
+
+    private void InitCloud()
+    {
+        Cloud.Load(store);
+        devicePrefs = store.Load("compute-prefer", new Dictionary<string, string>());
+        cloudTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, async (_, _) => await PollCloudAsync(), Dispatcher);
+    }
+
+    // "Run local models on": per project first, then the account-wide choice. An offline device does not hide every model.
+    private string PreferredDevice() => project is { } p && devicePrefs.TryGetValue(p.Id, out var mine) ? mine : devicePrefs.GetValueOrDefault("", "");
+    private bool OnPreferredDevice(LocalModel model) => PreferredDevice() is not { Length: > 0 } device || model.Source == device || !roster.Models.Any(m => m.Source == device);
+    private void PreferDevice(string scope, string device)
+    {
+        if (device.Length == 0) devicePrefs.Remove(scope); else devicePrefs[scope] = device;
+        store.Save("compute-prefer", devicePrefs); RefreshOverview();
+    }
+    private DeviceChoice[] DeviceChoices() =>
+        [new("", "Automatic (smart routing picks)"), new("local", "This computer"), .. computeNodes.Where(n => n.On).Select(n => new DeviceChoice(n.Id, n.Name))];
+
+    private Window Dialog(string title, UIElement content, double width = 620) => new()
+    {
+        Owner = LiveOwner(this), Title = title, Width = width, MaxHeight = 760, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        Background = (Brush)FindResource("Canvas"), Foreground = (Brush)FindResource("Text"),
+        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
+    };
+    private TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8) };
+    private Button Quiet(string text) => new() { Content = text, Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Left };
+
+    private async Task<bool> EnsureSignedInAsync()
+    {
+        if (Cloud.Session is not null) return true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            if (GitAccounts.Count == 0) foreach (var imported in await GitHubSync.Import(timeout.Token)) SaveGitAccount(imported);
+            var account = GitAccounts.FirstOrDefault() ?? throw new InvalidOperationException("Connect GitHub first: Settings > GitHub, or run gh auth login.");
+            var session = await Cloud.SignInAsync(Connectors.Unprotect(account.Secret), timeout.Token);
+            ComposerStatus.Text = "Signed in to AgentDeck as " + session.Login + ".";
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException)
+        { ComposerStatus.Text = "Sign-in: " + ShortError(ex); return false; }
+    }
+
+    private async Task PollCloudAsync()
+    {
+        if (cloudPolling || Cloud.Session is null) return;
+        cloudPolling = true;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            if (project is { Team: { } team } current && IsCloud(team) && activeRun is null) await PullSpaceAsync(current, timeout.Token);
+            if (cloudTicks++ % 4 == 0) await PollBorrowsAsync(timeout.Token);
+            if (cloudTicks % 15 == 1) await PublishDeviceAsync(timeout.Token);
+            lastCloudError = "";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException)
+        {
+            if (ShortError(ex) is var error && error != lastCloudError) Log("AgentDeck account: " + (lastCloudError = error));
+        }
+        finally { cloudPolling = false; }
+    }
+
+    // Shared chats: each message is one row; edits (a streamed reply growing) re-send the row and the server moves its time forward.
+    private async Task PullSpaceAsync(Project shared, CancellationToken ct)
+    {
+        var space = SpaceId(shared.Team!);
+        var since = cloudSeen.GetValueOrDefault(space, "1970-01-01T00:00:00Z");
+        var rows = await Cloud.GetAsync($"rest/v1/messages?space_id=eq.{Cloud.Id(space)}&at=gt.{Cloud.Id(since)}&order=at.asc&limit=500&select=entry,at", ct) as JsonArray ?? new JsonArray();
+        if (rows.Count == 0) return;
+        cloudSeen[space] = rows[^1]!["at"]!.ToString();
+        var incoming = rows.Select(r => r?["entry"]?.Deserialize<Entry>()).OfType<Entry>().Where(e => e.Id is not null && e.Origin != machine).ToList();
+        if (project?.Id != shared.Id || incoming.Count == 0) return;
+        var changed = false;
+        foreach (var entry in incoming)
+            if (entries.FindIndex(e => e.Id == entry.Id) is >= 0 and var at && entries[at].Text != entry.Text) { entries[at] = entry; changed = true; }
+        changed |= TeamChat.Merge(entries, incoming);
+        if (!changed) return;
+        store.Save($"entries:{shared.Id}", entries);
+        RenderAll();
+    }
+
+    private async void PushSpace(string space, List<Entry> list)
+    {
+        if (Cloud.Session is null) return;
+        if (pushing) { pushAgain = true; return; }
+        pushing = true;
+        try
+        {
+            do
+            {
+                pushAgain = false;
+                var fresh = list.Where(e => e.Origin == machine && e.Id is not null && cloudSent.GetValueOrDefault(e.Id) != e.Text.GetHashCode()).ToArray();
+                if (fresh.Length == 0) break;
+                // Attachments stay on this PC: their paths mean nothing elsewhere.
+                await Cloud.SendAsync(HttpMethod.Post, "rest/v1/messages?on_conflict=id", fresh.Select(e => new { id = e.Id, space_id = space, entry = e with { Attachments = [] } }).ToArray(),
+                    CancellationToken.None, "resolution=merge-duplicates,return=minimal");
+                foreach (var e in fresh) cloudSent[e.Id!] = e.Text.GetHashCode();
+            } while (pushAgain);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { Log("Shared chat did not send: " + ShortError(ex)); }
+        finally { pushing = false; }
+    }
+
+    private void ReplaceProject(Project updated)
+    {
+        projects[projects.FindIndex(p => p.Id == updated.Id)] = updated;
+        store.Save("projects", projects);
+        if (project?.Id == updated.Id) project = updated;
+        ProjectsList.Items.Refresh();
+    }
+
+    /// <summary>Makes a chat (or a chat with an agent) public: anyone signed in can find it, join, and talk in it.</summary>
+    internal async Task ShareChatAsync(string projectId, AgentProfile? agent = null)
+    {
+        if (!await EnsureSignedInAsync()) return;
+        var chat = Current(projectId);
+        if (IsCloud(chat.Team)) { ComposerStatus.Text = chat.Name + " is already shared. Others find it in Settings > Account > Browse."; return; }
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var body = new Dictionary<string, object?> { ["kind"] = agent is null ? "project" : "agent", ["name"] = Shorten(agent?.Name ?? chat.Name, 120), ["public"] = true, ["agent"] = agent is null ? null : AgentPackage(agent) };
+            var made = (await Cloud.SendAsync(HttpMethod.Post, "rest/v1/spaces", body, timeout.Token, "return=representation") as JsonArray)?[0] ?? throw new InvalidOperationException("The share was not created.");
+            ReplaceProject(chat with { Team = "cloud:" + made["id"] });
+            if (project?.Id == chat.Id) { entries = entries.Select(x => Stamp(x)).ToList(); SaveEntries(); }
+            ComposerStatus.Text = $"{chat.Name} is public. Anyone signed in to AgentDeck can join it from Settings > Account > Browse shared chats and agents.";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { ComposerStatus.Text = ShortError(ex); }
+    }
+
+    internal async void ShareAgent(AgentProfile agent)
+    {
+        var chat = new Project(Guid.NewGuid().ToString("N"), agent.Name + " (shared)", null, "General", Agents: [agent.Id]);
+        projects.Insert(0, chat); store.Save("projects", projects); RefreshSidebar();
+        await ShareChatAsync(chat.Id, agent);
+        ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == chat.Id);
+    }
+
+    // An agent travels as its profile plus its markdown files (soul, memory, notes); pictures and connections stay home.
+    private object AgentPackage(AgentProfile agent)
+    {
+        var folder = AgentFolder(agent);
+        var files = Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.md").Select(f => new FileInfo(f)).Where(f => f.Length < 64 * 1024).Take(12)
+            .ToDictionary(f => f.Name, f => File.ReadAllText(f.FullName)) : new Dictionary<string, string>();
+        return new { profile = agent with { Archived = false, Connections = null, EmailInbox = null, PhoneNumber = null, Repository = null }, files };
+    }
+
+    private void InstallAgent(JsonNode package)
+    {
+        if (package["profile"]?.Deserialize<AgentProfile>() is not { Id.Length: > 0 and <= 40 } agent || agent.Id.Any(c => !char.IsLetterOrDigit(c))) return;
+        var at = agentProfiles.FindIndex(a => a.Id == agent.Id);
+        if (at >= 0) agentProfiles[at] = agent; else agentProfiles.Add(agent);
+        store.Save("agents", agentProfiles);
+        var folder = AgentFolder(agent); Directory.CreateDirectory(folder);
+        foreach (var (name, text) in package["files"] as JsonObject ?? new JsonObject())
+            if (Path.GetFileName(name) == name && name.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && text is not null) File.WriteAllText(Path.Combine(folder, name), text.ToString());
+        RefreshAgents(agent.Name);
+    }
+
+    private void BrowseShared()
+    {
+        var list = new StackPanel { Margin = new Thickness(22) };
+        var state = Muted("Loading…");
+        list.Children.Add(new TextBlock { Text = "Shared chats and agents", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        list.Children.Add(Muted("Join one to chat in it. Each person's messages run on their own agents and computer; everyone sees the whole conversation."));
+        list.Children.Add(state);
+        var dialog = Dialog("Browse shared chats and agents", list);
+        dialog.Loaded += async (_, _) =>
+        {
+            if (!await EnsureSignedInAsync()) { state.Text = "Sign in first."; return; }
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                var spaces = await Cloud.GetAsync("rest/v1/spaces?public=eq.true&select=id,kind,name,agent,profiles!spaces_owner_fkey(github_login)&order=created_at.desc&limit=100", timeout.Token) as JsonArray ?? new JsonArray();
+                state.Text = spaces.Count == 0 ? "Nothing is shared yet. Share a chat or an agent from its right-click menu." : "";
+                foreach (var space in spaces.OfType<JsonNode>())
+                {
+                    var id = space["id"]!.ToString();
+                    var joined = projects.FirstOrDefault(p => p.Team == "cloud:" + id);
+                    var join = Quiet(joined is null ? "Join" : "Open");
+                    var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+                    DockPanel.SetDock(join, Dock.Right); row.Children.Add(join);
+                    row.Children.Add(new TextBlock { Text = $"{space["name"]} · {(space["kind"]?.ToString() == "agent" ? "agent" : "chat")} · by {space["profiles"]?["github_login"]}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                    join.Click += async (_, _) =>
+                    {
+                        if (joined is null)
+                        {
+                            try { await Cloud.SendAsync(HttpMethod.Post, "rest/v1/space_members", new { space_id = id }, CancellationToken.None, "resolution=ignore-duplicates,return=minimal"); }
+                            catch (InvalidOperationException ex) when (ex.Message.Contains("duplicate")) { }
+                            string[]? agents = null;
+                            if (space["agent"] is { } package) { InstallAgent(package); agents = package["profile"]?["Id"]?.ToString() is { } agentId ? [agentId] : null; }
+                            joined = new Project(Guid.NewGuid().ToString("N"), space["name"]!.ToString(), null, "General", Agents: agents, Team: "cloud:" + id);
+                            projects.Insert(0, joined); store.Save("projects", projects); RefreshSidebar();
+                        }
+                        ProjectsList.SelectedItem = joined;
+                        if (joined.Agents is [var agentPick] && agentProfiles.FirstOrDefault(a => a.Id == agentPick) is { } picked) AgentPick.SelectedItem = picked.Name;
+                        dialog.Close();
+                    };
+                    list.Children.Add(row);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { state.Text = ShortError(ex); }
+        };
+        dialog.ShowDialog();
+    }
+
+    // This computer on the public device list: specs only. Using it still needs the owner's yes for each request.
+    private async Task PublishDeviceAsync(CancellationToken ct)
+    {
+        var listing = store.Load("device-listing", new DeviceListing());
+        if (!listing.Saved) return;
+        hardware ??= await Task.Run(DetectHardware, ct);
+        var share = store.Load("compute-share", new ComputeShare());
+        var specs = new
+        {
+            gpu = hardware.Gpu, vram_gb = Math.Round(hardware.VramGb, 1), ram_gb = Math.Round(hardware.RamGb, 1), cpus = Environment.ProcessorCount,
+            models = roster.Models.Where(m => m.Source == "local").Take(64).Select(m => new { name = m.Name, gb = Math.Round(m.Bytes / 1073741824d, 1) }), shared = share.On ? share.Models ?? [] : []
+        };
+        var name = listing.Name.Trim().Length > 0 ? Shorten(listing.Name.Trim(), 80) : Environment.MachineName;
+        await Cloud.SendAsync(HttpMethod.Post, "rest/v1/devices?on_conflict=owner,machine", new Dictionary<string, object> { ["machine"] = machine, ["name"] = name, ["specs"] = specs, ["public"] = listing.Public, ["last_seen"] = DateTimeOffset.UtcNow },
+            ct, "resolution=merge-duplicates,return=minimal");
+    }
+
+    private async Task PollBorrowsAsync(CancellationToken ct)
+    {
+        var me = Cloud.Session!.UserId;
+        var rows = (await Cloud.GetAsync("rest/v1/borrow_requests?order=created_at.desc&limit=60&select=id,status,task,model,grant_url,grant_key,requester,devices(name,owner,machine),profiles!borrow_requests_requester_fkey(github_login,name)", ct) as JsonArray ?? new JsonArray()).OfType<JsonNode>().ToArray();
+        var seen = store.Load<HashSet<string>>("borrow-seen", []);
+        foreach (var row in rows)
+        {
+            var id = row["id"]!.ToString(); var status = row["status"]?.ToString(); var device = row["devices"]?["name"]?.ToString() ?? "a device";
+            var nodeId = "b" + id.Replace("-", "");
+            if (row["devices"]?["owner"]?.ToString() == me && row["requester"]?.ToString() != me)
+            {
+                if (status == "pending" && row["devices"]?["machine"]?.ToString() == machine && askedBorrow.Add(id)) await AnswerBorrowAsync(row, ct);
+                if (status is "ended" or "denied" && BorrowGrants().Any(g => g.RequestId == id)) { store.Save("borrow-grants", BorrowGrants().Where(g => g.RequestId != id).ToList()); ApplyComputeShare(); }
+                continue;
+            }
+            if (row["requester"]?.ToString() != me) continue;
+            if (status == "approved" && row["grant_url"]?.ToString() is { Length: > 0 } url && row["grant_key"]?.ToString() is { Length: >= 32 } key && computeNodes.All(n => n.Id != nodeId) && seen.Add(id))
+            {
+                try
+                {
+                    computeNodes.Add(new ComputeNode(nodeId, device + " (borrowed)", ComputeDevices.Endpoint(url).ToString(), Connectors.Protect(key)));
+                    store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+                    Notify(NotifyEvent.Notification, $"You can now use {device}. Its models show up in routing.");
+                }
+                catch (InvalidOperationException ex) { Log("Borrowed device has an unusable address: " + ShortError(ex)); }
+            }
+            else if (status == "denied" && seen.Add(id)) Notify(NotifyEvent.Notification, $"The owner of {device} said no to: {row["task"]}");
+            else if (status == "ended" && computeNodes.Any(n => n.Id == nodeId))
+            {
+                computeNodes.RemoveAll(n => n.Id == nodeId); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+                Log($"Access to {device} ended.");
+            }
+        }
+        store.Save("borrow-seen", seen);
+    }
+
+    // The owner sees who is asking, for what, and which model, then says yes or no. Yes issues a key for this request only.
+    private async Task AnswerBorrowAsync(JsonNode row, CancellationToken ct)
+    {
+        var id = row["id"]!.ToString(); var who = row["profiles"]?["github_login"]?.ToString() ?? "Someone"; var model = row["model"]?.ToString() ?? "";
+        Notify(NotifyEvent.Question, $"{who} wants to use this computer.");
+        var answer = MessageBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
+            "Approve gives them a key for this request only. You can end it any time in Settings > Account.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+        if (answer == MessageBoxResult.Cancel) return;
+        if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, ct); return; }
+        var url = store.Load("compute-public-url", "");
+        if (url.Length == 0) { MessageBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Account first, then approve again from the next request.", "Compute request"); return; }
+        var share = store.Load("compute-share", new ComputeShare());
+        var local = roster.Models.Where(m => m.Source == "local").Select(m => m.Name).ToHashSet();
+        var models = (share.Models ?? []).Concat(local.Contains(model) ? new[] { model } : []).Distinct().ToArray();
+        if (models.Length == 0) { MessageBox.Show(this, "Choose at least one model to share in Settings > Devices first.", "Compute request"); return; }
+        if (store.Load("compute-share-key", "").Length == 0) store.Save("compute-share-key", Connectors.Protect(ComputeHost.NewKey()));
+        var key = ComputeHost.NewKey();
+        store.Save("borrow-grants", BorrowGrants().Append(new BorrowGrant(id, who, Connectors.Protect(key))).ToList());
+        store.Save("compute-share", share with { On = true, Models = models });
+        ApplyComputeShare();
+        await Cloud.RpcAsync("decide_borrow", new { request = id, approve = true, url, key }, ct);
+        Log($"{who} can now use this computer for: {row["task"]}");
+    }
+
+    private async Task EndGrantAsync(BorrowGrant grant)
+    {
+        store.Save("borrow-grants", BorrowGrants().Where(g => g.RequestId != grant.RequestId).ToList());
+        ApplyComputeShare();
+        try { await Cloud.RpcAsync("end_borrow", new { request = grant.RequestId }, CancellationToken.None); }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { Log("Ended locally; the account did not update: " + ShortError(ex)); }
+    }
+
+    /// <summary>Friends' public computers and rentable GPUs in one place. Task and model prefill the request when routing sent the user here.</summary>
+    internal void FindCompute(string task = "", LocalModel? model = null)
+    {
+        var body = new StackPanel { Margin = new Thickness(22) };
+        var need = model is { Bytes: > 0 } ? model.Bytes / 1073741824d + 1.5 : 0;
+        body.Children.Add(new TextBlock { Text = "Find compute", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        body.Children.Add(Muted(model is null ? "Use a friend's computer (they approve each request) or rent a GPU by the hour." : $"{model.Name} needs about {need:0} GB. Pick a computer or GPU with at least that much memory."));
+        var taskBox = new TextBox { Text = Shorten(task, 2000), MinHeight = 54, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Margin = new Thickness(0, 4, 0, 10) };
+        System.Windows.Automation.AutomationProperties.SetName(taskBox, "What you want it to do");
+        body.Children.Add(new TextBlock { Text = "What you want it to do (the owner sees this)" }); body.Children.Add(taskBox);
+
+        var friends = new StackPanel(); var friendState = Muted("Loading public computers…");
+        body.Children.Add(new TextBlock { Text = "Friends' computers", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+        body.Children.Add(friendState); body.Children.Add(friends);
+
+        body.Children.Add(new TextBlock { Text = "Rent a GPU", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 0) });
+        body.Children.Add(Muted("Uses your own RunPod or Vast.ai account. Billing runs by the hour until you press Stop. AgentDeck starts Ollama on it and downloads the model."));
+        var provider = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "RunPod", "Vast.ai" }, SelectedIndex = 0, Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        var key = new PasswordBox { MinHeight = 30, Margin = new Thickness(0, 6, 0, 6) };
+        System.Windows.Automation.AutomationProperties.SetName(key, "Provider API key");
+        var vram = new TextBox { Text = Math.Max(8, Math.Ceiling(need)).ToString("0"), Width = 80, HorizontalAlignment = HorizontalAlignment.Left };
+        System.Windows.Automation.AutomationProperties.SetName(vram, "Minimum GPU memory in GB");
+        var prices = Quiet("Show prices");
+        var offers = new StackPanel(); var rentState = Muted("");
+        body.Children.Add(provider);
+        body.Children.Add(new TextBlock { Text = "API key (saved encrypted for your Windows account; leave empty to reuse)", Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(key);
+        body.Children.Add(new TextBlock { Text = "Minimum GPU memory (GB)" }); body.Children.Add(vram);
+        body.Children.Add(prices); body.Children.Add(rentState); body.Children.Add(offers);
+        var dialog = Dialog("Find compute", body, 680);
+
+        string ProviderKey()
+        {
+            var name = (string)provider.SelectedItem; var saved = store.Load($"gpu-key:{name}", "");
+            if (key.Password.Length > 0) { store.Save($"gpu-key:{name}", Connectors.Protect(key.Password)); return key.Password; }
+            return saved.Length > 0 ? Connectors.Unprotect(saved) : throw new InvalidOperationException($"Paste your {name} API key first.");
+        }
+        prices.Click += async (_, _) =>
+        {
+            prices.IsEnabled = false; offers.Children.Clear(); rentState.Text = "Checking live prices…";
+            try
+            {
+                var apiKey = ProviderKey();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+                var found = await GpuRental.OffersAsync((string)provider.SelectedItem, apiKey, double.TryParse(vram.Text, out var gb) ? gb : 8, timeout.Token);
+                rentState.Text = found.Length == 0 ? "No machines with that much memory are free right now." : "Cheapest first. Prices are per hour, live from the provider.";
+                foreach (var offer in found)
+                {
+                    var rent = Quiet("Rent");
+                    var row = new DockPanel(); DockPanel.SetDock(rent, Dock.Right); row.Children.Add(rent);
+                    row.Children.Add(new TextBlock { Text = offer.ToString(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                    rent.Click += async (_, _) =>
+                    {
+                        if (MessageBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
+                            "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                        offers.IsEnabled = false;
+                        try { await RentAsync(offer, apiKey, model?.Name, text => rentState.Text = text); dialog.Close(); }
+                        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException) { rentState.Text = ShortError(ex); }
+                        finally { offers.IsEnabled = true; }
+                    };
+                    offers.Children.Add(row);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException or JsonException or System.Security.Cryptography.CryptographicException) { rentState.Text = ShortError(ex); }
+            finally { prices.IsEnabled = true; }
+        };
+        dialog.Loaded += async (_, _) =>
+        {
+            if (!await EnsureSignedInAsync()) { friendState.Text = "Sign in to see friends' computers."; return; }
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                var me = Cloud.Session!.UserId;
+                var devices = (await Cloud.GetAsync("rest/v1/devices?public=eq.true&select=id,name,specs,last_seen,owner,profiles!devices_owner_fkey(github_login)&order=last_seen.desc&limit=100", timeout.Token) as JsonArray ?? new JsonArray())
+                    .OfType<JsonNode>().Where(d => d["owner"]?.ToString() != me).ToArray();
+                friendState.Text = devices.Length == 0 ? "No one has listed a computer yet." : "Specs as each owner's AgentDeck last reported them.";
+                foreach (var device in devices)
+                {
+                    var specs = device["specs"];
+                    var seenAt = DateTimeOffset.TryParse(device["last_seen"]?.ToString(), out var at) ? at : DateTimeOffset.MinValue;
+                    var online = DateTimeOffset.UtcNow - seenAt < TimeSpan.FromMinutes(5);
+                    var models = (specs?["models"] as JsonArray ?? new JsonArray()).Select(m => m?["name"]?.ToString()).OfType<string>().Take(6);
+                    var ask = Quiet("Ask to use");
+                    var row = new DockPanel { Margin = new Thickness(0, 4, 0, 4) }; DockPanel.SetDock(ask, Dock.Right); row.Children.Add(ask);
+                    row.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
+                        Text = $"{device["name"]} · {device["profiles"]?["github_login"]} · {(online ? "online" : "offline")}\n{specs?["gpu"]} · {specs?["vram_gb"]} GB VRAM · {specs?["ram_gb"]} GB RAM · {specs?["cpus"]} CPUs\nModels: {string.Join(", ", models)}" });
+                    ask.Click += async (_, _) =>
+                    {
+                        if (taskBox.Text.Trim().Length == 0) { friendState.Text = "Say what you want it to do first; the owner sees it."; taskBox.Focus(); return; }
+                        try
+                        {
+                            await Cloud.SendAsync(HttpMethod.Post, "rest/v1/borrow_requests", new { device_id = device["id"]!.ToString(), task = Shorten(taskBox.Text.Trim(), 2000), model = Shorten(model?.Name ?? "", 200) }, CancellationToken.None, "return=minimal");
+                            ask.IsEnabled = false; ask.Content = "Asked";
+                            friendState.Text = $"Asked {device["profiles"]?["github_login"]}. You get a notice when they answer; the computer then shows up in routing.";
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException) { friendState.Text = ShortError(ex); }
+                    };
+                    friends.Children.Add(row);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { friendState.Text = ShortError(ex); }
+        };
+        dialog.ShowDialog();
+    }
+
+    private async Task RentAsync(GpuOffer offer, string apiKey, string? model, Action<string> status)
+    {
+        status($"Starting {offer.Gpu} on {offer.Provider}…");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(45));
+        var id = await GpuRental.LaunchAsync(offer, apiKey, timeout.Token);
+        var rental = new RentedGpu(offer.Provider, id, "r" + new string(id.Where(char.IsLetterOrDigit).ToArray()), offer.Gpu, offer.PerHour, DateTimeOffset.Now);
+        store.Save("gpu-rentals", Rentals().Append(rental).ToList()); // saved first, so Stop works even if this window closes
+        string? url = null;
+        for (var tries = 0; url is null; tries++)
+        {
+            if (tries > 120) throw new InvalidOperationException("The machine did not come up in 20 minutes. Stop it in Settings > Account so billing ends.");
+            status($"Waiting for the machine to boot ({tries * 10}s)…");
+            await Task.Delay(TimeSpan.FromSeconds(10), timeout.Token);
+            url = await GpuRental.AddressAsync(rental, apiKey, timeout.Token);
+        }
+        if (model is { Length: > 0 }) await GpuRental.PullAsync(url, model, status, timeout.Token);
+        store.Save("gpu-rentals", Rentals().Select(r => r.Id == rental.Id ? r with { Url = url } : r).ToList());
+        computeNodes.Add(new ComputeNode(rental.NodeId, $"{offer.Gpu} (rented, {offer.Provider})", url, Connectors.Protect("rented"), true, "ollama", offer.VramGb));
+        store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+        Notify(NotifyEvent.Notification, $"{offer.Gpu} is ready{(model is null ? "" : " with " + model)}. Send your message again to use it.");
+    }
+
+    private async Task StopRentalAsync(RentedGpu rental)
+    {
+        var saved = store.Load($"gpu-key:{rental.Provider}", "");
+        if (saved.Length == 0) throw new InvalidOperationException($"No {rental.Provider} key saved. Stop it on the {rental.Provider} website.");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        await GpuRental.StopAsync(rental, Connectors.Unprotect(saved), timeout.Token);
+        store.Save("gpu-rentals", Rentals().Where(r => r.Id != rental.Id).ToList());
+        computeNodes.RemoveAll(n => n.Id == rental.NodeId); store.Save("compute-nodes", computeNodes); ComputeDevices.Configure(computeNodes); UpdateHealth();
+    }
+
+    // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
+    private LocalModel? PlaceModel(LocalModel model, string task)
+    {
+        if (model.Source != "local" || model.Loaded || model.Bytes <= 0 || !store.Load("compute-fit-check", true)) return model;
+        var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
+        if (Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
+        if (roster.Models.FirstOrDefault(m => m.Source != "local" && m.Name == model.Name) is { } elsewhere)
+        {
+            Log($"{model.Name} is too big for this PC; running it on {elsewhere.Device}.");
+            return elsewhere;
+        }
+        var need = model.Bytes / 1073741824d + 1.5;
+        var body = new StackPanel { Margin = new Thickness(22) };
+        body.Children.Add(new TextBlock { Text = $"{model.Name} is too big for this PC", FontSize = 17, FontWeight = FontWeights.SemiBold });
+        body.Children.Add(Muted($"It needs about {need:0.0} GB. This PC has {pc.AvailableRam:0.0} GB of RAM free{(pc.VramGb > 0 ? $" and a {pc.VramGb:0} GB GPU" : "")}. Running it here would be very slow or fail."));
+        var choice = "";
+        var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var dialog = Dialog("Model too big for this PC", body, 560);
+        foreach (var (label, pick) in new[] { ("Use a friend's computer", "friend"), ("Rent a GPU", "rent"), ("Run here anyway", "here"), ("Cancel", "") })
+        {
+            var button = Quiet(label); button.Click += (_, _) => { choice = pick; dialog.Close(); }; buttons.Children.Add(button);
+        }
+        var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Account)", Margin = new Thickness(0, 10, 0, 0) };
+        body.Children.Add(buttons); body.Children.Add(never);
+        dialog.ShowDialog();
+        if (never.IsChecked == true) store.Save("compute-fit-check", false);
+        if (choice is "friend" or "rent") { FindCompute(task, model); ComposerStatus.Text = "Send again once the computer or GPU is connected."; }
+        return choice == "here" ? model : null;
+    }
+
+    internal void BuildAccountPage(StackPanel page)
+    {
+        var who = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+        var sign = Quiet("");
+        void Paint() { who.Text = Cloud.Session is { } s ? $"Signed in as {s.Login} with GitHub." : "Not signed in. Sign in to share chats and agents, list this computer, and borrow friends' computers."; sign.Content = Cloud.Session is null ? "Sign in with GitHub" : "Sign out"; }
+        sign.Click += async (_, _) => { if (Cloud.Session is null) await EnsureSignedInAsync(); else Cloud.SignOut(); Paint(); };
+        Paint();
+        Section(page, "Account", who, sign);
+
+        var browse = Quiet("Browse shared chats and agents"); browse.Click += (_, _) => BrowseShared();
+        Section(page, "Shared chats and agents", Muted("Share a chat or an agent from its right-click menu. People who join chat in the same conversation; each message runs on the sender's own agents."), browse);
+
+        var listing = store.Load("device-listing", new DeviceListing());
+        var listed = new CheckBox { Content = new TextBlock { Text = "List this computer publicly (name, GPU, memory and model names only)", TextWrapping = TextWrapping.Wrap }, IsChecked = listing.Public };
+        var name = new TextBox { Text = listing.Name.Length > 0 ? listing.Name : Environment.MachineName, MinHeight = 30, Margin = new Thickness(0, 4, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(name, "Name shown to others");
+        var address = new TextBox { Text = store.Load("compute-public-url", ""), MinHeight = 30, Margin = new Thickness(0, 4, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(address, "Address friends use to reach this computer");
+        var state = Muted("");
+        var save = Quiet("Save listing");
+        save.Click += async (_, _) =>
+        {
+            try
+            {
+                if (address.Text.Trim().Length > 0) store.Save("compute-public-url", ComputeDevices.Endpoint(address.Text).ToString()); else store.Save("compute-public-url", "");
+                store.Save("device-listing", new DeviceListing(listed.IsChecked == true, name.Text.Trim(), true));
+                if (!await EnsureSignedInAsync()) return;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                await PublishDeviceAsync(timeout.Token);
+                state.Text = listed.IsChecked == true ? "Listed. Requests come to you as a prompt with the task; nothing runs until you approve." : "Hidden from the public list.";
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { state.Text = ShortError(ex); }
+        };
+        var grants = new StackPanel();
+        foreach (var grant in BorrowGrants())
+        {
+            var end = Quiet("End"); var row = new DockPanel(); DockPanel.SetDock(end, Dock.Right); row.Children.Add(end);
+            row.Children.Add(new TextBlock { Text = grant.Login + " can use this computer", VerticalAlignment = VerticalAlignment.Center });
+            end.Click += async (_, _) => { await EndGrantAsync(grant); grants.Children.Remove(row); };
+            grants.Children.Add(row);
+        }
+        Section(page, "This computer", listed, new TextBlock { Text = "Name others see" }, name, new TextBlock { Text = "Address friends use (your Tailscale Serve HTTPS URL, port 8443)" }, address,
+            Muted("Friends reach it over Tailscale: share this machine with them from the Tailscale admin console. Approving a request turns on model sharing for the model they asked for."), save, state, grants);
+
+        var device = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = DeviceChoices(), DisplayMemberPath = "Name", SelectedValuePath = "Id", SelectedValue = devicePrefs.GetValueOrDefault("", "") };
+        System.Windows.Automation.AutomationProperties.SetName(device, "Run local models on");
+        device.SelectionChanged += (_, _) => PreferDevice("", device.SelectedValue as string ?? "");
+        var fit = new CheckBox { Content = new TextBlock { Text = "Check that a local model fits this PC before running it; if not, use a connected device that has it or ask (friend's computer or rented GPU)", TextWrapping = TextWrapping.Wrap }, IsChecked = store.Load("compute-fit-check", true) };
+        fit.Click += (_, _) => store.Save("compute-fit-check", fit.IsChecked == true);
+        var find = Quiet("Find compute (friends and rented GPUs)"); find.Click += (_, _) => FindCompute();
+        var rentals = new StackPanel();
+        foreach (var rental in Rentals())
+        {
+            var stop = Quiet("Stop"); var row = new DockPanel(); DockPanel.SetDock(stop, Dock.Right); row.Children.Add(stop);
+            var hours = (DateTimeOffset.Now - rental.Started).TotalHours;
+            row.Children.Add(new TextBlock { Text = $"{rental.Gpu} on {rental.Provider} · running {hours:0.0} h · about ${hours * rental.PerHour:0.00} so far", VerticalAlignment = VerticalAlignment.Center });
+            stop.Click += async (_, _) =>
+            {
+                try { await StopRentalAsync(rental); rentals.Children.Remove(row); }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or OperationCanceledException) { state.Text = ShortError(ex); }
+            };
+            rentals.Children.Add(row);
+        }
+        Section(page, "Compute", new TextBlock { Text = "Run local models on" }, device, Muted("Projects can override this from their right-click menu."), fit, find, rentals);
+    }
+
+    private string AccountSummary() => Cloud.Session is { } s ? $"{s.Login}{(Rentals().Count > 0 ? $", {Rentals().Count} rented GPU" : "")}" : "Not signed in";
+
+    internal MenuItem DeviceMenu(string projectId)
+    {
+        var menu = new MenuItem { Header = "Run on device" };
+        var current = (devicePrefs.TryGetValue(projectId, out var chosen) ? chosen : null);
+        foreach (var (id, label) in DeviceChoices().Select(c => (c.Id, c.Name)))
+        {
+            var item = new MenuItem { Header = id.Length == 0 ? "Same as Settings" : label, IsCheckable = true, IsChecked = (current ?? "") == id };
+            item.Click += (_, _) => PreferDevice(projectId, id);
+            menu.Items.Add(item);
+        }
+        return menu;
+    }
+}

@@ -364,6 +364,12 @@ public partial class MainWindow
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
                 }
+                // Compute routing: a local model too big for this PC moves to a device that has it, or the user picks a friend's computer or a rented GPU.
+                if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt) is var placed && !ReferenceEquals(placed, heavy))
+                {
+                    if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
+                    route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
+                }
                 ComposerStatus.Text = routeLine;
                 foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");

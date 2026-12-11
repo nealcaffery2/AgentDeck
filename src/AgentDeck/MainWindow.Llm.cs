@@ -20,7 +20,7 @@ public partial class MainWindow
         return settings with { CodexPaused = settings.CodexPaused || codexOver, ClaudePaused = settings.ClaudePaused || claudeOver };
     }
 
-    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray() };
+    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice).ToArray() };
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()
