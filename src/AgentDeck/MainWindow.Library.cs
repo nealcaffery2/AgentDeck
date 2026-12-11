@@ -36,7 +36,7 @@ public partial class MainWindow
         if (Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
             context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
         if (Directory.Exists(Path.Combine(Library, "wiki")))
-            context += $"Second brain (the user's Obsidian vault): {Library}. Search its wiki/ for background before asking; save notes worth keeping there as markdown, one idea per note.\n";
+            context += $"Second brain (the user's Obsidian vault): {Library}. Read wiki/personal/profile.md and wiki/index.md first, and follow the vault's CLAUDE.md if it has one. Search its wiki/ for background before asking; save notes worth keeping there as markdown, one idea per note.\n";
         return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
             "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md.\n";
     }
