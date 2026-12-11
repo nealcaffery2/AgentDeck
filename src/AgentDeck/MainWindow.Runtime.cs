@@ -559,7 +559,9 @@ public partial class MainWindow
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
-                        try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
+                        var handoff = context + $"\n\nAn earlier attempt by {failed?.Label ?? "another model"} stopped: {RouteFailure.Label(kind)}. Do the task with real actions and say what you checked.";
+                        try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
                     }
                 }
