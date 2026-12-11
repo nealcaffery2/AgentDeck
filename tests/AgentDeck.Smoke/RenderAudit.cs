@@ -34,7 +34,8 @@ internal static class RenderAudit
         Snap(root, 1320, 820, Path.Combine(output, "model-suggest.png"));
         // Chat bubbles follow the theme: one shot per theme family, no custom colors set.
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("You", "Check the comps on 123 Main St", [])]);
-        foreach (var theme in new[] { "Dracula", "Light", "Claude" })
+        typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("Hermes", "Hello. **How can I assist** you today?", [])]);
+        foreach (var theme in new[] { "Light", "Claude", "Dracula" })
         {
             Appearance.Apply(window, theme, null);
             Snap(root, 1320, 820, Path.Combine(output, $"bubbles-{theme.ToLowerInvariant()}.png"));

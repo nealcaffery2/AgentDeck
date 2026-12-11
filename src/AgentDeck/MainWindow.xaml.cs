@@ -747,10 +747,10 @@ public partial class MainWindow : Window
         var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };
         if (human)
-            row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
-                HorizontalAlignment = row.HorizontalAlignment });
+            row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
+                HorizontalAlignment = row.HorizontalAlignment }.Themed(TextBlock.ForegroundProperty, "Muted"));
         else
-            row.Children.Add(new TextBlock { Text = DisplayAuthor(entry.Author), Foreground = (Brush)FindResource("Muted"), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) });
+            row.Children.Add(new TextBlock { Text = DisplayAuthor(entry.Author), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) }.Themed(TextBlock.ForegroundProperty, "Muted"));
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -763,7 +763,7 @@ public partial class MainWindow : Window
         else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
-            Padding = new Thickness(0), Foreground = (Brush)FindResource("Text"), Visibility = Visibility.Collapsed, Focusable = true };
+            Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
         System.Windows.Documents.Block.SetLineHeight(rich, ChatSize * 1.5);
         content.Tag = rich;
         card.Children.Add(rich);
@@ -772,13 +772,15 @@ public partial class MainWindow : Window
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
         var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
-            Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || custom is not null ? 0 : 1),
+            Background = bubble, BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
         if (bubble is null) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Mint" : "Control");
+        // Formatted replies use the rich box; it must follow the same live text color, or a theme switch left dark text on a dark bubble.
+        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));
-        if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) });
+        if (entry.At is { } sentAt) actions.Children.Add(new TextBlock { Text = Ago(sentAt), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
         if (!mine) actions.Children.Add(EntryToolbar(row, entry, content));
         var line = new StackPanel { HorizontalAlignment = row.HorizontalAlignment };
         line.Children.Add(bubbleBox); line.Children.Add(actions);
