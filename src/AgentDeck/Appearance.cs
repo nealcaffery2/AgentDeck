@@ -9,13 +9,14 @@ namespace AgentDeck;
 // so replacing them here repaints the whole window.
 internal static class Appearance
 {
-    public static readonly string[] Themes = ["AgentDeck", "Codex", "Claude"];
+    public static readonly string[] Themes = ["AgentDeck", "Space", "Codex", "Claude"];
     public const string DefaultUserBubble = "#2F6FEB";
 
     private static readonly Dictionary<string, string[]> Palettes = new()
     {
         //                         Canvas     Panel      Control    Line       Text       Muted      Accent
         ["AgentDeck"] = ["#141719", "#1B2022", "#272E31", "#384145", "#E7EFEC", "#A6B5B1", "#91E6BC"],
+        ["Space"] = ["#070B1A", "#0E1428", "#18203D", "#2A3358", "#E8ECFF", "#9AA3C7", "#8FD3FF"],
         ["Codex"] = ["#121212", "#1B1B1B", "#2A2A2A", "#3A3A3A", "#F2F2F2", "#A3A3A3", "#8AB4FF"],
         ["Claude"] = ["#262624", "#30302E", "#3B3B38", "#4A4944", "#F5F4EE", "#B0AEA5", "#D97757"],
     };

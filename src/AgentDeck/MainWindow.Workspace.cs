@@ -115,6 +115,7 @@ public partial class MainWindow
             ],
             _ =>
             [
+                ("Take the tour", "", ShowTour),
                 ("Keyboard shortcuts", "", () => MessageBox.Show(this,
                     "Enter  send\nShift+Enter  new line\nCtrl+B  projects panel\nCtrl+`  terminal\nCtrl+,  settings\nEscape  close settings", "AgentDeck shortcuts")),
                 ("About AgentDeck", "", () => MessageBox.Show(this,

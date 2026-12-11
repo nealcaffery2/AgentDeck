@@ -1,5 +1,6 @@
 # Publishes AgentDeck as one exe, installs it for this user, and adds Start menu and desktop shortcuts.
 # Data stays in %LOCALAPPDATA%\AgentDeck. Run again to update.
+param([switch]$SkipEngines)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $target = Join-Path $env:LOCALAPPDATA 'Programs\AgentDeck'
@@ -23,4 +24,13 @@ foreach ($folder in @([Environment]::GetFolderPath('Programs'), [Environment]::G
   $link.Description = 'AgentDeck: Claude, Codex and local models in one workspace'
   $link.Save()
 }
+# Engines AgentDeck drives: Ollama (free local models) and Hermes Agent. Codex and Claude Code sign in on their own.
+if (-not $SkipEngines) {
+  $ollama = (Get-Command ollama -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'))
+  if (-not $ollama) { winget install --id Ollama.Ollama -e --silent --accept-source-agreements --accept-package-agreements }
+  $hermes = (Get-Command hermes -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'hermes\hermes-agent'))
+  if (-not $hermes) { & ([scriptblock]::Create((Invoke-RestMethod 'https://hermes-agent.nousresearch.com/install.ps1'))) -NonInteractive -NoGatewayService }
+}
+# Windows caches shortcut icons; refresh so a new icon shows right away.
+ie4uinit.exe -show
 Write-Output "Installed $exe"

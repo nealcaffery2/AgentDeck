@@ -53,6 +53,8 @@ public partial class MainWindow : Window
         ApplyAppearance();
         UpdateHealth();
         StartSync();
+        if (!store.Load("tour-done", false))
+            Dispatcher.BeginInvoke(ShowTour, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         if (!settings.SetupComplete)
             EditSettings(true);
     }
@@ -146,6 +148,9 @@ public partial class MainWindow : Window
         var control = new CheckBox { Content = new TextBlock { Text = "Let agents control the browser (click, type, navigate in the Browser tab)", TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
         var llm = LlmSettings(out var applyLlm);
+        var tour = new Button { Content = "Take the tour", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        tour.Click += (_, _) => ShowTour();
+        body.Children.Add(tour);
         Section(body, "Agents", [codex, claude, credits, local, browser, control, .. llm]);
         var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 12), ToolTip = "Shown above every message you send, in personal and team projects." };
         var theme = new ComboBox { ItemsSource = Appearance.Themes, SelectedItem = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck",
