@@ -1,0 +1,41 @@
+namespace AgentDeck;
+
+// A stack is a ready-made kit for one kind of work: the skills it pulls in (matched by name), the connectors it wants,
+// and the role an agent built from it starts with. Skills are matched against what is installed on this PC.
+internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, string[] Connectors, string Role)
+{
+    public Capability[] Match(IEnumerable<Capability> skills) => skills
+        .Where(s => s.Portable && Keywords.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase)))
+        .DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    public static readonly SkillStack[] All =
+    [
+        new("Coding", "Write, review and ship code with tests and clean diffs.",
+            ["ponytail", "code-review", "test-driven", "systematic-debugging", "git-workflow", "verification", "simplify", "coding-standards", "backend", "api-design"],
+            ["composio"], "Software engineer. Reads the code first, makes the smallest change that works, tests it, and explains what changed."),
+        new("Frontend and design", "Polished interfaces, design systems and UI reviews.",
+            ["impeccable", "taste", "design", "frontend", "ui-ux", "web-design-guidelines", "minimalist", "make-interfaces", "emil", "accessibility", "playwright"],
+            ["composio"], "Product designer and frontend engineer. Builds interfaces that feel finished and checks them in a real browser."),
+        new("Marketing and content", "Posts, ads, emails and campaigns in your voice.",
+            ["content", "marketing", "brand", "social", "humanizer", "article", "crosspost", "email", "carousel", "copy"],
+            ["composio", "agentmail"], "Marketing lead. Writes in the brand's voice, plans campaigns and drafts posts, ads and emails ready to ship."),
+        new("Video and motion", "Edit, caption and animate video from code.",
+            ["video", "remotion", "hyperframes", "motion", "captions", "gsap", "sfx", "footage", "shotcraft"],
+            [], "Video editor. Cuts, captions and animates videos, and checks every render before handing it over."),
+        new("SEO and search", "Rankings, audits, schema and AI search visibility.",
+            ["seo", "geo", "schema", "sitemap", "backlink", "firecrawl"],
+            ["composio"], "SEO strategist. Audits sites, finds what blocks rankings and AI citations, and fixes the highest-impact items first."),
+        new("Research", "Deep research with sources, notes and summaries.",
+            ["research", "deep-research", "search", "scrap", "firecrawl", "market", "osint", "youtube", "watch"],
+            ["obsidian"], "Researcher. Finds primary sources, checks claims, and writes short answers with links."),
+        new("Sales and outreach", "Leads, outreach sequences and follow-ups.",
+            ["lead", "outreach", "sales", "investor", "offer", "pricing", "email-ops", "messages"],
+            ["composio", "agentmail", "agentphone"], "Sales rep. Finds the right people, writes short personal outreach and follows up until there is an answer."),
+        new("Docs and data", "Spreadsheets, PDFs, decks and documents.",
+            ["xlsx", "docx", "pdf", "pptx", "deck", "markitdown", "dataviz", "dashboard", "spreadsheet", "doc"],
+            ["composio"], "Analyst. Turns files and numbers into clean documents, sheets, decks and charts."),
+        new("Personal assistant", "Calendar, inbox, notes and errands.",
+            ["calendar", "email", "obsidian", "notion", "google-workspace", "morning", "recap", "task"],
+            ["composio", "agentmail", "obsidian"], "Personal assistant. Keeps the calendar, inbox and notes in order and asks before sending anything.")
+    ];
+}

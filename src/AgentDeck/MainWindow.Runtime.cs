@@ -176,7 +176,9 @@ public partial class MainWindow
                 throw new InvalidOperationException("A run can use up to six images totaling 24 MB.");
             if (images.Any(x => Path.GetExtension(x.Path).ToLowerInvariant() is not (".png" or ".jpg" or ".jpeg")))
                 throw new InvalidOperationException("Model input supports PNG and JPEG. You can preview other image formats in AgentDeck.");
-            var skillText = selectedSkills.Select(CapabilityRegistry.Instructions).ToArray();
+            var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
+                .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             context = BuildContext(prompt, draft);
             freshContext = false;
             if (BrowserTool.Active && BrowserTool.VaultEntries > 0)

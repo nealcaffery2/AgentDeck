@@ -37,6 +37,18 @@ internal static class RenderAudit
         var add = new ContextMenu();
         foreach (var label in new[] { "New chat", "New project from a folder…", "New agent…", "New team (planner + worker)…" }) add.Items.Add(new MenuItem { Header = label });
         _ = add;
+        Environment.SetEnvironmentVariable("AGENTDECK_SKILLS_PNG", Path.Combine(output, "skills.png"));
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        Call("ShowSkills", window, new RoutedEventArgs());
+        var until = DateTime.Now.AddSeconds(150);
+        while (!File.Exists(Path.Combine(output, "skills.stacks.png")) && DateTime.Now < until)
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            Thread.Sleep(50);
+        }
+        Console.WriteLine("skills: " + File.Exists(Path.Combine(output, "skills.png")) + " status: " + ((TextBlock)window.FindName("ComposerStatus")).Text);
         window.Close();
     }
 

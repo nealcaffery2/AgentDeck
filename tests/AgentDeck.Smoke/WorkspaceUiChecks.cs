@@ -48,6 +48,7 @@ internal static class WorkspaceUiChecks
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
         Require(OllamaClient.Resolve(null).ToString() == "http://127.0.0.1:11434/" && OllamaClient.Resolve("0.0.0.0:11500").ToString() == "http://127.0.0.1:11500/" && OllamaClient.Resolve("http://box.local").ToString() == "http://box.local:11434/", "Ollama address follows OLLAMA_HOST, with 0.0.0.0 meaning this PC");
         Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is not null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, model art and GGUF models are wired in");
+        Require(MainWindow.RankSkills([new Capability("video-editing", "Cut and caption videos", "Claude", "skill", "Portable", "a", "", ""), new Capability("seo-audit", "Audit a site", "Claude", "skill", "Portable", "b", "", "")], "edit my video")[0].Name == "video-editing" && SkillStack.All.Length >= 8, "Skill search ranks by what you want to do and stacks are defined");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
         var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
         _ = new ContextMenu { Items = { submenu } };
