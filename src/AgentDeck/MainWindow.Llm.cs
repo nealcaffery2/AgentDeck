@@ -21,7 +21,9 @@ public partial class MainWindow
         return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
     }
 
-    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice).ToArray() };
+    // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
+    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
+        .Where(m => !LocalOnly || m.Source == "local").ToArray() };
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()

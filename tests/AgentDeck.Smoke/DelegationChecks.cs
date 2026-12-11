@@ -16,6 +16,24 @@ internal static class DelegationChecks
         Targets();
         await ChildEnvironmentAsync();
         await StdioServerAsync();
+        await LocalOnlyPathsAsync();
+    }
+
+    // A08: every routing path honors "use only local models", including ones that used to read raw settings.
+    private static async Task LocalOnlyPathsAsync()
+    {
+        var seen = await Task.Run(() => { DelegationChain.LocalOnlyRun.Value = true; return DelegationChain.Current.LocalOnly; });
+        Check(seen && !DelegationChain.Current.LocalOnly, "A local-only run stamps local-only on agents it starts, without leaking to other runs");
+        string Source(string name) => File.ReadAllText(RoutingIntentChecks.SourceFile(name));
+        var runtime = Source("MainWindow.Runtime.cs");
+        Check(runtime.Contains("DelegationChain.LocalOnlyRun.Value = localOnlyChats.Contains(owner.Id)") && runtime.Contains("Coordinator.Route(Effective(), roster with { Models = [] }"),
+            "Runs in a local-only chat mark their child agents, and escalation picks its senior from Effective settings");
+        Check(Source("MainWindow.Objective.cs").Contains("var snapshot = Effective();"), "Orchestrate picks providers from Effective settings, so local-only keeps Codex and Claude out");
+        Check(Source("MainWindow.Agents.cs").Contains("if (LocalOnly && IsCloudPick(agent.Thinker))"), "Saved agents and Swarm members on a cloud model are refused in a local-only chat");
+        Check(Source("MainWindow.Llm.cs").Contains(".Where(m => !LocalOnly || m.Source == \"local\")") && Source("MainWindow.Cloud.cs").Contains("LocalOnly || !store.Load(\"compute-fit-check\""),
+            "Local-only leaves out other computers and rented GPUs, and never moves a big model off this PC");
+        Check(runtime.Contains("if (LocalOnly && !new Uri(hermesOptions.BaseUrl).IsLoopback)"), "Hermes pointed at a model off this PC is refused in a local-only chat");
+        Check(runtime.Contains("cannot take this task ({cannot})"), "A model named in the message that cannot do the task is reported, not swapped silently");
     }
 
     private static void Chain()

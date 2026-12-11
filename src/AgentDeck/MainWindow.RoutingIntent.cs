@@ -105,7 +105,7 @@ public partial class MainWindow
             case RoutingIntent.LocalOnly:
                 localOnlyChats.Add(chat.Id);
                 if (AgentPick.SelectedItem is string current && IsCloudPick(ProfileFor(current).Thinker)) AgentPick.SelectedItem = SmartRouting;
-                Note("Local models only in this chat: Codex, Claude, Gemini and Grok are not used here until you type /routing auto.");
+                Note("Local models only in this chat: Codex, Claude, Gemini, Grok, other computers and rented GPUs are not used here until you type /routing auto.");
                 return intent.Task.Length > 0 ? (false, intent.Task, null, false) : (true, "", null, false);
         }
         if (intent.Target is null && intent.Action != RoutingIntent.Review)

@@ -18,7 +18,10 @@ internal sealed record DelegationChain(int Depth, string[] Visited, bool LocalOn
         (env(ChainVar) ?? "").Split('>', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => x.ToLowerInvariant()).Distinct().ToArray(),
         env(LocalVar) == "1");
 
-    public static DelegationChain Current => From(Environment.GetEnvironmentVariable);
+    /// <summary>Set for the async flow of a run in a local-only chat, so agents it starts inherit local-only without a process-wide variable.</summary>
+    public static readonly AsyncLocal<bool> LocalOnlyRun = new();
+
+    public static DelegationChain Current => From(Environment.GetEnvironmentVariable) is var chain && LocalOnlyRun.Value && !chain.LocalOnly ? chain with { LocalOnly = true } : chain;
 
     /// <summary>Why this chain may not hand work to target, or null when it may. Target is a CLI agent id or "local".</summary>
     public string? Refusal(string target)

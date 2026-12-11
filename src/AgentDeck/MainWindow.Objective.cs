@@ -31,8 +31,8 @@ public partial class MainWindow
                 MessageBox.Show(this, "Replace the latest resumable objective? AgentDeck will archive its checkpoint.",
                     "Start a new objective", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
-            var snapshot = settings;
-            var (providers, model) = SelectObjectiveProviders(snapshot, roster,
+            var snapshot = Effective(); // local-only and over-limit providers count as paused here too
+            var (providers, model) = SelectObjectiveProviders(snapshot, EffectiveRoster(),
                 !LocalOnly && ToolPath.Find("gemini") is not null, !LocalOnly && ToolPath.Find("grok") is not null);
             if (providers.Length == 0)
             {
