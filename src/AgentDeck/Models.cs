@@ -9,7 +9,7 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Thickness RowMargin => SidebarState.Sessions.Contains(Id) ? new(30, 0, 2, 0) : new(2, 0, 2, 0);
     [System.Text.Json.Serialization.JsonIgnore] public string FolderGlyph => SidebarState.Collapsed.Contains(Id) ? "\uE8B7" : "\uE838";
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.FontWeight TitleWeight => SidebarState.Folders.Contains(Id) ? System.Windows.FontWeights.Medium : System.Windows.FontWeights.Normal;
-    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Working => SidebarState.Running == Id ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Working => SidebarState.Running.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : "Chats";
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);

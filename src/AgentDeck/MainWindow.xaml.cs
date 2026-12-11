@@ -91,10 +91,11 @@ public partial class MainWindow : Window
         RefreshModeHint();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
-        entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
+        entries = live.TryGetValue(selected.Id, out var running) ? running.Entries : store.Load<List<Entry>>($"entries:{selected.Id}", []);
         if (selected.Team is { Length: > 0 } shared) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
         ApplyAppearance();
         RenderAll();
+        SetBusy(activeRun is not null);
         selectedSkills = [];
         RefreshSkillsLabel();
         draft.Clear();
@@ -339,6 +340,13 @@ public partial class MainWindow : Window
 
     private void AddEntry(Entry entry)
     {
+        // A run in a chat you have left keeps writing to that chat, not the one on screen.
+        if (RunChat.Value is { } owner && owner != project?.Id && live.TryGetValue(owner, out var background))
+        {
+            background.Entries.Add(Stamp(entry));
+            store.Save($"entries:{owner}", background.Entries);
+            return;
+        }
         if (project is null)
             return;
         entry = Stamp(entry);

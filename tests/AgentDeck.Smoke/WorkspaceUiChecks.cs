@@ -675,6 +675,9 @@ internal static class WorkspaceUiChecks
         root.UpdateLayout();
         Require(((FrameworkElement)window.FindName("ThinkingRow")).Visibility == Visibility.Visible, "Thinking indicator shows while an agent works");
         var projectsList = (ListBox)window.FindName("ProjectsList");
+        Require(projectsList.IsEnabled, "Chat list stays usable during a normal run (parallel sessions)");
+        projectsList.IsEnabled = false; // Build, Plan, Swarm and Orchestrate still lock it
+        root.UpdateLayout();
         Require(!projectsList.IsEnabled && System.Windows.Media.VisualTreeHelper.GetChild(projectsList, 0) is Border { Background: SolidColorBrush { Color: var listColor } }
             && (listColor.A == 0 || listColor == ((SolidColorBrush)Application.Current.FindResource("Panel")).Color), "Projects list keeps its dark surface (or shows the sidebar through) while a run is busy");
         Require(panel.ActualWidth <= 420 && panel.ActualHeight > 600, "Settings panel docks to the right edge");

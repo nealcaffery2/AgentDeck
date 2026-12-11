@@ -99,7 +99,9 @@ public partial class MainWindow
     {
         var id = projectId ?? project?.Id;
         if (id is null) return;
-        store.Save($"entries:{id}", entries);
+        var list = id == project?.Id ? entries : live.TryGetValue(id, out var chat) ? chat.Entries : null;
+        if (list is null) return;
+        store.Save($"entries:{id}", list);
         if (project is { Team: { Length: > 0 } folder } && project.Id == id)
         {
             try { TeamChat.Write(folder, machine, entries); }
@@ -119,8 +121,10 @@ public partial class MainWindow
     private void RenderAll()
     {
         Conversation.Children.Clear();
+        liveRow = null;
         WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in entries) RenderEntry(entry);
+        if (project is { } p && live.TryGetValue(p.Id, out var chat) && chat.Row is { } row) Conversation.Children.Add(liveRow = row);
         ConversationScroll.ScrollToEnd();
     }
 

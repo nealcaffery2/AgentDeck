@@ -19,7 +19,34 @@ public partial class MainWindow
     private (string Prompt, WorkTask[] Tasks)? approvedPlan;
     private int runsStarted;
     private string WorktreeStorage => Path.Combine(data, "worktrees");
-    private CancellationTokenSource? activeRun;
+    // One live run per chat (Codex/Claude Code style parallel sessions). activeRun is the visible chat's run.
+    private sealed class LiveChat(CancellationTokenSource stop, List<Entry> entries, bool locked)
+    {
+        public CancellationTokenSource Stop { get; } = stop;
+        public List<Entry> Entries { get; } = entries;
+        public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
+        public WorkspaceSession? Session { get; set; }
+        public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
+    }
+    private readonly Dictionary<string, LiveChat> live = [];
+    private static readonly AsyncLocal<string?> RunChat = new();
+    private CancellationTokenSource? activeRun => project is { } p && live.TryGetValue(p.Id, out var chat) ? chat.Stop : null;
+    private bool ChatListLocked => live.Values.Any(c => c.Locked);
+
+    private LiveChat BeginRun(Project owner, List<Entry> chatEntries, CancellationTokenSource stop, bool locked)
+    {
+        var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
+        RunChat.Value = owner.Id;
+        SetBusy(true);
+        return chat;
+    }
+
+    private void EndRun(string id)
+    {
+        live.Remove(id);
+        if (project?.Id == id) SetBusy(false);
+        else SetBusy(activeRun is not null);
+    }
     private bool preparing;
     private int healthGeneration;
     private string Workspace => Path.Combine(data, "provider-workspace");
@@ -51,9 +78,9 @@ public partial class MainWindow
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (activeRun is null) return;
+        if (live.Count == 0) return;
         e.Cancel = true;
-        activeRun.Cancel();
+        foreach (var chat in live.Values) chat.Stop.Cancel();
         ExecutionStatus.Text = "Cancelling. Close again after the run stops.";
     }
 
@@ -156,14 +183,16 @@ public partial class MainWindow
     private async void Submit(object sender, RoutedEventArgs e) => await SubmitAsync();
 
     // Codex, Claude Code and Grok all take a message while the agent works: it waits and sends when the current step ends.
-    private readonly List<string> queuedMessages = [];
+    // ponytail: a queued message waits until you are back in its chat, since sending reads the visible chat.
+    private readonly List<(string Chat, string Text)> queuedMessages = [];
     private async void DrainQueuedMessages()
     {
         while (queuedMessages.Count > 0)
         {
-            while (activeRun is not null || preparing || handingBack) await Task.Delay(300);
-            if (queuedMessages.Count == 0) break;
-            var text = queuedMessages[0]; queuedMessages.RemoveAt(0);
+            var chat = queuedMessages[0].Chat;
+            while (preparing || handingBack || live.ContainsKey(chat) || project?.Id != chat) await Task.Delay(300);
+            if (queuedMessages.Count == 0 || queuedMessages[0].Chat != chat) continue;
+            var text = queuedMessages[0].Text; queuedMessages.RemoveAt(0);
             var typed = Prompt.Text;
             Prompt.Text = text;
             await SubmitAsync();
@@ -175,7 +204,7 @@ public partial class MainWindow
     {
         if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
         {
-            queuedMessages.Add(TextSafety.Clean(waiting));
+            queuedMessages.Add((project!.Id, TextSafety.Clean(waiting)));
             Prompt.Clear();
             ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when the agent finishes this step." : $"{queuedMessages.Count} messages queued. They send in order when the agent finishes.";
             if (queuedMessages.Count == 1) DrainQueuedMessages();
@@ -188,7 +217,8 @@ public partial class MainWindow
         finally
         {
             preparing = false;
-            RunButton.IsEnabled = ProjectsList.IsEnabled = activeRun is null;
+            RunButton.IsEnabled = activeRun is null;
+            ProjectsList.IsEnabled = !ChatListLocked;
         }
     }
 
@@ -196,6 +226,9 @@ public partial class MainWindow
 
     private async Task SubmitPromptAsync()
     {
+        // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
+        var project = this.project;
+        var entries = this.entries;
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
             return;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null;
@@ -354,18 +387,21 @@ public partial class MainWindow
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
-        CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(question, ct)).Task;
-        CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(request, ct)).Task;
+        CodexClient.UserInput.Value = (question, ct) => Dispatcher.InvokeAsync(() => CodexUserInput(session, question, ct)).Task;
+        CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task;
         runsStarted++;
-        activeRun = cancellation; // after the setup above, which can throw, so a failed start never leaves Run disabled
-        SetBusy(true);
+        // after the setup above, which can throw, so a failed start never leaves Run disabled
+        var chat = BeginRun(project, entries, cancellation, planOnly || worktreeRun || swarm);
+        chat.Session = session;
+        if (chat.Locked) ProjectsList.IsEnabled = false;
+        bool Visible() => this.project?.Id == project.Id;
         RefreshOverview();
         TextBox? streaming = null;
         var status = "Completed";
         var failure = FailureKind.None;
         var runClock = System.Diagnostics.Stopwatch.StartNew();
         var runStart = DateTimeOffset.Now;
-        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => ShowActivity(item));
+        ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (Visible()) ShowActivity(item); }); // ponytail: a background chat's command log is not kept
         try
         {
             UpdateRun(run);
@@ -539,20 +575,19 @@ public partial class MainWindow
                 var lastText = entries.Count > 0 ? entries[^1].Text : "";
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
                     $"{project.Name}: {status}");
-                if (status == "Completed") AskFinished();
+                if (status == "Completed" && Visible()) AskFinished();
                 if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
                 MarkUnread(run.Project, agent);
                 RefreshSidebar();
-                AutoCompact();
+                if (Visible()) { AutoCompact(); ExecutionStatus.Text = status; }
                 _ = RefreshEnvironmentAsync();
-                ExecutionStatus.Text = status;
                 Log($"{run.Id[..8]} · {status}");
             }
             finally
             {
-                session.Dispose(); workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
-                activeRun = null;
-                SetBusy(false);
+                session.Dispose(); if (workspaceSession == session) workspaceSession = null; Smart.Current.Value = null; CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null;
+                EndRun(project.Id);
+                if (chat.Locked) ProjectsList.IsEnabled = !ChatListLocked;
             }
         }
 
@@ -563,12 +598,13 @@ public partial class MainWindow
             if (item.Output is null)
             {
                 Log($"{run.Id[..8]} · {label} · {item.Stage}");
-                ExecutionStatus.Text = DisplayAuthor(item.Stage);
-                ThinkingLabel.Text = DisplayAuthor(item.Stage);
+                if (Visible()) ExecutionStatus.Text = ThinkingLabel.Text = DisplayAuthor(item.Stage);
                 if (!item.Final)
                 {
                     streaming = RenderEntry(new Entry($"{label} · {item.Stage}", "", []));
-                    Motion.Enter(liveRow = Conversation.Children[^1]);
+                    chat.Row = Conversation.Children[^1];
+                    if (Visible()) Motion.Enter(liveRow = chat.Row);
+                    else Conversation.Children.Remove(chat.Row);
                 }
                 return;
             }
@@ -586,7 +622,8 @@ public partial class MainWindow
             Learn(item.Output);
             SaveEntries(run.Project);
             streaming = null;
-            liveRow = null;
+            if (liveRow == chat.Row) liveRow = null;
+            chat.Row = null;
         }
     }
 
@@ -868,9 +905,8 @@ public partial class MainWindow
 
     private void SetBusy(bool busy)
     {
-        SidebarState.Running = busy ? project?.Id : null;
+        SidebarState.Running.Clear(); SidebarState.Running.UnionWith(live.Keys);
         if (ProjectsList.ItemsSource is { } items) System.Windows.Data.CollectionViewSource.GetDefaultView(items).Refresh();
-        ProjectsList.IsEnabled = !busy;
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;
         ResumeButton.IsEnabled = !busy;

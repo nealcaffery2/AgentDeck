@@ -38,8 +38,9 @@ public partial class MainWindow
         var folder = NativeTools.DownloadFolder(project!.Root);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromHours(3));
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        activeRun = cancellation;
-        SetBusy(true);
+        var owner = project!;
+        BeginRun(owner, entries, cancellation, true);
+        ProjectsList.IsEnabled = false;
         ThinkingLabel.Text = "Downloading";
         routeLine = "AgentDeck built-in download · no model needed";
         ComposerStatus.Text = routeLine;
@@ -90,8 +91,8 @@ public partial class MainWindow
         }
         finally
         {
-            activeRun = null;
-            SetBusy(false);
+            EndRun(owner.Id);
+            ProjectsList.IsEnabled = !ChatListLocked;
             if (reply is not null)
             {
                 AddEntry(new Entry("You", prompt, []));

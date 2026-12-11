@@ -43,8 +43,8 @@ public partial class MainWindow
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
             using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(12));
-            activeRun = cancellation;
-            SetBusy(true);
+            BeginRun(owner, entries, cancellation, true);
+            ProjectsList.IsEnabled = false;
             try
             {
                 if (context is not null)
@@ -94,8 +94,8 @@ public partial class MainWindow
             }
             finally
             {
-                activeRun = null;
-                SetBusy(false);
+                EndRun(owner.Id);
+                ProjectsList.IsEnabled = !ChatListLocked;
             }
         }
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }

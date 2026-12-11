@@ -91,16 +91,37 @@ internal static class FeatureChecks
         var fork = projects.Single(p => p.Name.EndsWith("(fork)"));
         Check(fork.Parent == "site" && store.Load<List<Entry>>($"entries:{fork.Id}", []).Any(e => e.Text == "Pricing page done at /pricing") && (list.SelectedItem as Project)?.Id == fork.Id,
             "/fork copies the conversation into a new session in the same project and opens it");
-        // A message sent while the agent works is queued, not dropped.
+        // Parallel sessions: a run keeps going in its own chat while you switch to, and run, another.
         var prompt = (TextBox)window.FindName("Prompt");
-        typeof(MainWindow).GetField("activeRun", Flags)!.SetValue(window, new CancellationTokenSource());
+        var begin = typeof(MainWindow).GetMethod("BeginRun", Flags)!;
+        var endRun = typeof(MainWindow).GetMethod("EndRun", Flags)!;
+        var runChat = (AsyncLocal<string?>)typeof(MainWindow).GetField("RunChat", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null)!;
+        CancellationTokenSource? Active() => (CancellationTokenSource?)typeof(MainWindow).GetProperty("activeRun", Flags)!.GetValue(window);
+        var forkEntries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+        begin.Invoke(window, [fork, forkEntries, new CancellationTokenSource(), false]);
+        Check(Active() is not null && list.IsEnabled && fork.Working == Visibility.Visible, "A running chat shows Working and leaves the chat list usable");
         prompt.Text = "also add a FAQ";
         ((Task)typeof(MainWindow).GetMethod("SubmitAsync", Flags)!.Invoke(window, null)!).GetAwaiter().GetResult();
-        var queued = (List<string>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
-        Check(queued.SequenceEqual(["also add a FAQ"]) && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
-            "Enter while the agent works queues the message instead of dropping it");
+        var queued = (List<(string Chat, string Text)>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
+        Check(queued.SequenceEqual([(fork.Id, "also add a FAQ")]) && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
+            "Enter while the agent works queues the message for that chat instead of dropping it");
         queued.Clear();
-        typeof(MainWindow).GetField("activeRun", Flags)!.SetValue(window, null);
+        list.SelectedItem = projects.Single(p => p.Id == "loose");
+        Check(Active() is null && ((Button)window.FindName("RunButton")).IsEnabled && !((Button)window.FindName("CancelButton")).IsEnabled,
+            "Switching away from a running chat gives you an idle composer in the other chat");
+        typeof(MainWindow).GetMethod("AddEntry", Flags)!.Invoke(window, [new Entry("Codex", "FAQ section added", [])]);
+        var looseEntries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
+        Check(looseEntries.All(e => e.Text != "FAQ section added") && store.Load<List<Entry>>($"entries:{fork.Id}", []).Any(e => e.Text == "FAQ section added"),
+            "A background run's reply lands in its own chat, not the one on screen");
+        runChat.Value = null;
+        begin.Invoke(window, [projects.Single(p => p.Id == "loose"), looseEntries, new CancellationTokenSource(), false]);
+        Check(SidebarState.Running.SetEquals([fork.Id, "loose"]) && Active() is not null, "Two chats run at the same time");
+        list.SelectedItem = projects.Single(p => p.Id == fork.Id);
+        Check(((List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!).Any(e => e.Text == "FAQ section added") && ((Button)window.FindName("CancelButton")).IsEnabled,
+            "Coming back to a running chat shows what it did meanwhile and lets you stop it");
+        endRun.Invoke(window, [fork.Id]); endRun.Invoke(window, ["loose"]);
+        runChat.Value = null;
+        Check(SidebarState.Running.Count == 0 && fork.Working == Visibility.Collapsed && Active() is null, "Finished runs clear their Working marks");
         SidebarState.Collapsed.Add("site");
         window.RefreshSidebar();
         Check(!System.Windows.Data.CollectionViewSource.GetDefaultView(list.ItemsSource).Cast<Project>().Any(p => p.Id == session.Id), "Collapsing a project folder hides its sessions");

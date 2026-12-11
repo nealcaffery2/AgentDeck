@@ -14,7 +14,7 @@ internal static class SidebarState
     public static readonly HashSet<string> UnreadAgents = [];
     public static readonly Dictionary<string, string> AgentNames = [];
     public static readonly HashSet<string> Folders = [], Sessions = [], Collapsed = [], Empty = [];
-    public static string? Running;
+    public static readonly HashSet<string> Running = [];
 }
 
 public partial class MainWindow
@@ -102,7 +102,7 @@ public partial class MainWindow
     // A new conversation inside a project folder: same folder and repository, its own messages, the project's context shared in.
     internal void NewSession(string parentId)
     {
-        if (preparing || activeRun is not null) { ComposerStatus.Text = "Wait for the current run to finish, then start a session."; return; }
+        if (preparing) return;
         var parent = Current(parentId);
         if (parent.Parent is { } grand && projects.Any(x => x.Id == grand)) parent = Current(grand);
         var session = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", parent.Root, parent.Profile, Repository: parent.Repository, Parent: parent.Id);
@@ -214,7 +214,7 @@ public partial class MainWindow
     internal void DeleteProject(string id)
     {
         var doomed = Current(id);
-        if (activeRun is not null && project?.Id == id) { MessageBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
+        if (live.ContainsKey(id)) { MessageBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
         if (MessageBox.Show(this, $"Delete \u201c{doomed.Name}\u201d and all its messages? Project files on disk are not touched. This cannot be undone.", "Delete chat",
             MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
         if (project?.Id == id) LeaveProject(id);

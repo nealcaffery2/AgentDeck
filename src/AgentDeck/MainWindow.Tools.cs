@@ -10,9 +10,9 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private WorkspaceSession? workspaceSession;
-    private bool CodexMcpApproval(JsonElement request, CancellationToken ct)
+    private bool CodexMcpApproval(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
-        if (workspaceSession is not { Active: true } session || ct.IsCancellationRequested) return false;
+        if (owner is not { Active: true } session || ct.IsCancellationRequested) return false;
         var server = request.Str("serverName") ?? "";
         var metadata = request.Get("_meta");
         var tool = metadata.Str("tool_name") ?? "";
@@ -26,10 +26,10 @@ public partial class MainWindow
         Notify(NotifyEvent.Calling, "Codex requests approval for " + tool);
         return ReviewToolAction("Codex tool request", "Codex requests approval to run " + tool + ". Review this action before allowing it once.", details, ct);
     }
-    private JsonElement CodexUserInput(JsonElement request, CancellationToken ct)
+    private JsonElement CodexUserInput(WorkspaceSession owner, JsonElement request, CancellationToken ct)
     {
         var answers = new Dictionary<string, object>();
-        if (workspaceSession is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
+        if (owner is not { Active: true } session || ct.IsCancellationRequested) return JsonSerializer.SerializeToElement(new { answers });
         foreach (var question in request.Get("questions").Items().Take(3))
         {
             if (ct.IsCancellationRequested || question.True("isSecret") || question.Str("id") is not { } id) break;
@@ -66,12 +66,12 @@ public partial class MainWindow
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)
     {
-        if (workspaceSession is not { Active: true } active || session != active.Id) return Task.FromResult("Error: this task session has ended or is not authorized.");
+        if (live.Values.Select(c => c.Session).Append(workspaceSession).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
         return active.CallAsync(name, args, active.Stop);
     }
     private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
-        if (session.ProjectId != project?.Id || session.Root != project.Root) throw new UnauthorizedAccessException("The active project changed. Restart the task before using workspace tools.");
+        if (projects.FirstOrDefault(p => p.Id == session.ProjectId) is not { } owner || owner.Root != session.Root) throw new UnauthorizedAccessException("This chat's project folder changed. Restart the task before using workspace tools.");
         var previous = WorkspaceSession.Current.Value; WorkspaceSession.Current.Value = session;
         try
         {
