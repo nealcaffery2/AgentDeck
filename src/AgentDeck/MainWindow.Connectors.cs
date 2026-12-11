@@ -16,6 +16,8 @@ public partial class MainWindow
         connectors = store.Load<List<ConnectorState>>("connectors", []);
         // Composio ships on: it signs in over MCP in the browser, no key to paste.
         if (connectors.All(c => c.Id != "composio")) connectors.Add(new ConnectorState("composio", true, null));
+        // Second brain search ships on; it only reaches agents once qmd is running (Connectors.BrainUp).
+        if (connectors.All(c => c.Id != "brain")) connectors.Add(new ConnectorState("brain", true, null));
         foreach (var legacy in connectors.Where(c => c.Id is "agentmail" or "agentphone" && c.Secret is not null))
         {
             var service = legacy.Id == "agentmail" ? "email" : "phone";
@@ -222,6 +224,12 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetName(key, def.KeyLabel);
             rows.Add((def, on, key));
             var items = new List<UIElement> { on, Muted(def.What), Muted(def.Cost) };
+            if (def.Keyless)
+            {
+                items.Add(Muted(Connectors.BrainUp ? "Running on this PC." : "Starts with your second brain. Needs Node.js 22; AgentDeck installs it the first time."));
+                Section(body, def.Name, items.ToArray());
+                continue;
+            }
             if (def.SignIn is { } signInUrl)
             {
                 var status = Muted(saved?.SignedIn == true ? $"Connected for {string.Join(" and ", saved.OAuthProviders ?? ["Codex", "Claude"])}." : "Sign in separately for each agent. Each login is saved immediately.");
@@ -309,7 +317,7 @@ public partial class MainWindow
                     var typed = key.Password.Trim();
                     var state = typed.Length > 0 ? new ConnectorState(def.Id, on.IsChecked == true, Connectors.Protect(typed))
                         : saved is null ? new ConnectorState(def.Id, false, null) : saved with { On = on.IsChecked == true };
-                    if (state.On && state.Secret is null && !state.SignedIn) throw new InvalidOperationException($"{def.Name}: sign in with MCP or paste its key.");
+                    if (state.On && state.Secret is null && !state.SignedIn && !def.Keyless) throw new InvalidOperationException($"{def.Name}: sign in with MCP or paste its key.");
                     if (def.Id == "composio" && state.On && !state.SignedIn && (typed.Length > 0 || state.Url is null))
                     {
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

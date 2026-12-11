@@ -42,6 +42,7 @@ public partial class MainWindow
                     { UseShellExecute = false, CreateNoWindow = true });
                 if (winget is not null) await winget.WaitForExitAsync();
             }
+            if (settings.BrainSearch) await StartBrainSearch(vault);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { App.LogError(ex); }
     }
@@ -123,10 +124,78 @@ public partial class MainWindow
             where.Text = "Ready in a new chat. Send it after the tour.";
         };
         row.Children.Add(open); row.Children.Add(attach); row.Children.Add(profile);
+        if (ClaudeCaptureButton(text => where.Text = text) is { } capture) row.Children.Add(capture);
         Say();
         panel.Children.Add(where);
         panel.Children.Add(row);
         return panel;
+    }
+
+    /// <summary>Installs and starts qmd for the vault, then hands "Second brain search" to every agent. Node is installed at most once.</summary>
+    internal async Task StartBrainSearch(string vault)
+    {
+        try
+        {
+            Connectors.BrainUp = await SecondBrainServices.SetUpSearch(vault, Log, () =>
+            {
+                if (store.Load("node-install-tried", false)) return false;
+                store.Save("node-install-tried", true);
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { App.LogError(ex); Connectors.BrainUp = false; }
+        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        RefreshOverview();
+    }
+
+    /// <summary>Raw capture is on, the vault has raw/, and it was not attached "as it is".</summary>
+    private bool CaptureReady(out string vault)
+    {
+        vault = Library;
+        var mode = new Dictionary<string, bool>(store.Load("brain-mode", new Dictionary<string, bool>()), StringComparer.OrdinalIgnoreCase);
+        return CaptureAllowed(settings.CaptureChats, vault, mode);
+    }
+
+    internal static bool CaptureAllowed(bool on, string vault, IReadOnlyDictionary<string, bool> mode) =>
+        on && Directory.Exists(Path.Combine(vault, "raw")) && (!mode.TryGetValue(vault, out var setUp) || setUp);
+
+    /// <summary>Writes this chat's new messages to raw/agentdeck, once each: a per-chat marker remembers the last one captured.</summary>
+    internal void CaptureChat(Project chat, IReadOnlyList<Entry> list)
+    {
+        if (!CaptureReady(out var vault)) return;
+        try
+        {
+            var since = store.Load<DateTimeOffset?>($"captured:{chat.Id}", null);
+            if (SecondBrainServices.Capture(vault, chat.Id, chat.Name, list, since) is { } last) store.Save<DateTimeOffset?>($"captured:{chat.Id}", last);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { App.LogError(ex); }
+    }
+
+    internal void CaptureAllChats()
+    {
+        if (!CaptureReady(out _)) return;
+        foreach (var chat in projects.Where(p => !p.Archived))
+            CaptureChat(chat, chat.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{chat.Id}", []));
+    }
+
+    /// <summary>Button that adds the Claude Code SessionEnd hook, so CLI sessions land in raw/claude-code too. Asks first; never silent.</summary>
+    private System.Windows.Controls.Button? ClaudeCaptureButton(Action<string> say)
+    {
+        if (ToolPath.Find("claude") is null) return null;
+        var settingsFile = SecondBrainServices.ClaudeSettings;
+        var installed = SecondBrainServices.ClaudeHookInstalled(settingsFile);
+        var button = new System.Windows.Controls.Button { Content = installed ? "Claude Code sessions: captured" : "Capture Claude Code sessions", Style = (Style)FindResource("QuietButton"),
+            Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 8), ToolTip = "Adds a SessionEnd hook to Claude Code that saves each session to raw/claude-code in your second brain." };
+        button.Click += (_, _) =>
+        {
+            var python = ToolPath.Find("python") ?? ToolPath.Find("py");
+            if (python is null) { say("Capturing Claude Code sessions needs Python (winget install Python.Python.3.12)."); return; }
+            if (MessageBox.Show(tourWindow ?? this, $"Add a SessionEnd hook to Claude Code's settings ({settingsFile})?\n\nEach Claude Code session is then saved as a note in {Path.Combine(Library, "raw", "claude-code")}. " +
+                "Your other hooks are kept and a backup is saved next to the file.", "Capture Claude Code sessions", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            try { SecondBrainServices.InstallClaudeHook(settingsFile, Library, python); button.Content = "Claude Code sessions: captured"; say("Claude Code sessions now save to raw/claude-code."); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { say(ShortError(ex)); }
+        };
+        return button;
     }
 
     /// <summary>Adds the vault to Obsidian's vault list (once) and opens it on Obsidian's next start.</summary>

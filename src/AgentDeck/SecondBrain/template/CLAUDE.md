@@ -20,6 +20,7 @@ I drop raw stuff into `/raw`. You turn it into clean, linked notes in `/wiki`. E
 | `/projects` | Active work, one folder per project, each with a README | Me + Agent |
 | `/archive` | Processed `/raw` files, kept as-is | Agent |
 | `/prompts` | Agent prompts, including `translate.md` | Me |
+| `/scripts` | `session_to_md.py`: saves Claude Code sessions to `raw/claude-code` (optional hook) | Me |
 
 ### Wiki Categories
 
@@ -35,11 +36,11 @@ If a note fits none of these, put it in `/wiki/learning` and add `needs-category
 
 ## The Loop
 
-1. **Capture.** I drop anything into `/raw`. Research worth keeping goes to `raw/research/YYYY-MM-DD-topic.md`.
+1. **Capture.** AgentDeck saves chats to `raw/agentdeck/`. If I turned it on, Claude Code sessions land in `raw/claude-code/`. I drop anything else into `/raw`. Research worth keeping goes to `raw/research/YYYY-MM-DD-topic.md`.
 2. **Translate.** When I ask ("process my raw folder"), follow `prompts/translate.md`: write or update notes in the right `/wiki` category, then move the original to `/archive` keeping its subfolder (on name collision, append `-2`, `-3`).
 3. Update `wiki/index.md` and append to `wiki/_log.md`.
 
-**Reading rule (this saves tokens):** read `wiki/index.md` first and open only the notes you need. Never bulk-read the vault. Never read `/raw` or `/archive` unless asked.
+**Reading rule (this saves tokens):** read `wiki/index.md` first and open only the notes you need. For anything the index doesn't answer, use the `brain` MCP tools (qmd search, local, no key) and open only the top hits. Never bulk-read the vault. Never read `/raw` or `/archive` unless asked.
 
 `prompts/translate.md` is the source of truth for processing. If it and this file disagree, `translate.md` wins on processing; this file wins on structure and rules.
 

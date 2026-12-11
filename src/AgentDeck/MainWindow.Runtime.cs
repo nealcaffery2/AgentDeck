@@ -80,7 +80,7 @@ public partial class MainWindow
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (live.Count == 0) return;
+        if (live.Count == 0) { CaptureAllChats(); return; }
         e.Cancel = true;
         foreach (var chat in live.Values) chat.Stop.Cancel();
         ExecutionStatus.Text = "Cancelling. Close again after the run stops.";

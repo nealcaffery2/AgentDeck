@@ -362,6 +362,51 @@ internal static class FeatureChecks
                 && File.ReadAllLines(Path.Combine(template, "wiki", "personal", "profile.md")).Contains("- Name:"),
             "The template ships no caches, git history or skills, and the profile starts blank");
         Check(SkillStack.All.All(s => !s.Connectors.Contains("obsidian")), "No skill stack turns on the Obsidian API-key connector");
+
+        // Capture: each chat message lands in raw/agentdeck once; as-is vaults and vaults without raw/ are left alone.
+        var t0 = new DateTimeOffset(2026, 12, 11, 9, 30, 0, TimeSpan.Zero);
+        var chat = new List<Entry> { new("You", "How do I renew the lease?", [], t0), new("Codex", "Call the landlord first.", [], t0.AddMinutes(1)) };
+        var captured = Path.Combine(fresh, "raw", "agentdeck");
+        var last = SecondBrainServices.Capture(fresh, "c1", "Lease renewal", chat, null);
+        var again = SecondBrainServices.Capture(fresh, "c1", "Lease renewal", chat, last);
+        chat.Add(new("You", "And the deposit?", [], t0.AddMinutes(5)));
+        var more = SecondBrainServices.Capture(fresh, "c1", "Lease renewal", chat, last);
+        var notes = Directory.GetFiles(captured);
+        Check(last == t0.AddMinutes(1) && again is null && more == t0.AddMinutes(5) && notes.Length == 2
+                && notes.Count(f => File.ReadAllText(f).Contains("Call the landlord first.")) == 1 && notes.Count(f => File.ReadAllText(f).Contains("And the deposit?")) == 1,
+            "Chat capture writes each message to raw/agentdeck once, and a later capture holds only the new messages");
+        Check(SecondBrainServices.Capture(fresh, "c2", "Agent only", [new("Codex", "Routine ran.", [], t0)], null) is null && Directory.GetFiles(captured).Length == 2,
+            "A chat with nothing from the user is not captured");
+        var modes = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase) { [mine] = false };
+        Check(MainWindow.CaptureAllowed(true, fresh, modes) && !MainWindow.CaptureAllowed(true, mine, modes) && !MainWindow.CaptureAllowed(false, fresh, modes)
+                && !MainWindow.CaptureAllowed(true, Path.Combine(folder, "no-raw"), modes),
+            "Capture skips vaults used as they are, vaults without raw/, and is off when the setting is off");
+
+        // Claude Code hook: replaces an old capture hook and the kit's stray null, keeps everything else.
+        var claudeSettings = Path.Combine(folder, "claude", "settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(claudeSettings)!);
+        File.WriteAllText(claudeSettings, "{\"model\":\"opus\",\"hooks\":{\"SessionEnd\":[null,{\"hooks\":[{\"type\":\"command\",\"command\":\"other.exe\"}]},{\"hooks\":[{\"type\":\"command\",\"command\":\"python old/session_to_md.py\"}]}],\"Stop\":[{\"hooks\":[]}]}}");
+        SecondBrainServices.InstallClaudeHook(claudeSettings, fresh, "python");
+        var hooked = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(claudeSettings))!;
+        var sessionEnd = hooked["hooks"]!["SessionEnd"]!.AsArray();
+        Check(hooked["model"]!.GetValue<string>() == "opus" && hooked["hooks"]!["Stop"] is not null && sessionEnd.Count == 2 && sessionEnd.All(h => h is not null)
+                && sessionEnd[0]!.ToJsonString().Contains("other.exe") && sessionEnd[1]!.ToJsonString().Contains(Path.Combine(fresh, "scripts", "session_to_md.py").Replace('\\', '/'))
+                && File.Exists(claudeSettings + ".bak"),
+            "The Claude Code capture hook replaces the old one, drops nulls, keeps other hooks and settings, and backs up the file");
+
+        // Second brain search: keyless local connector reaches agents only while qmd answers.
+        var brainOn = new[] { new ConnectorState("brain", true, null) };
+        Connectors.BrainUp = false; Connectors.Apply(brainOn);
+        var whenDown = Connectors.Active.Any(a => a.Id == "brain");
+        Connectors.BrainUp = true; Connectors.Apply(brainOn);
+        var whenUp = Connectors.Active.FirstOrDefault(a => a.Id == "brain");
+        Connectors.BrainUp = false; Connectors.Apply([]);
+        Check(!whenDown && whenUp.Url == SecondBrainServices.SearchUrl && whenUp.Headers.Length == 0 && Connectors.All.Single(c => c.Id == "brain").Keyless,
+            "Second brain search needs no key and is handed to agents only while qmd is running");
+        Check(SecondBrainServices.CollectionFor([("wiki", "Collection: wiki\n  Path:     " + Path.Combine(fresh, "wiki") + "\n"), ("notes", "Path: C:\\elsewhere")], Path.Combine(fresh, "wiki") + "\\") == "wiki"
+                && SecondBrainServices.CollectionFor([("notes", "Path: C:\\elsewhere")], Path.Combine(fresh, "wiki")) is null
+                && SecondBrainServices.NodeMajor("v22.19.0\n") == 22 && SecondBrainServices.NodeMajor("") == 0,
+            "qmd setup reuses a collection that already indexes the vault and reads the Node.js version");
     }
 
     // The template as committed in the repo, so the privacy scan checks what ships.
