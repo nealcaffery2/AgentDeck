@@ -10,7 +10,7 @@ using System.Windows.Media;
 namespace AgentDeck;
 
 internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1);
-internal sealed record Quant(string Tag, long Bytes, string? File = null);
+internal sealed record Quant(string Tag, long Bytes, string? File = null, string? RepoPath = null);
 internal sealed record ModelPick(string Repo, long Downloads, int Likes, Quant? Quant, string Fit);
 
 // Hugging Face model search: find GGUF models, size them against this PC, and pull the chosen quant through Ollama.
@@ -69,7 +69,7 @@ public partial class MainWindow
         foreach (var file in files.Where(f => !Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")))
         {
             var tag = QuantTag().Match(System.IO.Path.GetFileName(file.Path)).Value;
-            if (tag.Length > 0) candidates.Add(new(tag.ToUpperInvariant(), file.Size, System.IO.Path.GetFileName(file.Path)));
+            if (tag.Length > 0) candidates.Add(new(tag.ToUpperInvariant(), file.Size, System.IO.Path.GetFileName(file.Path), file.Path));
         }
         foreach (var group in files.Where(f => Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")).GroupBy(f => Regex.Replace(f.Path, @"-\d{5}-of-\d{5}", "")))
         {

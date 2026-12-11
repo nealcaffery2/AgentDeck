@@ -12,7 +12,7 @@ namespace AgentDeck;
 
 // Thinker is shown as stored: "Claude Opus", "Claude Sonnet", "Claude", "Codex" or "Ollama · <model>".
 internal sealed record AgentProfile(string Id, string Name, string Thinker, string? Worker = null, string Role = "", string[]? Skills = null, string[]? Files = null,
-    string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null);
+    string[]? Connections = null, bool Onboarding = false, string? Repository = null, string? EmailInbox = null, string? PhoneNumber = null, bool Archived = false);
 
 // Agents, in the Grok Bot sense: a named persona with its own avatar, SOUL.md, MEMORY.md and a model stack
 // (a thinker that plans and answers, plus an optional local worker that does the routine writing).
@@ -40,14 +40,14 @@ public partial class MainWindow
     private void RefreshAgents(string? select = null)
     {
         select ??= AgentPick.SelectedItem as string;
-        var names = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).Concat(ModelChoices()).Distinct().ToArray();
+        var names = agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Prepend(SmartRouting).Concat(ModelChoices()).Distinct().ToArray();
         AgentPick.ItemsSource = names;
         AgentPick.SelectedItem = names.Contains(select) ? select : SmartRouting;
         AgentProfiles.Children.Clear();
         if (agentProfiles.Count == 0)
             AgentProfiles.Children.Add(new TextBlock { Text = "Make an agent like Felix: its own picture, soul, memory and models.", TextWrapping = TextWrapping.Wrap,
                 Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(8, 0, 0, 0) });
-        foreach (var agent in agentProfiles)
+        foreach (var agent in agentProfiles.Where(a => showArchived || !a.Archived))
             AgentProfiles.Children.Add(AgentRow(agent));
     }
 
@@ -146,6 +146,13 @@ public partial class MainWindow
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
         Add("Edit agent…", () => EditAgent(agent));
         Add("Open agent folder", () => { Directory.CreateDirectory(AgentFolder(agent)); Process.Start("explorer.exe", $"\"{AgentFolder(agent)}\""); });
+        Add(agent.Archived ? "Restore agent" : "Archive agent", () =>
+        {
+            agentProfiles[agentProfiles.IndexOf(agent)] = agent with { Archived = !agent.Archived };
+            store.Save("agents", agentProfiles);
+            RefreshAgents();
+        });
+        menu.Items.Add(new Separator());
         Add("Delete agent", () =>
         {
             if (MessageBox.Show(this, $"Delete {agent.Name}, including its soul, memory and picture? This cannot be undone.", "Delete agent",
@@ -155,6 +162,8 @@ public partial class MainWindow
             try { Directory.Delete(AgentFolder(agent), true); } catch (IOException) { }
             RefreshAgents();
         });
+        ((MenuItem)menu.Items[^1]).Foreground = DangerBrush;
+        if (agent.Archived) row.Opacity = 0.55;
         row.ContextMenu = menu;
         return row;
     }

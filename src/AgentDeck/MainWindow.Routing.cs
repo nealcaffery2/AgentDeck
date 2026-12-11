@@ -1,0 +1,145 @@
+using System.IO;
+using System.Net.Http;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+// Adaptive routing: the built-in download route, the per-PC track record, and the inspector that explains each decision.
+public partial class MainWindow
+{
+    private RouteTrace? routeTrace;
+    private bool downloadVerified;
+
+    private void InitializeRouting()
+    {
+        try { RouteStats.Current = new(store.Journal<RouteOutcome>("route-outcome", 2000)); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { RouteStats.Current = new([]); }
+        LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
+        ComposerStatus.Cursor = Cursors.Hand;
+        ComposerStatus.ToolTip = "Click to see why this route was chosen";
+        ComposerStatus.MouseLeftButtonUp += (_, _) => ShowRouting();
+    }
+
+    private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens)
+    {
+        var outcome = new RouteOutcome(DateTimeOffset.Now, executor, capability, completed, verified, failure, seconds, tokens);
+        RouteStats.Current.Add(outcome);
+        try { store.Append("route-outcome", outcome); }
+        catch (InvalidOperationException) { } // the record is a nicety; a busy database must not fail the run
+    }
+
+    /// <summary>A direct link needs no model. True when the request is finished here (saved, or a blocker reported);
+    /// false when the link turned out to be a web page, so an agent with a browser should find the real file.</summary>
+    private async Task<bool> TryNativeDownloadAsync(string prompt, Uri url)
+    {
+        var folder = NativeTools.DownloadFolder(project!.Root);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromHours(3));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        activeRun = cancellation;
+        SetBusy(true);
+        ThinkingLabel.Text = "Downloading";
+        routeLine = "AgentDeck built-in download · no model needed";
+        ComposerStatus.Text = routeLine;
+        routeTrace!.Skip("Models not needed: a direct link is fetched by AgentDeck itself");
+        routeTrace.Ok("Built-in download selected · saving to " + folder);
+        string? reply = null;
+        try
+        {
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var saved = await NativeTools.DownloadAsync(url, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), cancellation.Token);
+                    routeTrace.Ok("File downloaded: " + Path.GetFileName(saved.Path) + " · " + NativeTools.Size(saved.Bytes));
+                    routeTrace.Ok("Verified: transfer complete, real file content, SHA-256 recorded");
+                    RecordOutcome(RouteStats.Native, "download", true, true, FailureKind.None, clock.Elapsed.TotalSeconds, 0);
+                    routeTrace.Finish("COMPLETED and verified", 0);
+                    reply = saved.Describe() + "\n\nAgentDeck downloaded this itself, so no model tokens were used.";
+                    return true;
+                }
+                catch (Exception ex) when (ex is DownloadVerificationException or HttpRequestException or IOException or InvalidOperationException)
+                {
+                    var kind = RouteFailure.Classify(ex);
+                    routeTrace.Fail($"Built-in download failed ({RouteFailure.Label(kind)}): {ex.Message}");
+                    if (RouteFailure.Next(kind, attempt) == NextStep.RetrySame && ex is not DownloadVerificationException)
+                    {
+                        routeTrace.Ok("Retrying once after a short wait");
+                        await Task.Delay(2000, cancellation.Token);
+                        continue;
+                    }
+                    RecordOutcome(RouteStats.Native, "download", false, false, kind, clock.Elapsed.TotalSeconds, 0);
+                    if (ex is DownloadVerificationException && ex.Message.Contains("web page", StringComparison.Ordinal))
+                    {
+                        routeTrace.Ok("Handing over to an agent with a browser to find the real file link");
+                        return false;
+                    }
+                    routeTrace.Finish("NOT COMPLETED: " + RouteFailure.Label(kind));
+                    reply = "The download did not complete, and nothing was kept.\n\n" + TextSafety.Clean(ex.Message);
+                    return true;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            routeTrace.Finish("CANCELLED");
+            reply = "The download was cancelled. A partly downloaded file is not kept.";
+            return true;
+        }
+        finally
+        {
+            activeRun = null;
+            SetBusy(false);
+            if (reply is not null)
+            {
+                AddEntry(new Entry("You", prompt, []));
+                Prompt.Clear();
+                AddEntry(new Entry("AgentDeck", reply, []));
+                ExecutionStatus.Text = routeTrace.Result ?? "";
+                Log(routeLine + " · " + routeTrace.Result);
+                RefreshSidebar();
+            }
+        }
+    }
+
+    internal void ShowRouting()
+    {
+        SettingsTitle.Text = "Routing inspector";
+        var body = SettingsBody;
+        body.Children.Clear();
+        SettingsSave.Visibility = Visibility.Collapsed;
+        TextBlock Muted(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) };
+        var trace = new TextBox
+        {
+            Text = routeTrace?.ToString() ?? "No run yet in this session. Send a message, then open this again.", IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = (Brush)FindResource("Text")
+        };
+        System.Windows.Automation.AutomationProperties.SetName(trace, "Routing trace for the last run");
+        Section(body, "Last run", Muted("Why the last message went where it did: what it needed, who was left out and why, any switch, and whether the result was checked."), trace);
+
+        var now = DateTimeOffset.Now;
+        var record = new StackPanel();
+        var groups = RouteStats.Current.Items.Where(o => o.At >= now.AddDays(-30)).GroupBy(o => (o.Executor, o.Capability))
+            .OrderBy(g => g.Key.Capability).ThenByDescending(g => RouteStats.Current.Score(g.Key.Executor, g.Key.Capability, now)).ToArray();
+        if (groups.Length == 0) record.Children.Add(Muted("Nothing recorded yet. This fills in as you use AgentDeck."));
+        foreach (var group in groups)
+        {
+            var (completed, failed) = RouteStats.Current.Count(group.Key.Executor, group.Key.Capability, now);
+            var verified = group.Count(o => o.Verified);
+            var rested = RouteStats.Current.Rested(group.Key.Executor, group.Key.Capability, now);
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var score = new TextBlock { Text = completed + failed == 0 ? "no result yet" : $"{completed} of {completed + failed} done" + (verified > 0 ? $" · {verified} verified" : "") + (rested ? " · resting" : ""),
+                Foreground = (Brush)FindResource(rested ? "Muted" : "Mint"), FontSize = 12, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(score, Dock.Right);
+            row.Children.Add(score);
+            row.Children.Add(new TextBlock { Text = $"{group.Key.Executor} · {group.Key.Capability}", TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = group.Key.Executor });
+            record.Children.Add(row);
+        }
+        Section(body, "Track record on this PC, last 30 days", record,
+            Muted("Routing prefers what has actually worked here. Outages, declined approvals, usage limits and cancelled runs are not held against a model. A model that fails the same kind of task 3 times in a week rests for that kind of task while another can take it."));
+        SettingsPanel.Visibility = Visibility.Visible;
+        Motion.SlideIn(SettingsPanel);
+    }
+}

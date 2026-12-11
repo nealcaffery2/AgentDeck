@@ -24,6 +24,8 @@ public partial class MainWindow
         ("/workers", "Open the shared mesh job queue"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
+        ("/routing", "See why the last message went where it did"),
+        ("/model", "Suggest a local model for what you are doing"),
     ];
 
     private Popup? suggest;
@@ -153,6 +155,13 @@ public partial class MainWindow
                 break;
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;
+            case "/routing": ShowRouting(); break;
+            case "/model":
+            {
+                var last = rest.Length > 0 ? rest : entries.LastOrDefault(e => e.Author == "You")?.Text ?? "";
+                _ = SuggestModelAsync(TaskNeeds.Analyze(last, null, false), last, asked: true);
+                break;
+            }
         }
         return true;
     }

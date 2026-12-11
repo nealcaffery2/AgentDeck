@@ -25,25 +25,29 @@ public partial class MainWindow
         new("COMMS", "Plug in your tools.",
             "Composio is on board: 1,000+ apps like Gmail, Slack and GitHub. Sign in once, no keys to copy. The right panel shows what the agent used, changed and handed you.", ComposioSignIn),
         new("T-MINUS ZERO", "Ready for launch.",
-            "Pick a look and go. Replay this tour any time from Help.", ThemePicker),
+            "Pick your theme. Change it any time in Settings, and replay this tour from Help.", ThemePicker),
     ];
 
     private FrameworkElement PreflightList()
     {
         var list = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
-        (string Name, bool Ready, string Url)[] engines =
+        void Open(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        (string Name, bool Ready, Action Get)[] engines =
         [
-            ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, "https://ollama.com/download"),
-            ("Codex", ToolPath.Find("codex") is not null, "https://developers.openai.com/codex/cli"),
-            ("Claude Code", ToolPath.Find("claude") is not null, "https://claude.com/claude-code"),
-            ("Hermes", ToolPath.Find("hermes") is not null, "https://hermes-agent.nousresearch.com"),
+            ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, () => Open("https://ollama.com/download")),
+            ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
+            ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
+            // AgentDeck installs and runs its own managed Hermes, so "Get it" opens that installer.
+            ("Hermes", HermesClient.Installed(HermesSettings) || ToolPath.Find("hermes") is not null, () => { tourWindow?.Close(); ShowHermes(this, new RoutedEventArgs()); }),
         ];
-        foreach (var (name, ready, url) in engines)
+        foreach (var (name, ready, get) in engines)
         {
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var state = new TextBlock { Text = ready ? "Ready" : "Get it", FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = ready ? TourAccent : Brushes.White, Cursor = ready ? null : Cursors.Hand, TextDecorations = ready ? null : TextDecorations.Underline };
-            if (!ready) state.MouseLeftButtonUp += (_, _) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            // A Button, not a TextBlock: the tour window starts DragMove on mouse down, which swallowed the TextBlock's click.
+            FrameworkElement state = ready
+                ? new TextBlock { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center }
+                : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center };
+            if (state is Button button) button.Click += (_, _) => get();
             DockPanel.SetDock(state, Dock.Right);
             row.Children.Add(state);
             row.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
@@ -64,22 +68,31 @@ public partial class MainWindow
         return panel;
     }
 
+    // Every theme as a swatch in its own colors; picking one applies and saves it right away.
     private FrameworkElement ThemePicker()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 18, 0, 0) };
-        foreach (var theme in new[] { "Space", "AgentDeck", "Codex", "Claude" })
+        var grid = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+        void Paint() { foreach (Button chip in grid.Children) chip.BorderBrush = (string)chip.Tag == settings.Theme ? TourAccent : Brushes.Transparent; }
+        foreach (var theme in Appearance.Themes)
         {
-            var b = new Button { Content = theme, Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 8, 0), MinHeight = 40 };
-            b.Click += (_, _) =>
+            var colors = Appearance.Palette(theme).Select(h => new SolidColorBrush((Color)ColorConverter.ConvertFromString(h))).ToArray();
+            var chip = new Button { Tag = theme, Content = theme, Width = 104, Height = 30, Margin = new Thickness(0, 0, 4, 6), FontSize = 11, BorderThickness = new Thickness(2),
+                Background = colors[0], Foreground = colors[4], ToolTip = theme };
+            System.Windows.Automation.AutomationProperties.SetName(chip, theme + " theme");
+            chip.Click += (_, _) =>
             {
                 settings = settings with { Theme = theme };
                 store.Save("settings", settings);
                 ApplyAppearance();
+                Paint();
             };
-            row.Children.Add(b);
+            grid.Children.Add(chip);
         }
-        return row;
+        Paint();
+        return new ScrollViewer { Content = grid, MaxHeight = 170, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     }
+
+    private Window? tourWindow;
 
     private static readonly SolidColorBrush TourAccent = new(Color.FromRgb(0x8F, 0xD3, 0xFF));
 
@@ -161,6 +174,8 @@ public partial class MainWindow
         root.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) dialog.DragMove(); };
         Show();
         store.Save("tour-done", true);
+        tourWindow = dialog;
         dialog.ShowDialog();
+        tourWindow = null;
     }
 }

@@ -115,6 +115,25 @@ public partial class MainWindow
                     AgentActivity.Report(ActivityKind.File, "GitHub " + action + " · " + link.Repo);
                     var state = await GitHubSync.Sync(link, account, action, ct); RefreshOverview(); return JsonSerializer.Serialize(state);
                 }
+                case "download_file":
+                {
+                    if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
+                    var folder = NativeTools.DownloadFolder(session.Root);
+                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download this file to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
+                    AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
+                    try
+                    {
+                        var saved = await NativeTools.DownloadAsync(link, folder, line => Dispatcher.InvokeAsync(() => ExecutionStatus.Text = line), ct, args["file_name"]?.GetValue<string>(), args["sha256"]?.GetValue<string>());
+                        downloadVerified = true;
+                        routeTrace?.Ok("File downloaded and verified by AgentDeck: " + Path.GetFileName(saved.Path));
+                        return saved.Describe();
+                    }
+                    catch (Exception ex) when (ex is DownloadVerificationException or System.Net.Http.HttpRequestException or IOException or InvalidOperationException)
+                    {
+                        routeTrace?.Fail("Download not accepted: " + ex.Message);
+                        return "Error: " + TextSafety.Clean(ex.Message);
+                    }
+                }
                 case "image_generate": return await GenerateImageForTask(args, ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 default: return await AgentTool(name, args);

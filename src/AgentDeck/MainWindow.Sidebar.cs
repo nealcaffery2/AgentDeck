@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Media;
 
 namespace AgentDeck;
 
@@ -51,10 +52,10 @@ public partial class MainWindow
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
-            SidebarState.Preview[p.Id] = list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile;
+            SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
             SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
-        ProjectsList.Items.Refresh();
+        ApplySidebarFilter();
         KeepProjectSelected();
         RefreshAgents();
     }
@@ -78,15 +79,17 @@ public partial class MainWindow
         RefreshSidebar();
     }
 
-    private void SidebarAdd(object sender, RoutedEventArgs e)
+    private void SidebarAdd(object sender, RoutedEventArgs e) => SidebarAddMenu((UIElement)sender).IsOpen = true;
+
+    internal ContextMenu SidebarAddMenu(UIElement target)
     {
-        var menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var menu = new ContextMenu { PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
         Add("New chat", NewChat);
         Add("New project from a folder…", () => AddProject(this, new RoutedEventArgs()));
         Add("New agent…", () => EditAgent(null));
         Add("New team (planner + worker)…", () => NewTeam(this, new RoutedEventArgs()));
-        menu.IsOpen = true;
+        return menu;
     }
 
     // A chat without a folder, for one-off tasks; it asks for the goal first.
@@ -111,11 +114,55 @@ public partial class MainWindow
         else SidebarSearch.Clear();
     }
 
-    private void SidebarFilter(object sender, TextChangedEventArgs e)
+    private void SidebarFilter(object sender, TextChangedEventArgs e) => ApplySidebarFilter();
+
+    internal static readonly SolidColorBrush DangerBrush = new(Color.FromRgb(0xE5, 0x48, 0x4D));
+    private bool showArchived;
+
+    private void ToggleArchived(object sender, RoutedEventArgs e)
     {
+        showArchived = !showArchived;
+        ArchivedToggle.Foreground = showArchived ? (Brush)FindResource("Mint") : (Brush)FindResource("Text");
+        ArchivedToggle.ToolTip = showArchived ? "Hide archived chats and agents" : "Show archived chats and agents";
+        RefreshAgents();
+        ApplySidebarFilter();
+    }
+
+    // Archived chats stay on disk with their messages; they only leave the list until Show archived is on.
+    internal void ArchiveProject(string id, bool archived)
+    {
+        var current = Current(id);
+        projects[projects.IndexOf(current)] = current with { Archived = archived };
+        store.Save("projects", projects);
+        if (archived && project?.Id == id) LeaveProject(id);
+        RefreshSidebar();
+    }
+
+    internal void DeleteProject(string id)
+    {
+        var doomed = Current(id);
+        if (activeRun is not null && project?.Id == id) { MessageBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
+        if (MessageBox.Show(this, $"Delete \u201c{doomed.Name}\u201d and all its messages? Project files on disk are not touched. This cannot be undone.", "Delete chat",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        if (project?.Id == id) LeaveProject(id);
+        projects.Remove(doomed);
+        store.Save("projects", projects);
+        store.DeleteFor(id);
+        RefreshSidebar();
+    }
+
+    private void LeaveProject(string id)
+    {
+        if (projects.FirstOrDefault(p => p.Id != id && !p.Archived) is { } next) ProjectsList.SelectedItem = next;
+        else NewChat();
+    }
+
+    private void ApplySidebarFilter()
+    {
+        if (ProjectsList.ItemsSource is null) return; // still starting up
         var q = SidebarSearch.Text.Trim();
-        CollectionViewSource.GetDefaultView(ProjectsList.ItemsSource).Filter = q.Length == 0 ? null
-            : x => x is Project p && (p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.Preview.Contains(q, StringComparison.OrdinalIgnoreCase) || p.AgentList.Contains(q, StringComparison.OrdinalIgnoreCase));
+        CollectionViewSource.GetDefaultView(ProjectsList.ItemsSource).Filter = x => x is Project p && (showArchived || !p.Archived) && (q.Length == 0
+            || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || p.Preview.Contains(q, StringComparison.OrdinalIgnoreCase) || p.AgentList.Contains(q, StringComparison.OrdinalIgnoreCase));
         foreach (var row in AgentProfiles.Children.OfType<Button>())
             row.Visibility = q.Length == 0 || (row.Tag as string ?? "").Contains(q, StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -145,6 +192,13 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         menu.Items.Add(rename);
         menu.Items.Add(tools);
+        var archive = new MenuItem { Header = selected.Archived ? "Restore chat" : "Archive chat" };
+        archive.Click += (_, _) => ArchiveProject(selected.Id, !selected.Archived);
+        var delete = new MenuItem { Header = "Delete chat…", Foreground = DangerBrush };
+        delete.Click += (_, _) => DeleteProject(selected.Id);
+        menu.Items.Add(new Separator());
+        menu.Items.Add(archive);
+        menu.Items.Add(delete);
         ProjectsList.ContextMenu = menu;
     }
 
