@@ -810,6 +810,9 @@ public partial class MainWindow
         if (ChatRepository is { } repository) context.Append($"\nThis chat is linked to GitHub repository {repository.Repo}, account {repository.Account}, checkout {repository.Folder}. Use this checkout for the task. Credentials are managed by AgentDeck; never request or print them. GitHub sync is available in the GitHub panel.\n");
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
+        context.Append(ProjectContext());
+        contextParts.Add(("Project sessions", context.Length - mark));
+        mark = context.Length;
         if (!routineRunning) { context.Append(GoalContext()); context.Append(CompactedSummary()); }
         foreach (var entry in entries.TakeLast(freshContext ? 0 : 4))
         {

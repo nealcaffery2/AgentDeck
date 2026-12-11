@@ -676,7 +676,7 @@ internal static class WorkspaceUiChecks
         Require(((FrameworkElement)window.FindName("ThinkingRow")).Visibility == Visibility.Visible, "Thinking indicator shows while an agent works");
         var projectsList = (ListBox)window.FindName("ProjectsList");
         Require(!projectsList.IsEnabled && System.Windows.Media.VisualTreeHelper.GetChild(projectsList, 0) is Border { Background: SolidColorBrush { Color: var listColor } }
-            && listColor == ((SolidColorBrush)Application.Current.FindResource("Panel")).Color, "Projects list keeps its dark surface while a run is busy");
+            && (listColor.A == 0 || listColor == ((SolidColorBrush)Application.Current.FindResource("Panel")).Color), "Projects list keeps its dark surface (or shows the sidebar through) while a run is busy");
         Require(panel.ActualWidth <= 420 && panel.ActualHeight > 600, "Settings panel docks to the right edge");
         if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)
         {

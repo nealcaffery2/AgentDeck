@@ -199,6 +199,7 @@ public partial class MainWindow
 
     private void ShowTool(object sender, RoutedEventArgs e) => ShowTool((string)((Button)sender).Tag);
 
+    private double? activityWidth;
     internal void ShowTool(string name, bool animate = true)
     {
         if (name != "Changes" && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
@@ -211,8 +212,11 @@ public partial class MainWindow
         }
         if (MonitorPanel.Visibility != Visibility.Visible)
             ToggleMonitor(this, new RoutedEventArgs());
-        if (name != "Activity" && MonitorColumn.Width.Value < 520)
-            MonitorColumn.Width = new GridLength(520);
+        // Files, Changes, Browser and Terminal take over about 60% of the space beside the sidebar (chat keeps at least 340);
+        // switching back to Activity returns the panel to its narrow width.
+        var room = ((FrameworkElement)Content).ActualWidth - (ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0);
+        if (name != "Activity") { activityWidth ??= MonitorColumn.Width.Value; MonitorColumn.Width = new GridLength(Math.Max(MonitorColumn.Width.Value, room > 860 ? Math.Clamp(room * 0.6, 520, room - 340) : 520)); }
+        else if (name == "Activity" && activityWidth is { } narrow) { MonitorColumn.Width = new GridLength(narrow); activityWidth = null; }
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
         ActivityView.Visibility = name == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, view) in tools)

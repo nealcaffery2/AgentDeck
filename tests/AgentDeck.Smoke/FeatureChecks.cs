@@ -60,9 +60,43 @@ internal static class FeatureChecks
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var file = File.Create(Path.Combine(folder, name + ".png")); encoder.Save(file);
     }
+    // Projects are folders with sessions under them; sessions share the project's context; plain chats carry no avatar bubble.
+    private static void ProjectSessions(string folder)
+    {
+        var site = Path.Combine(folder, "site-project"); Directory.CreateDirectory(site);
+        using var store = new DeckStore(Path.Combine(folder, "project-sessions.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true, AutoSkills: false));
+        store.Save("projects", new List<Project> { new("site", "Site", site, "General"), new("loose", "Loose chat", null, "General"), new("agentchat", "Agent chat", null, "General", Agents: ["a1"]) });
+        store.Save("entries:site", new List<Entry> { new("You", "Use Tailwind for all styling in this site", []), new("Codex", "Noted, Tailwind everywhere.", []) });
+        var window = new MainWindow(store, folder);
+        var list = (ListBox)window.FindName("ProjectsList");
+        window.RefreshSidebar();
+        window.NewSession("site");
+        var projects = (List<Project>)typeof(MainWindow).GetField("projects", Flags)!.GetValue(window)!;
+        var session = projects.Single(p => p.Parent == "site");
+        Check(projects.Select(p => p.Id).Take(2).SequenceEqual(["site", session.Id]) && session.Root == site && (list.SelectedItem as Project)?.Id == session.Id,
+            "The + on a project folder makes a new session under it, in the same folder, and opens it");
+        Check(session.AvatarVisibility == Visibility.Collapsed && session.RowMargin.Left > 20 && projects.Single(p => p.Id == "site").FolderVisibility == Visibility.Visible
+            && projects.Single(p => p.Id == "loose").AvatarVisibility == Visibility.Collapsed && projects.Single(p => p.Id == "agentchat").AvatarVisibility == Visibility.Visible,
+            "Sessions sit indented under a folder row; only agent chats show an avatar bubble");
+        var shared = (string)typeof(MainWindow).GetMethod("ProjectContext", Flags)!.Invoke(window, null)!;
+        Check(shared.Contains("Use Tailwind for all styling") && shared.Contains("Main project chat"), "A session's run includes the project's main conversation as shared context");
+        store.Save($"entries:{session.Id}", new List<Entry> { new("You", "Build the pricing page", []), new("Codex", "Pricing page done at /pricing", []) });
+        list.SelectedItem = projects.Single(p => p.Id == "site");
+        var back = (string)typeof(MainWindow).GetMethod("ProjectContext", Flags)!.Invoke(window, null)!;
+        Check(back.Contains("Pricing page done at /pricing"), "The project's main chat sees what its sessions did");
+        Capture(window, "project-sessions");
+        SidebarState.Collapsed.Add("site");
+        window.RefreshSidebar();
+        Check(!System.Windows.Data.CollectionViewSource.GetDefaultView(list.ItemsSource).Cast<Project>().Any(p => p.Id == session.Id), "Collapsing a project folder hides its sessions");
+        SidebarState.Collapsed.Remove("site");
+        window.Close();
+    }
+
     private static async Task RunAsync(string folder)
     {
         await GeneralWorkspaceChecks.UiAsync(folder);
+        ProjectSessions(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");
@@ -217,6 +251,26 @@ internal static class FeatureChecks
         {
             Capture(window, "github-" + width, width);
             Check(Children(body).OfType<Button>().All(b => b.ActualWidth <= body.ActualWidth + 1), "GitHub controls fit without horizontal overlap at " + width + " DIP");
+        }
+        {
+            // Dead-button sweep: every Button reachable in the window and each drawer must do something when clicked.
+            static IEnumerable<object> Logical(object node) => node is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(c => Logical(c).Prepend(c)) : [];
+            static bool Wired(Button b)
+            {
+                if (b.Command is not null) return true;
+                var handlers = typeof(UIElement).GetProperty("EventHandlersStore", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(b);
+                return handlers?.GetType().GetMethod("GetRoutedEventHandlers")!.Invoke(handlers, [System.Windows.Controls.Primitives.ButtonBase.ClickEvent]) is Array { Length: > 0 };
+            }
+            static string Name(Button b) => b.Content as string ?? b.ToolTip as string ?? System.Windows.Automation.AutomationProperties.GetName(b) ?? b.Name;
+            var dead = new List<string>();
+            void Sweep(string where) => dead.AddRange(Logical(window).OfType<Button>().Where(b => !Wired(b)).Select(b => where + ": " + Name(b)));
+            Sweep("Window");
+            foreach (var page in new[] { "ShowConnectors", "ShowGitHub", "ShowSettings" })
+            {
+                typeof(MainWindow).GetMethod(page, Flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+                Sweep(page);
+            }
+            Check(dead.Count == 0, "Every button in the window and the Connectors, GitHub and Settings drawers has a click action" + (dead.Count == 0 ? "" : ": dead " + string.Join(", ", dead.Distinct())));
         }
         var setupAgent = new AgentProfile("setup-fixture", "New agent", "Auto", "Auto", Onboarding: true, Repository: link.Id);
         store.Save("agents", new List<AgentProfile> { setupAgent }); store.Save("active-agent", "New agent");
