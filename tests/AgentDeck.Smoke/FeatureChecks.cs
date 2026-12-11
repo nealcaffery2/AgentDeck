@@ -129,10 +129,61 @@ internal static class FeatureChecks
         window.Close();
     }
 
+    // LLM + model pickers, capability routing (explicit -> uncensored, long PDF -> Codex), "@" chat mentions.
+    private static void ModelPickers(string folder)
+    {
+        string[] chat = ["completion", "tools"];
+        var qwen = new LocalModel("qwen3:8b", chat, Parameters: 8, ContextTokens: 40000);
+        var open = new LocalModel("huihui_ai/qwen3-abliterated:8b", chat, Parameters: 8, ContextTokens: 40000);
+        var settings = new Settings(SetupComplete: true, CodexPaused: false, ClaudePaused: true);
+        var browse = TaskNeeds.Analyze("open pornhub in the agentdeck browser", null, false);
+        Check(browse.Explicit && browse.Browser && !TaskNeeds.Analyze("write a poem about the sea", null, false).Explicit, "Explicit requests are recognised; ordinary ones are not");
+        var route = CapabilityRouter.Select(settings, new Roster(true, false, [qwen, open]), browse, new WorkspaceAccess(Browser: true), [], DateTimeOffset.Now);
+        Check(route.Model?.Name == open.Name, "An explicit browser task moves off Codex and filtered models to an uncensored model with tools");
+        string? noOpen = null;
+        try { CapabilityRouter.Select(settings, new Roster(true, false, [qwen]), browse, new WorkspaceAccess(Browser: true), [], DateTimeOffset.Now); } catch (InvalidOperationException ex) { noOpen = ex.Message; }
+        Check(noOpen?.Contains("uncensored") == true, "With no uncensored model installed, AgentDeck says which one to install instead of using a filtered one");
+        Check(ModelCatalog.Minor().IsMatch("a 16 year old") && ModelCatalog.Minor().IsMatch("kids") && !ModelCatalog.Minor().IsMatch("an 18 year old adult"), "Sexual content involving minors is blocked; adults are not");
+        var pdfNeeds = TaskNeeds.Analyze("summarize this", null, false) with { Pdf = true };
+        Check(CapabilityRouter.Select(settings, new Roster(true, true, [qwen]), pdfNeeds, new WorkspaceAccess(), [], DateTimeOffset.Now).Agent == Agent.Codex, "A long PDF routes to Codex, which opens the extracted text");
+
+        using var store = new DeckStore(Path.Combine(folder, "model-pickers.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, AutoSkills: false));
+        store.Save("projects", new List<Project> { new("main", "Main", null, "General"), new("notes", "Launch notes", null, "General") });
+        store.Save("entries:notes", new List<Entry> { new("You", "Launch date is March 3", []) });
+        var window = new MainWindow(store, folder);
+        typeof(MainWindow).GetField("roster", Flags)!.SetValue(window, new Roster(false, false, [qwen, open, new LocalModel("llama3.2:3b", ["completion"], Parameters: 3)]));
+        var qwenOptions = window.ModelOptions("Qwen");
+        Check(qwenOptions.Any(o => o.Label == "qwen3:8b" && o.Unavailable is null && o.Tags.Contains("Tools")) && qwenOptions.Any(o => o.Label == open.Name && o.Tags.Contains("Uncensored"))
+            && qwenOptions.Any(o => o.Label == "qwen3:32b" && o.Unavailable!.StartsWith("not installed")), "The Qwen model list shows installed models with tags and greys out missing ones with the pull command");
+        Check(window.ModelOptions("Claude").All(o => o.Unavailable is { Length: > 0 }) && window.ModelOptions("Claude").Any(o => o.Label == "Opus 5.5"), "Claude models stay visible but greyed out, with the reason, when Claude cannot run");
+        Check(window.LlmProviders().Take(5).SequenceEqual(ModelCatalog.Providers) && window.LlmProviders().Contains("Llama"), "The LLM picker lists ChatGPT, Claude, Grok, Qwen, DeepSeek, then other installed families");
+        window.PickProvider("Qwen");
+        var modelChip = (Button)window.FindName("ModelChip");
+        Check((window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · " + open.Name || (window.FindName("AgentPick") as ComboBox)?.SelectedItem as string == "Ollama · qwen3:8b", "Picking an LLM selects one of its usable models");
+        Check(modelChip.Visibility == Visibility.Visible && window.ActiveAgent?.Thinker.StartsWith("Ollama · qwen") == true, "The model picker appears next to the LLM picker and drives routing");
+        Capture(window, "model-pickers");
+        window.SelectChoice("Codex · gpt-test");
+        Check(window.ActiveAgent?.Thinker == "Codex · gpt-test" && MainWindow.ClaudeModel(new AgentProfile("model", "x", "Claude · claude-opus-5-5")) == "claude-opus-5-5", "Specific ChatGPT and Claude models reach Codex and Claude Code");
+        window.PickProvider(MainWindow.SmartRouting);
+        Check(modelChip.Visibility == Visibility.Collapsed && window.ActiveAgent is null, "Smart routing hides the model picker");
+        var pdf = Path.Combine(folder, "brief.pdf");
+        var builder = new UglyToad.PdfPig.Writer.PdfDocumentBuilder();
+        var page = builder.AddPage(UglyToad.PdfPig.Content.PageSize.A4);
+        page.AddText("Quarterly revenue was 42 million dollars across all regions.", 12, new UglyToad.PdfPig.Core.PdfPoint(25, 700), builder.AddStandard14Font(UglyToad.PdfPig.Fonts.Standard14Fonts.Standard14Font.Helvetica));
+        File.WriteAllBytes(pdf, builder.Build());
+        var build = typeof(MainWindow).GetMethod("BuildContext", Flags)!;
+        var context = (string)build.Invoke(window, ["@Launch notes what is in this PDF?", new List<Attachment> { new("brief.pdf", pdf, new FileInfo(pdf).Length, 0, 0) }])!;
+        Check(context.Contains("Quarterly revenue was 42 million"), "A dropped PDF is read into the message, so any model can answer about it");
+        Check(context.Contains("Mentioned chat @Launch notes") && context.Contains("Launch date is March 3"), "@ a chat brings its latest messages along");
+        window.Close();
+    }
+
     private static async Task RunAsync(string folder)
     {
         await GeneralWorkspaceChecks.UiAsync(folder);
         ProjectSessions(folder);
+        ModelPickers(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");

@@ -28,7 +28,7 @@ public partial class MainWindow
 
     private string AgentFolder(AgentProfile agent) => System.IO.Path.Combine(data, "agents", agent.Id);
     internal AgentProfile? ActiveAgent => AgentPick.SelectedItem as string is not { } pick || pick == SmartRouting ? null
-        : agentProfiles.FirstOrDefault(a => a.Name == pick) ?? (ModelChoices().Contains(pick) ? new AgentProfile("model", pick.Replace("Ollama · ", ""), pick) : null);
+        : agentProfiles.FirstOrDefault(a => a.Name == pick) ?? (ModelChoices().Contains(pick) || PickedModel(pick) ? new AgentProfile("model", pick.Replace("Ollama · ", ""), pick) : null);
 
     private void LoadAgents()
     {
@@ -40,7 +40,8 @@ public partial class MainWindow
     private void RefreshAgents(string? select = null)
     {
         select ??= AgentPick.SelectedItem as string;
-        var names = agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Prepend(SmartRouting).Concat(ModelChoices()).Distinct().ToArray();
+        var names = agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Prepend(SmartRouting).Concat(ModelChoices())
+            .Concat(select is not null && PickedModel(select) ? [select] : []).Distinct().ToArray();
         AgentPick.ItemsSource = names;
         AgentPick.SelectedItem = names.Contains(select) ? select : SmartRouting;
         AgentProfiles.Children.Clear();
@@ -327,12 +328,12 @@ public partial class MainWindow
             var name = agent.Thinker.StartsWith("GGUF · ") ? agent.Thinker : agent.Thinker[9..];
             return (Agent.Ollama, worktree ? worker ?? Local(name) : Local(name));
         }
-        if (agent.Thinker is "Factory droid" or "Hermes")
+        if (agent.Thinker is "Factory droid" or "Hermes" || agent.Thinker.StartsWith("Grok · "))
         {
             delegated = delegated && worker is not null;
-            return (agent.Thinker == "Hermes" ? Agent.Hermes : Agent.Droid, worker);
+            return (agent.Thinker == "Factory droid" ? Agent.Droid : Agent.Hermes, worker);
         }
-        var senior = agent.Thinker == "Codex" ? Agent.Codex : Agent.Claude;
+        var senior = agent.Thinker.StartsWith("Codex") ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
             throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, LLMs.");
@@ -343,7 +344,9 @@ public partial class MainWindow
         return (senior, worker);
     }
 
-    internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch { "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", _ => null };
+    internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch { "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", var t when t.StartsWith("Claude · ") => t[9..], _ => null };
+    /// <summary>A specific cloud model picked in the composer's model picker.</summary>
+    internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");
 
     internal string AgentPrelude(AgentProfile agent)
     {
