@@ -30,22 +30,25 @@ public partial class MainWindow
     {
         var s = Effective();
         var list = new List<ModelOption>();
-        string[] cloudTags = ["Tools", "Browse", "Reasoning"];
+        // What each engine's own toolkit covers, on top of AgentDeck's shared tools (browser, files, voice, transcripts, routines, apps).
+        string[] codexKit = ["Web search", "Browse", "Code run", "Files", "Docs", "Vision", "Reasoning"], claudeKit = ["Browse", "Code run", "Files", "Docs", "Reasoning"],
+            grokKit = ["Web search", "Browse", "Code run", "Reasoning"];
+        var hermes = HermesClient.Installed(HermesSettings);
         switch (provider)
         {
             case "ChatGPT":
                 var codexWhy = ToolPath.Find("codex") is null ? "Codex is not installed" : !roster.Codex ? "Codex is not signed in" : s.CodexPaused ? "Codex is paused or past its limit in Settings" : null;
-                list.Add(new(provider, "Codex", "Default", [.. cloudTags, "Vision"], 92, codexWhy));
-                list.AddRange(codexModels.Select(m => new ModelOption(provider, "Codex · " + m.Id, m.Label, [.. cloudTags, "Vision"], ModelCatalog.CodexScore(m.Id), codexWhy)));
+                list.Add(new(provider, "Codex", "Default", codexKit, 92, codexWhy));
+                list.AddRange(codexModels.Select(m => new ModelOption(provider, "Codex · " + m.Id, m.Label, codexKit, ModelCatalog.CodexScore(m.Id), codexWhy)));
                 break;
             case "Claude":
                 var claudeWhy = ToolPath.Find("claude") is null ? "Claude Code is not installed" : !roster.Claude ? "Claude Code is not signed in" : s.ClaudePaused ? "Claude is paused or past its limit in Settings"
                     : !s.ClaudeCreditsOff ? "tick the usage credits box in Settings, LLMs" : null;
-                list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, cloudTags, c.Score, claudeWhy)));
+                list.AddRange(ModelCatalog.Claude.Select(c => new ModelOption(provider, "Claude · " + c.Id, c.Label, claudeKit, c.Score, claudeWhy)));
                 break;
             case "Grok":
                 var grokWhy = !HermesClient.Installed(HermesSettings) ? "needs Hermes (Settings, Hermes) to run with tools" : store.Load<string?>("xai-key", null) is null ? "add an xAI API key first" : null;
-                list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, cloudTags, 90, grokWhy)));
+                list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, grokKit, 90, grokWhy)));
                 break;
             case OtherAgents:
                 list.Add(new(provider, "Hermes", "Hermes (your Hermes model)", ["Tools", "Browse"], 60, HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up (Settings, Hermes)"));
@@ -55,7 +58,8 @@ public partial class MainWindow
                 foreach (var m in roster.Models.Where(m => m.Completion && ModelCatalog.ProviderOf(m.Name) == provider).OrderByDescending(ModelCatalog.Score))
                 {
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
-                    list.Add(new(provider, m.GgufPath is not null ? m.Label : "Ollama · " + m.Label, m.Label, ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
+                    list.Add(new(provider, m.GgufPath is not null ? m.Label : "Ollama · " + m.Label, m.Label,
+                        hermes && m.GgufPath is null && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
                         s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, LLMs" : null));
                 }
                 break;

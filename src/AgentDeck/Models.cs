@@ -21,7 +21,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
 {
     public bool IsImage => Width > 0 && Height > 0;
     public bool IsVideo => Media.VideoType(System.IO.Path.GetExtension(Path));
-    public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · preview only" : $"{Bytes:N0} bytes";
+    public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · speech transcribed on send" : $"{Bytes:N0} bytes";
 }
 internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",

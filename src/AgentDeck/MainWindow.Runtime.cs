@@ -273,6 +273,7 @@ public partial class MainWindow
             var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
+            await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
             context = BuildContext(prompt, draft);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
@@ -903,8 +904,10 @@ public partial class MainWindow
         context.AppendLine($"Current user request:\n{prompt}");
         contextParts.Add(("Your request", context.Length - mark));
         mark = context.Length;
-        foreach (var video in attachments.Where(x => x.IsVideo))
-            context.AppendLine($"Attached video: {video.Name} (local preview only; the video content has not been sent to the model).");
+        foreach (var media in attachments.Where(x => x.IsVideo || AudioType(Path.GetExtension(x.Name))))
+            context.AppendLine(transcripts.TryGetValue(media.Path, out var said)
+                ? $"\nAttached {(media.IsVideo ? "video" : "audio")} {media.Name}, transcript made on this PC:\n{(said.Length > 60000 ? said[..60000] + " [cut]" : said)}"
+                : $"Attached {(media.IsVideo ? "video" : "audio")}: {media.Name} (not transcribed).");
         largePdf = false;
         foreach (var pdf in attachments.Where(x => Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
         {
@@ -920,7 +923,7 @@ public partial class MainWindow
             context.AppendLine($"\nAttached PDF {pdf.Name}: its extracted text ({text.Length:N0} characters) is in the file {extracted}. Open and read that file before answering.");
             largePdf = true;
         }
-        foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo && !Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
+        foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo && !AudioType(Path.GetExtension(x.Name)) && !Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
                 (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))

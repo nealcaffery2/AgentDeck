@@ -179,6 +179,35 @@ internal static class FeatureChecks
         window.Close();
     }
 
+    private static async Task Toolkit(string folder)
+    {
+        TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
+        var research = N("do deep research on the San Antonio rental market");
+        Check(research.Browser && research.Research && research.Tier == Tier.Heavy, "Deep research gets the browser and the smartest tier");
+        Check(N("analyze this sales data and chart it").Terminal && N("make a powerpoint slide deck about our Q3 results").CodeRun, "Data analysis and document files get code execution");
+        Check(N("prove that the square root of 2 is irrational").Tier == Tier.Heavy, "Proofs and math go to the smartest tier");
+        var speech = N("make a voiceover of this script");
+        Check(speech.Speech && WorkspaceSession.Names(speech, null).Contains("speech_generate"), "Voice audio requests get the speech tool");
+        foreach (var (ask, kind) in new[] { ("generate a video of a house tour", "video"), ("compose a jingle for our brand", "music") })
+        {
+            string? why = null; try { CapabilityRouter.CheckAccess(N(ask), new WorkspaceAccess(true, true, true)); } catch (InvalidOperationException ex) { why = ex.Message; }
+            Check(why?.Contains(kind + " generation") == true, $"A {kind} request without a {kind} tool says what to connect instead of pretending");
+        }
+        Check(N("write a poem about the sea").Tier != Tier.Heavy && !N("write a poem about the sea").Tools, "Plain writing stays a cheap text task");
+
+        using var store = new DeckStore(Path.Combine(folder, "toolkit.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, AutoSkills: false));
+        var window = new MainWindow(store, folder);
+        var said = (string)typeof(MainWindow).GetMethod("SpeakToFile", Flags)!.Invoke(window, ["Testing the voice tool."])!;
+        var wav = JsonDocument.Parse(said).RootElement.GetProperty("path").GetString()!;
+        Check(File.Exists(wav) && new FileInfo(wav).Length > 10000, "The speech tool writes a real WAV file");
+        await window.TranscribeAttachments([new Attachment("note.wav", wav, new FileInfo(wav).Length, 0, 0)], CancellationToken.None);
+        var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["what does it say?", new List<Attachment> { new("note.wav", wav, new FileInfo(wav).Length, 0, 0) }])!;
+        Check(context.Contains("Attached audio note.wav") && (!File.Exists(MainWindow.VoiceModel) || context.Contains("voice", StringComparison.OrdinalIgnoreCase)),
+            "Dropped audio is transcribed on this PC and sent as text (when the speech model is installed)");
+        window.Close();
+    }
+
     private static void SecondBrain(string folder)
     {
         var vault = Path.Combine(folder, "brain"); var old = Path.Combine(folder, "old-library"); var config = Path.Combine(folder, "obsidian", "obsidian.json");
@@ -198,6 +227,7 @@ internal static class FeatureChecks
         ProjectSessions(folder);
         ModelPickers(folder);
         SecondBrain(folder);
+        await Toolkit(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");
@@ -291,10 +321,10 @@ internal static class FeatureChecks
             await cli.ReadAllAsync(timeout.Token);
             if (await cli.ExitAsync(timeout.Token) != 0) throw await cli.FailureAsync("video fixture", timeout.Token);
             var video = Media.Import(clip, folder); var frame = await Media.ThumbnailAsync(video);
-            Check(video.IsVideo && !video.IsImage && frame is not null && video.Detail.Contains("preview only"), "Video attachment shows a decoded real frame and is clearly labeled as a local preview");
+            Check(video.IsVideo && !video.IsImage && frame is not null && video.Detail.Contains("transcribed"), "Video attachment shows a decoded real frame and says its speech is transcribed");
             drafts.Add(video);
             var context = (string)typeof(MainWindow).GetMethod("BuildContext", Flags)!.Invoke(window, ["What is attached?", new List<Attachment> { video }])!;
-            Check(context.Contains("video content has not been sent"), "Video previews do not pass binary data to a text model or block chat submission");
+            Check(context.Contains("Attached video") && !context.Contains("ftyp"), "Videos go to the model as a transcript, never as binary data, and do not block chat");
             if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_VIDEO") is not null)
             {
                 var owner = new Window { Title = "AgentDeck media check", Width = 300, Height = 150 };

@@ -135,6 +135,7 @@ public partial class MainWindow
                     }
                 }
                 case "image_generate": return await GenerateImageForTask(args, ct);
+                case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 default: return await AgentTool(name, args);
             }
