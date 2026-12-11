@@ -19,13 +19,17 @@ internal static class LocalInference
 
     private static string ServerPath => Path.Combine(DataDirectory, "runtime", "llama.cpp-b13097", "llama-server.exe");
 
+    public static bool RuntimeInstalled => File.Exists(ServerPath);
+    /// <summary>Folders on other drives that hold .gguf files, chosen when a model was installed there.</summary>
+    public static string[] ExtraFolders { get; set; } = [];
+
     public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
     {
-        var gguf = File.Exists(ServerPath) && Directory.Exists(ModelDirectory)
-            ? Directory.EnumerateFiles(ModelDirectory, "*.gguf")
+        var gguf = File.Exists(ServerPath)
+            ? ExtraFolders.Prepend(ModelDirectory).Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).SelectMany(folder => Directory.EnumerateFiles(folder, "*.gguf"))
                 .Where(path => !Path.GetFileName(path).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase))
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion"]) { GgufPath = path })
+                .Select(path => new LocalModel($"GGUF · {Path.GetFileNameWithoutExtension(path)}", ["completion"], Bytes: new FileInfo(path).Length) { GgufPath = path })
                 .ToArray()
             : [];
 

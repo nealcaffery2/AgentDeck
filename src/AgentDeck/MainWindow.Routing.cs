@@ -17,6 +17,7 @@ public partial class MainWindow
     {
         try { RouteStats.Current = new(store.Journal<RouteOutcome>("route-outcome", 2000)); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { RouteStats.Current = new([]); }
+        LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
         ComposerStatus.Cursor = Cursors.Hand;
         ComposerStatus.ToolTip = "Click to see why this route was chosen";
         ComposerStatus.MouseLeftButtonUp += (_, _) => ShowRouting();

@@ -83,6 +83,12 @@ internal static class OllamaClient
         }
         throw new InvalidOperationException("Ollama's download stream ended without confirming success. Retry to resume cached layers.");
     }
+    internal static async Task DeleteAsync(string model, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Delete, "api/delete") { Content = JsonContent.Create(new { model }) };
+        using var response = await Http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+    }
     internal static async Task<string> PrepareHermesModelAsync(string model, CancellationToken ct)
     {
         using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();

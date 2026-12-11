@@ -869,8 +869,7 @@ public partial class MainWindow : Window
                 body.Children.Add(box);
                 continue;
             }
-            var choice = new Button { Content = new TextBlock { Text = option, TextWrapping = TextWrapping.Wrap }, HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 0, 0, 6), Background = (Brush)FindResource("Canvas"), MinHeight = 36 };
+            var choice = LetterChoice(Array.IndexOf(question.Options, option), option);
             System.Windows.Automation.AutomationProperties.SetName(choice, option);
             choice.Click += (_, _) => Send(option);
             body.Children.Add(choice);

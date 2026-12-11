@@ -13,8 +13,31 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); await DownloadsAsync(); }
+        try { Routing(); ModelAdvice(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    private static void ModelAdvice()
+    {
+        var chat = new LocalModel("qwen-chat", ["completion"], Bytes: 9_000_000_000, Parameters: 14);
+        var tools = new LocalModel("worker", ["completion", "tools"], Bytes: 9_000_000_000, Parameters: 14);
+        var picture = TaskNeeds.Analyze("What is in this picture?", null, true);
+        Check(ModelAdvisor.Suggest(picture, "What is in this picture?", [chat], [])?.Kind == "vision", "An image message with no local vision model suggests one");
+        Check(ModelAdvisor.Suggest(picture, "What is in this picture?", [chat], ["vision"]) is null, "A declined suggestion is not offered again");
+        var download = TaskNeeds.Analyze("Download the latest 7-Zip installer", null, false);
+        Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [chat], [])?.Kind == "tools", "A tool task with only chat models suggests a tool model");
+        Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
+        var plain = TaskNeeds.Analyze("Say hello", null, false);
+        Check(ModelAdvisor.Suggest(plain, "Say hello", [], [])?.Kind == "chat", "No local model at all suggests a first one");
+        Check(ModelAdvisor.Suggest(plain, "fix this python bug", [tools], [])?.Kind == "coding", "Code talk with no coding model suggests one");
+
+        const long gb = 1073741824;
+        DriveSpace[] drives = [new(@"A:\", 107 * gb, 500 * gb), new(@"C:\", 4 * gb, 250 * gb), new(@"F:\", 1554 * gb, 2000 * gb)];
+        var choices = ModelAdvisor.Drives(drives, @"A:\Ollama\models", 9 * gb, ggufRuntime: true, singleFile: true);
+        Check(choices[0] is { Drive: @"A:\", ViaOllama: true, Enough: true }, "The Ollama drive is offered first and keeps tool support");
+        Check(choices.Single(c => c.Drive == @"F:\") is { ViaOllama: false, Enough: true } other && other.Folder == @"F:\AgentDeck\models", "Another drive takes the model as a plain file in its own folder");
+        Check(choices.Single(c => c.Drive == @"C:\") is { Enough: false, Note: "not enough room" }, "A drive without room for the download is not selectable");
+        Check(ModelAdvisor.Drives(drives, @"A:\Ollama\models", 9 * gb, ggufRuntime: false, singleFile: true).Count(c => c.Enough) == 1, "Without the GGUF runtime only the Ollama drive can take a model");
     }
 
     private static void Routing()

@@ -496,6 +496,7 @@ public partial class MainWindow
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,
                     $"{project.Name}: {status}");
                 if (status == "Completed") AskFinished();
+                if (status is "Completed" or "Failed" && !routineRunning) _ = SuggestModelAsync(needs, prompt);
                 MarkUnread(run.Project, agent);
                 RefreshSidebar();
                 AutoCompact();
