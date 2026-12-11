@@ -17,7 +17,8 @@ public partial class MainWindow
         var limit = settings.SwitchAtPercent;
         var codexOver = limit < 100 && CodexUsedPercent >= limit;
         var claudeOver = limit < 100 && ClaudeUsedPercent >= limit;
-        return settings with { CodexPaused = settings.CodexPaused || codexOver, ClaudePaused = settings.ClaudePaused || claudeOver };
+        // "Use only local models" in this chat counts the cloud providers as paused, so every routing path honors it.
+        return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
     }
 
     internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice).ToArray() };

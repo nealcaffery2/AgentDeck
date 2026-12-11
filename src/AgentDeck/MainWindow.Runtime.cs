@@ -236,6 +236,10 @@ public partial class MainWindow
             return;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
+        var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        var routed = ApplyRoutingIntent(prompt);
+        if (routed.Stop) return;
+        prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
@@ -245,7 +249,7 @@ public partial class MainWindow
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
-        var mode = ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
+        var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
@@ -255,7 +259,7 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var agent = ActiveAgent;
+        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent; // "/delegate codex …" picks the agent for this one run
         var hermesOptions = HermesSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)
@@ -424,7 +428,7 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            if (!silentPrompt) AddEntry(new Entry("You", prompt, draft.ToArray()));
+            if (!silentPrompt) AddEntry(new Entry("You", typed, draft.ToArray()));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);

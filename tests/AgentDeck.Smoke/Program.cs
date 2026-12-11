@@ -39,6 +39,7 @@ static async Task<int> RunAsync(string[] args)
         LocalSkillChecks.Run();
         SmartChecks.Run();
         CapabilityChecks.Run();
+        RoutingIntentChecks.Run();
         await AdaptiveRoutingChecks.RunAsync();
         await GeneralWorkspaceChecks.RunAsync();
         await ComputeChecks.RunAsync();

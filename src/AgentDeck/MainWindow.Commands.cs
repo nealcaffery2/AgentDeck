@@ -25,7 +25,10 @@ public partial class MainWindow
         ("/workers", "Open the shared mesh job queue"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
-        ("/routing", "See why the last message went where it did"),
+        ("/routing", "See why the last message went where it did · /routing auto, /routing local"),
+        ("/delegate", "Give one task to one agent: /delegate codex fix the failing test"),
+        ("/switch", "Change who answers in this chat: /switch claude"),
+        ("/review", "Have another agent check the last answer: /review gemini"),
         ("/model", "Suggest a local model for what you are doing"),
     ];
 
