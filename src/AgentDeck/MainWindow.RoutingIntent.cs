@@ -67,6 +67,22 @@ public partial class MainWindow
                     : "Saved routing preferences (used on Smart routing when that agent can do the task):\n" + string.Join("\n", saved.Select(p => $"· {p.Topic} → {p.Agent}")) +
                       "\nRemove one with /routing forget <topic>.");
             }
+            case RoutingIntent.Policy:
+            {
+                var active = RouteStats.Current.Policy;
+                if (intent.Task == "rollback")
+                {
+                    var previous = SavedPolicy(RoutePolicy.PreviousKey) ?? RoutePolicy.Default;
+                    if (previous.Same(active)) return Done($"Nothing to roll back: the active policy is already {active}.");
+                    store.Save(RoutePolicy.PreviousKey, active);
+                    store.Save(RoutePolicy.StoreKey, previous);
+                    RouteStats.Current.Policy = previous;
+                    return Done($"Rolled back. Routing now uses: {previous}. The learning check at the next start can change it again only if newer results show a better fit; /routing policy rollback swaps back.");
+                }
+                var last = store.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 1).LastOrDefault();
+                return Done($"Learned routing policy: {active}." + (active.Since > DateTimeOffset.MinValue ? $" Promoted {active.Since:MMM d}." : " This is the default; nothing learned has replaced it yet.")
+                    + (last is null ? "" : $"\nLast check ({last.At:MMM d}): {last.Reason}") + "\nSaved preferences and hard limits are separate and never changed by learning.");
+            }
             case RoutingIntent.Forget:
             {
                 var (kept, removed) = RoutingPreferences.Forget(RoutingPrefs(), intent.Task, RoutingChoices());

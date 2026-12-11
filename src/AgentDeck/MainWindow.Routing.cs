@@ -17,10 +17,35 @@ public partial class MainWindow
     {
         try { RouteStats.Current = new(store.Journal<RouteOutcome>("route-outcome", 2000)); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { RouteStats.Current = new([]); }
+        RouteStats.Current.Policy = SavedPolicy(RoutePolicy.StoreKey) ?? RoutePolicy.Default;
+        var (active, history) = (RouteStats.Current.Policy, RouteStats.Current.Items.ToArray());
+        _ = Task.Run(() => PolicyGate.Evaluate(active, history, DateTimeOffset.Now))
+            .ContinueWith(t => { if (t.IsCompletedSuccessfully) Dispatcher.InvokeAsync(() => Judge(active, t.Result)); }, TaskScheduler.Default);
         LocalInference.ExtraFolders = store.Load("model-folders", Array.Empty<string>());
         ComposerStatus.Cursor = Cursors.Hand;
         ComposerStatus.ToolTip = "Click to see why this route was chosen";
         ComposerStatus.MouseLeftButtonUp += (_, _) => ShowRouting();
+    }
+
+    internal RoutePolicy? SavedPolicy(string key)
+    {
+        try { return store.Load<RoutePolicy?>(key, null); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>Records what the gate decided and promotes only a candidate that beat the active policy on held-out results.</summary>
+    private void Judge(RoutePolicy active, PolicyGate.Verdict verdict)
+    {
+        if (!verdict.Promote && verdict.Candidate.Same(active) || !RouteStats.Current.Policy.Same(active)) return; // nothing new, or rolled back meanwhile
+        try
+        {
+            store.Append(RoutePolicy.GateJournal, verdict);
+            if (!verdict.Promote) return;
+            store.Save(RoutePolicy.PreviousKey, active);
+            store.Save(RoutePolicy.StoreKey, verdict.Candidate);
+            RouteStats.Current.Policy = verdict.Candidate;
+        }
+        catch (InvalidOperationException) { } // a busy database leaves the active policy as it was
     }
 
     private void RecordOutcome(string executor, string capability, bool completed, bool verified, FailureKind failure, double seconds, int? tokens)
@@ -122,7 +147,8 @@ public partial class MainWindow
 
         var now = DateTimeOffset.Now;
         var record = new StackPanel();
-        var groups = RouteStats.Current.Items.Where(o => o.At >= now.AddDays(-30)).GroupBy(o => (o.Executor, o.Capability))
+        var days = RouteStats.Current.Policy.Days;
+        var groups = RouteStats.Current.Items.Where(o => o.At >= now.AddDays(-days)).GroupBy(o => (o.Executor, o.Capability))
             .OrderBy(g => g.Key.Capability).ThenByDescending(g => RouteStats.Current.Score(g.Key.Executor, g.Key.Capability, now)).ToArray();
         if (groups.Length == 0) record.Children.Add(Muted("Nothing recorded yet. This fills in as you use AgentDeck."));
         foreach (var group in groups)
@@ -138,8 +164,9 @@ public partial class MainWindow
             row.Children.Add(new TextBlock { Text = $"{group.Key.Executor} · {group.Key.Capability}", TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = group.Key.Executor });
             record.Children.Add(row);
         }
-        Section(body, "Track record on this PC, last 30 days", record,
-            Muted("Routing prefers what has actually worked here. Outages, declined approvals, usage limits and cancelled runs are not held against a model. A model that fails the same kind of task 3 times in a week rests for that kind of task while another can take it."));
+        Section(body, $"Track record on this PC, last {days} days", record,
+            Muted("Routing prefers what has actually worked here. Outages, declined approvals, usage limits and cancelled runs are not held against a model. A model that fails the same kind of task 3 times in a week rests for that kind of task while another can take it."),
+            Muted($"Learned policy: {RouteStats.Current.Policy}. It changes only when a candidate predicts newer results it never saw better than this one; /routing policy shows the last check, /routing policy rollback undoes a change."));
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
     }

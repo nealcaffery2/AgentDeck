@@ -79,15 +79,18 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
 
     public static string Key(Agent agent, LocalModel? model) => model is not null ? model.Id : agent.ToString();
 
+    /// <summary>How the record is read. Changed only by PolicyGate, never by a single result.</summary>
+    public RoutePolicy Policy { get; set; } = RoutePolicy.Default;
+
     public void Add(RouteOutcome outcome)
     {
         items.Add(outcome);
         if (items.Count > 2000) items.RemoveRange(0, items.Count - 2000);
     }
 
-    public (int Completed, int Failed) Count(string executor, string capability, DateTimeOffset now, int days = 30)
+    public (int Completed, int Failed) Count(string executor, string capability, DateTimeOffset now, int? days = null)
     {
-        var recent = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-days)).ToArray();
+        var recent = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-(days ?? Policy.Days))).ToArray();
         return (recent.Count(o => o.Completed), recent.Count(o => !o.Completed && RouteFailure.Blames(o.Failure)));
     }
 
@@ -95,14 +98,82 @@ internal sealed class RouteStats(IEnumerable<RouteOutcome> saved)
     public double Score(string executor, string capability, DateTimeOffset now)
     {
         var (completed, failed) = Count(executor, capability, now);
-        return (completed + 1d) / (completed + failed + 2d);
+        return Score(completed, failed, Policy.Prior);
     }
+
+    /// <summary>The prior is how many results it takes before the score moves far from 0.5.</summary>
+    public static double Score(int completed, int failed, double prior) => (completed + prior / 2) / (completed + failed + prior);
 
     /// <summary>Three failures of ability in a week with no success: rested for this kind of task until the oldest ages out or it succeeds once.</summary>
     public bool Rested(string executor, string capability, DateTimeOffset now)
     {
         var week = items.Where(o => o.Executor == executor && o.Capability == capability && o.At >= now.AddDays(-7)).ToArray();
         return !week.Any(o => o.Completed) && week.Count(o => o.Failure is FailureKind.MissingTool or FailureKind.FalseClaim) >= 3;
+    }
+}
+
+/// <summary>The learned part of routing: how strongly the track record counts (Prior) and how far back it looks (Days).
+/// Kept apart from what the user said (RoutingPreferences) and from the hard limits (CapabilityRouter.Exclusion), which it cannot touch.</summary>
+internal sealed record RoutePolicy(double Prior, int Days, DateTimeOffset Since)
+{
+    public const string StoreKey = "route-policy", PreviousKey = "route-policy-previous", GateJournal = "route-policy-gate";
+    public static readonly RoutePolicy Default = new(2, 30, DateTimeOffset.MinValue);
+    public bool Same(RoutePolicy other) => Prior == other.Prior && Days == other.Days;
+    public override string ToString() => $"track record counts after about {Prior:0} results, looks back {Days} days";
+}
+
+/// <summary>Learning loop with a promotion gate. A candidate policy is fitted on the older three quarters of the record and
+/// judged on the newest quarter it never saw: it replaces the active policy only when it predicts those held-out results
+/// better. Every promotion keeps the previous policy for rollback.</summary>
+internal static class PolicyGate
+{
+    public const int MinHeldOut = 20;
+    public const double Margin = 0.002;
+    private static readonly double[] Priors = [1, 2, 4, 8];
+    private static readonly int[] Windows = [7, 14, 30, 60];
+
+    public sealed record Verdict(bool Promote, RoutePolicy Candidate, double ActiveError, double CandidateError, int HeldOut, string Reason, DateTimeOffset At);
+
+    /// <summary>Mean squared error of the score the policy would have given each picked result from what came before it. Lower is better.</summary>
+    internal static double Error(RoutePolicy policy, RouteOutcome[] scored, Func<int, bool> pick)
+    {
+        var (sum, n) = (0d, 0);
+        foreach (var group in Enumerable.Range(0, scored.Length).GroupBy(i => (scored[i].Executor, scored[i].Capability)))
+        {
+            var index = group.ToArray();
+            for (var k = 0; k < index.Length; k++)
+            {
+                if (!pick(index[k])) continue;
+                var from = scored[index[k]].At.AddDays(-policy.Days);
+                int done = 0, failed = 0;
+                for (var j = k - 1; j >= 0 && scored[index[j]].At >= from; j--) if (scored[index[j]].Completed) done++; else failed++;
+                sum += Math.Pow(RouteStats.Score(done, failed, policy.Prior) - (scored[index[k]].Completed ? 1 : 0), 2);
+                n++;
+            }
+        }
+        return n == 0 ? 0 : sum / n;
+    }
+
+    public static Verdict Evaluate(RoutePolicy active, IEnumerable<RouteOutcome> history, DateTimeOffset now)
+    {
+        // Only results the executor answers for count, the same filter as RouteStats.Count.
+        var scored = history.Where(o => o.Completed || RouteFailure.Blames(o.Failure)).OrderBy(o => o.At).ToArray();
+        var cut = scored.Length * 3 / 4;
+        var held = scored.Length - cut;
+        if (held < MinHeldOut) return new(false, active, 0, 0, held, $"Not enough results to judge a change yet ({held} of {MinHeldOut} held-out results).", now);
+        var candidate = (from prior in Priors from days in Windows select new RoutePolicy(prior, days, now)).OrderBy(p => Error(p, scored, i => i < cut)).First();
+        return Decide(active, candidate, scored, cut, now);
+    }
+
+    /// <summary>The gate itself: a candidate replaces the active policy only if it is clearly better on the held-out results (index cut onward).</summary>
+    internal static Verdict Decide(RoutePolicy active, RoutePolicy candidate, RouteOutcome[] scored, int cut, DateTimeOffset now)
+    {
+        var held = scored.Length - cut;
+        var (was, could) = (Error(active, scored, i => i >= cut), Error(candidate, scored, i => i >= cut));
+        if (candidate.Same(active)) return new(false, active, was, could, held, "The active policy already fits best.", now);
+        return could < was - Margin
+            ? new(true, candidate, was, could, held, $"Promoted: held-out error {was:0.000} to {could:0.000} over {held} results.", now)
+            : new(false, candidate, was, could, held, $"Rejected: candidate held-out error {could:0.000} is not better than the active {was:0.000} over {held} results.", now);
     }
 }
 

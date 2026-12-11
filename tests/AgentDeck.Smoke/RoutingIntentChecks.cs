@@ -4,7 +4,7 @@ using AgentDeck;
 // Routing the user asks for in chat, parsed before any model runs (spec: deterministic overrides, quoted text is data).
 internal static class RoutingIntentChecks
 {
-    private static string SourceFile(string name)
+    internal static string SourceFile(string name)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
             if (File.Exists(Path.Combine(dir.FullName, "src", "AgentDeck", name))) return Path.Combine(dir.FullName, "src", "AgentDeck", name);

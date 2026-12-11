@@ -11,7 +11,7 @@ namespace AgentDeck;
 internal sealed record RoutingIntent(string Action, string? Target, string Task, string? Asked = null)
 {
     public const string Delegate = "delegate", Switch = "switch", Review = "review", LocalOnly = "local-only", Auto = "auto", Explain = "explain",
-        Remember = "remember", Forget = "forget", Preferences = "preferences";
+        Remember = "remember", Forget = "forget", Preferences = "preferences", Policy = "policy";
 
     private static readonly Regex SlashCommand = new(@"^/(delegate|switch|review|routing)\b\s*(.*)$", RegexOptions.IgnoreCase | RegexOptions.Singleline);
     private static readonly Regex SwitchTo = new(@"^(?:please\s+)?(?:switch|change|move)\s+(?:over\s+)?to\s+(.+?)(?:\s+for\s+(?:the\s+rest\s+of\s+)?(?:this|the)\s+(?:chat|conversation|session))?[.!]?$", RegexOptions.IgnoreCase);
@@ -45,6 +45,8 @@ internal sealed record RoutingIntent(string Action, string? Target, string Task,
                     "local" or "local-only" or "local only" => new(LocalOnly, null, ""),
                     "why" or "explain" => new(Explain, null, ""),
                     "prefs" or "preferences" => new(Preferences, null, ""),
+                    "policy" => new(Policy, null, ""),
+                    "policy rollback" or "policy undo" => new(Policy, null, "rollback"),
                     _ => null, // bare /routing keeps opening the inspector
                 };
             }
