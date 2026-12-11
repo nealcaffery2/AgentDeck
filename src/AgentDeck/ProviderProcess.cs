@@ -28,6 +28,8 @@ internal sealed class ProviderProcess : IDisposable
                 (withoutConnectorSecrets && key.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase)))
                 start.Environment.Remove(key);
         }
+        // The delegation chain survives the scrub above and names the agent being started, so its own delegate_task calls cannot loop back.
+        DelegationChain.Current.Stamp(start.Environment, Path.GetFileNameWithoutExtension(command).ToLowerInvariant());
         if (command == "claude")
         {
             start.Environment["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1";

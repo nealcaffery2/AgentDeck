@@ -36,6 +36,34 @@ var tools = new JsonArray
     },
     new JsonObject
     {
+        ["name"] = "list_agents",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
+        ["description"] = "List the agents AgentDeck can hand a job to (local models and installed CLI agents such as Codex, Claude Code, " +
+            "Gemini CLI, Grok Build), whether each is available right now and why not, and what it can do through delegation.",
+        ["inputSchema"] = JsonNode.Parse("""{"type":"object","properties":{}}""")
+    },
+    new JsonObject
+    {
+        ["name"] = "delegate_task",
+        ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
+        ["description"] = "Hand a self-contained job to another agent through AgentDeck: a local model, or an installed CLI agent " +
+            "(codex, claude, gemini, grok) running read-only with no shell or file writes. Use it for work another agent does better, " +
+            "or for an independent review (say \"review\" and give the criteria in task). AgentDeck enforces the user's settings: " +
+            "paused providers, local-only chains, a depth limit of 3 and no delegating back to an agent already on the job. " +
+            "Results are unverified; check them before relying on them.",
+        ["inputSchema"] = JsonNode.Parse("""
+            {"type":"object","properties":{
+              "task":{"type":"string","description":"Complete instructions, context and expected output. The agent sees nothing else."},
+              "target":{"type":"string","description":"local (default), a local model name, codex, claude, gemini or grok."},
+              "caller":{"type":"string","description":"Your own agent id (codex, claude, gemini, grok), so the job is never handed back to you."},
+              "local_only":{"type":"boolean","description":"Keep this job and anything it delegates on local models."},
+              "project_root":{"type":"string","description":"Absolute project directory. Required when files are given; CLI agents read it."},
+              "files":{"type":"array","items":{"type":"string"},"description":"Absolute paths of text files under project_root (each under 20 KB)."}},
+             "required":["task"]}
+            """)
+    },
+    new JsonObject
+    {
         ["name"] = "list_local_models",
         ["annotations"] = JsonNode.Parse("""{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false}"""),
         ["description"] = "List installed local Ollama models and their reported capabilities (completion, vision, tools, thinking).",
@@ -111,13 +139,24 @@ async Task<JsonObject> CallAsync(JsonNode? call)
             var installed = await OllamaClient.DiscoverAsync(timeout.Token);
             return Text(installed.Length == 0 ? "No local models are available. Start Ollama." : string.Join("\n", installed.Select(m => m.ToString())));
         }
-        if (name != "delegate_local")
+        if (name == "list_agents")
+        {
+            LocalModel[] local;
+            try { local = await OllamaClient.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
+            var settings = Settings();
+            var chain = DelegationChain.Current;
+            var lines = McpAgents.Describe(settings, local, chain);
+            return Text(string.Join("\n", lines) + $"\n\nDelegation depth {chain.Depth} of {DelegationChain.MaxDepth}" +
+                (chain.Visited.Length > 0 ? $"; already on this job: {string.Join(" > ", chain.Visited)}" : "") + (chain.LocalOnly ? "; local models only" : "") + ".");
+        }
+        if (name is not ("delegate_local" or "delegate_task"))
             return Text($"Unknown tool '{name}'.", true);
 
         var task = args["task"]?.GetValue<string>() ?? "";
         if (string.IsNullOrWhiteSpace(task) || task.Length > 12000)
             return Text("task is required and must be under 12,000 characters.", true);
-        var wanted = args["model"]?.GetValue<string>() ?? "qwen3.5:9b";
+        var target = name == "delegate_local" ? "local" : (args["target"]?.GetValue<string>() ?? "local").Trim();
+        var wanted = name == "delegate_local" ? args["model"]?.GetValue<string>() ?? "qwen3.5:9b" : null;
         var prompt = new StringBuilder(task);
         var files = args["files"] as JsonArray ?? [];
         if (files.Count > 0)
@@ -133,6 +172,31 @@ async Task<JsonObject> CallAsync(JsonNode? call)
         }
         if (prompt.Length > 40000) throw new InvalidOperationException("Task plus files exceed 40,000 characters. Split the job.");
 
+        if (name == "delegate_task")
+        {
+            var chain = DelegationChain.Current;
+            if (args["caller"]?.GetValue<string>() is { } caller && DelegationChain.CliAgents.Contains(caller.Trim().ToLowerInvariant()))
+                chain = chain with { Visited = chain.Visited.Append(caller.Trim().ToLowerInvariant()).Distinct().ToArray() };
+            LocalModel[] local;
+            try { local = await OllamaClient.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { local = []; }
+            var pick = McpAgents.Resolve(target, Settings(), local, chain, ToolPath.Find);
+            if (pick.Refusal is { } refusal) return Text(refusal, true);
+            if (pick.Model is { } chosen) wanted = chosen.Name; // local models take the same text-only path as delegate_local: no tools
+            else
+            {
+                var root = args["project_root"]?.GetValue<string>();
+                var workspace = root is not null && Directory.Exists(root) ? Path.GetFullPath(root) : Path.GetTempPath();
+                // The child sees a deeper chain: its own delegate_task calls are checked against it, and it cannot undo local-only.
+                using (chain.Child(pick.Id, args["local_only"]?.GetValue<bool>() == true).Apply())
+                {
+                    var delegated = await Coordinator.ExecuteAsync(pick.Agent, null, "MCP delegation", TextSafety.Clean(prompt.ToString()), [], null, workspace,
+                        _ => { }, Journal, timeout.Token);
+                    return Text($"{delegated.Text}\n\n[{pick.Label} via AgentDeck, read-only · {delegated.InputTokens}/{delegated.OutputTokens} tokens · depth {chain.Depth + 1} of {DelegationChain.MaxDepth} · unverified, review before use]");
+                }
+            }
+        }
+
+        wanted ??= "qwen3.5:9b";
         var models = await OllamaClient.DiscoverAsync(timeout.Token);
         var model = models.FirstOrDefault(m => m.Name == wanted && m.Completion)
             ?? throw new InvalidOperationException($"Local model '{wanted}' is not installed or cannot complete text. Call list_local_models.");
@@ -144,6 +208,23 @@ async Task<JsonObject> CallAsync(JsonNode? call)
     catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or HttpRequestException or OperationCanceledException)
     {
         return Text(TextSafety.Clean(ex is OperationCanceledException ? "The local model timed out." : ex.Message), true);
+    }
+}
+
+// The user's saved settings, read-only: delegation obeys paused providers and the Claude credits gate exactly as the desktop does.
+static Settings Settings()
+{
+    try
+    {
+        var db = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "agentdeck.db");
+        if (!File.Exists(db)) return new Settings();
+        using var store = new DeckStore(db);
+        return store.Load("settings", new Settings());
+    }
+    catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException)
+    {
+        Console.Error.WriteLine($"settings unreadable, using defaults: {TextSafety.Clean(ex.Message)}");
+        return new Settings();
     }
 }
 

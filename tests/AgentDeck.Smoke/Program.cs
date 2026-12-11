@@ -30,7 +30,7 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--audit") is var a and >= 0) { Exception? fail = null; var t = new Thread(() => { try { RenderAudit.Run(args[a + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
-        if (args.Contains("--intent")) { RoutingIntentChecks.Run(); return 0; }
+        if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
         WorkspaceUiChecks.Run(args.Contains("--browser-local"));
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();
@@ -41,6 +41,7 @@ static async Task<int> RunAsync(string[] args)
         SmartChecks.Run();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
+        await DelegationChecks.RunAsync();
         await AdaptiveRoutingChecks.RunAsync();
         await GeneralWorkspaceChecks.RunAsync();
         await ComputeChecks.RunAsync();
