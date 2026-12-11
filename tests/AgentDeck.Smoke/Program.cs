@@ -214,7 +214,7 @@ static async Task<int> RunAsync(string[] args)
             Console.WriteLine($"{models.Length} local models with metadata; {models.Count(m => m.Vision)} advertise vision.");
         if (runLocal)
         {
-            var model = models.First(m => m.Name == "qwen3.5:9b");
+            var model = models.FirstOrDefault(m => m.Name == "qwen3.5:9b") ?? models.First(m => m.Completion);
             var result = await OllamaClient.RunAsync(model, "Reply with only the word MINT.", [], _ => { }, ct);
             Require(result.Text.Trim().Trim('.') == "MINT", $"Actual Ollama response ({result.InputTokens}/{result.OutputTokens} input/output tokens)");
         }
