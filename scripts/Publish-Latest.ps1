@@ -13,7 +13,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'git fetch failed.' }
   git -C $root checkout -q --detach -f FETCH_HEAD
   # Same count AgentDeck.csproj uses for its version.
-  $version = "0.7.$(git -C $root rev-list --count --first-parent d9b5cc9..HEAD)"
+  $version = "0.7.$(git -C $root rev-list --count d9b5cc9..HEAD)"
   $tag = "v$version"
   $published = gh release list -R $repo -L 100 --json tagName -q '.[].tagName'
   if ($LASTEXITCODE -ne 0) { throw 'gh release list failed.' }

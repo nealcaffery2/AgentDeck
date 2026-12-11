@@ -29,9 +29,9 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
     <PackageReference Include="System.Speech" Version="8.0.0" />
   </ItemGroup>
-  <!-- Each commit on main is the next version: v0.7.1, v0.7.2, ... counted from d9b5cc9 (v0.7.0). Without git it stays 0.7.0. -->
+  <!-- Version 0.7.N, N = every commit since d9b5cc9 (v0.7.0). Not first-parent: a "merge main into branch" pushed to main reroutes that line and the number would drop. Without git it stays 0.7.0. -->
   <Target Name="VersionFromMain" BeforeTargets="GetAssemblyVersion;GenerateAssemblyInfo">
-    <Exec Command="git rev-list --count --first-parent d9b5cc9..HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" WorkingDirectory="$(MSBuildProjectDirectory)">
+    <Exec Command="git rev-list --count d9b5cc9..HEAD" ConsoleToMSBuild="true" IgnoreExitCode="true" StandardOutputImportance="low" StandardErrorImportance="low" WorkingDirectory="$(MSBuildProjectDirectory)">
       <Output TaskParameter="ConsoleOutput" PropertyName="MainCount"/>
       <Output TaskParameter="ExitCode" PropertyName="MainCountExit"/>
     </Exec>
