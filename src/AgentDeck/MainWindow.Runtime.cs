@@ -368,6 +368,7 @@ public partial class MainWindow
                 string? answer = null;
                 try
                 {
+                    context = ChatContext(context, route.Agent, prompt);
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Final && e.Output is not null) answer = e.Output; }, RecordAssignment, cancellation.Token);
                     // A cloud provider that declines hands the same request to a local model, which follows only its own rules.
                     if (route.Agent != Agent.Ollama && settings.Mode != "Manual assignment" && Coordinator.LooksLikeRefusal(answer) && RefusalFallback() is { } open)
@@ -375,6 +376,7 @@ public partial class MainWindow
                         routeLine = $"{route.Agent} declined · answering with {open.Label}";
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
                         route = (Agent.Ollama, open);
+                        context = ChatContext(context, route.Agent, prompt);
                         await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token);
                     }
                 }
@@ -661,6 +663,12 @@ public partial class MainWindow
     internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
     internal const string DeckToolsHint = "AgentDeck supplies task-specific tools through MCP server agentdeck. Use the supplied browser, project file, terminal, generation and routine tools when available. The right panel shows their actual activity. Use routine_create to save schedules; describing a schedule does not create it. Never claim a tool action without its successful result. Skills describe workflows but do not grant missing tools.";
     internal const string TasksFormat = "For work with three or more steps, include a checklist block and keep it current:\n```tasks\n[{\"text\": \"Short imperative step\", \"status\": \"done\"}, {\"text\": \"...\", \"status\": \"active\"}, {\"text\": \"...\", \"status\": \"pending\"}]\n```";
+
+    // A small local model treats the checklist and admin-command formats as orders: "hello" came back as a task list plus an
+    // administrator command for a made-up folder. Short chat messages to a local model go without them.
+    // ponytail: length cutoff, not intent detection; a short request that truly needs an admin command still gets a plain answer.
+    internal static string ChatContext(string context, Agent agent, string prompt) => agent != Agent.Ollama || prompt.Trim().Length > 120 ? context
+        : context.Replace(AdminFormat + Environment.NewLine, "").Replace(TasksFormat + Environment.NewLine, "");
 
     private bool freshContext;
 

@@ -68,6 +68,10 @@ internal static class BrowserControlChecks
         Require(Coordinator.LooksLikeRefusal("I’m sorry, but I can’t help with that.") && Coordinator.LooksLikeRefusal("I cannot assist with this request.")
             && !Coordinator.LooksLikeRefusal("Here is the plan. I can't help noticing the tests are slow.") && !Coordinator.LooksLikeRefusal("Sorry for the delay, here is the summary."),
             "A short opening refusal is recognised, and ordinary answers are not");
+        var hinted = "x" + Environment.NewLine + MainWindow.AdminFormat + Environment.NewLine + MainWindow.TasksFormat + Environment.NewLine + "y";
+        Require(!MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("powershell-admin") && !MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("```tasks")
+            && MainWindow.ChatContext(hinted, Agent.Codex, "hello") == hinted && MainWindow.ChatContext(hinted, Agent.Ollama, new string('a', 200)) == hinted,
+            "A short chat message to a local model goes without the checklist and admin-command formats");
         var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
         var savedPath = Environment.GetEnvironmentVariable("PATH");
         try

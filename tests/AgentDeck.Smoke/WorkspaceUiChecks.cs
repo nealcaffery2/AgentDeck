@@ -244,6 +244,13 @@ internal static class WorkspaceUiChecks
         var sample = "Review the strongest real estate videos for investors and wholesalers. Compare the opening hook, the questions viewers ask, and the evidence behind each claim. Build a useful shortlist with clear sources and a concrete angle for the next video.";
         var human = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", sample, [])])!;
         var answer = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("Ollama", sample + "\n\n" + sample, [])])!;
+        foreach (var word in new[] { "hello", "please?", "ok", "Why is this not working" })
+        {
+            var shortBox = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", word, [])])!;
+            Layout(1320);
+            var shown = shortBox.Tag is RichTextBox { Visibility: Visibility.Visible } richBox ? (FrameworkElement)richBox : shortBox;
+            Require(shown.ActualHeight > 0 && shown.ActualHeight < MainWindow.ChatSize * 2.4, $"A short message stays on one line (\"{word}\", {shown.ActualWidth:0}x{shown.ActualHeight:0})");
+        }
         var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
         double smallBubble = 0, smallScale = 0;
         foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })

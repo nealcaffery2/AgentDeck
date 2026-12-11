@@ -910,11 +910,10 @@ public partial class MainWindow : Window
         if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph)) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
         var plain = new System.Windows.Documents.TextRange(rich.Document.ContentStart, rich.Document.ContentEnd).Text.Trim();
         if (plain.Length == 0) return;
-        var text = new FormattedText(plain, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(rich.FontFamily, rich.FontStyle, FontWeights.SemiBold, rich.FontStretch), rich.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
+        var text = Measured(plain, rich, FontWeights.SemiBold);
         rich.Document.PageWidth = double.NaN;
         rich.Document.PagePadding = new Thickness(0);
-        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
+        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 12);
         rich.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
@@ -922,11 +921,15 @@ public partial class MainWindow : Window
     private void Hug(TextBox content)
     {
         if (content.Text.Length == 0) return;
-        var text = new FormattedText(content.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(content.FontFamily, content.FontStyle, content.FontWeight, content.FontStretch), content.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
-        content.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
+        content.Width = Math.Min(BubbleText, Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12);
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
+
+    // Measures the way the screen draws: the app uses Display text formatting, whose pixel-snapped glyphs are wider than the default
+    // Ideal mode, so an Ideal measurement came up short and "hello" wrapped as "hell" + "o".
+    private FormattedText Measured(string text, Control box, FontWeight weight) => new(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+        new Typeface(box.FontFamily, box.FontStyle, weight, box.FontStretch), box.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(box),
+        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = BubbleText };
 
     internal const double ChatSize = 13;   // one size and one font for every message
     private double bubbleMax = 520;
