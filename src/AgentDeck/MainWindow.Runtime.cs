@@ -155,8 +155,32 @@ public partial class MainWindow
 
     private async void Submit(object sender, RoutedEventArgs e) => await SubmitAsync();
 
+    // Codex, Claude Code and Grok all take a message while the agent works: it waits and sends when the current step ends.
+    private readonly List<string> queuedMessages = [];
+    private async void DrainQueuedMessages()
+    {
+        while (queuedMessages.Count > 0)
+        {
+            while (activeRun is not null || preparing || handingBack) await Task.Delay(300);
+            if (queuedMessages.Count == 0) break;
+            var text = queuedMessages[0]; queuedMessages.RemoveAt(0);
+            var typed = Prompt.Text;
+            Prompt.Text = text;
+            await SubmitAsync();
+            Prompt.Text = typed;
+        }
+    }
+
     private async Task SubmitAsync()
     {
+        if ((preparing || activeRun is not null) && !silentPrompt && Prompt.Text.Trim() is { Length: > 0 } waiting && !waiting.StartsWith('/'))
+        {
+            queuedMessages.Add(TextSafety.Clean(waiting));
+            Prompt.Clear();
+            ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when the agent finishes this step." : $"{queuedMessages.Count} messages queued. They send in order when the agent finishes.";
+            if (queuedMessages.Count == 1) DrainQueuedMessages();
+            return;
+        }
         if (preparing || activeRun is not null) return;
         preparing = true;
         RunButton.IsEnabled = ProjectsList.IsEnabled = false;
@@ -844,6 +868,8 @@ public partial class MainWindow
 
     private void SetBusy(bool busy)
     {
+        SidebarState.Running = busy ? project?.Id : null;
+        if (ProjectsList.ItemsSource is { } items) System.Windows.Data.CollectionViewSource.GetDefaultView(items).Refresh();
         ProjectsList.IsEnabled = !busy;
         RunButton.IsEnabled = !busy;
         CancelButton.IsEnabled = busy;

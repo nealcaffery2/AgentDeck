@@ -86,6 +86,21 @@ internal static class FeatureChecks
         var back = (string)typeof(MainWindow).GetMethod("ProjectContext", Flags)!.Invoke(window, null)!;
         Check(back.Contains("Pricing page done at /pricing"), "The project's main chat sees what its sessions did");
         Capture(window, "project-sessions");
+        list.SelectedItem = projects.Single(p => p.Id == session.Id);
+        window.ForkChat();
+        var fork = projects.Single(p => p.Name.EndsWith("(fork)"));
+        Check(fork.Parent == "site" && store.Load<List<Entry>>($"entries:{fork.Id}", []).Any(e => e.Text == "Pricing page done at /pricing") && (list.SelectedItem as Project)?.Id == fork.Id,
+            "/fork copies the conversation into a new session in the same project and opens it");
+        // A message sent while the agent works is queued, not dropped.
+        var prompt = (TextBox)window.FindName("Prompt");
+        typeof(MainWindow).GetField("activeRun", Flags)!.SetValue(window, new CancellationTokenSource());
+        prompt.Text = "also add a FAQ";
+        ((Task)typeof(MainWindow).GetMethod("SubmitAsync", Flags)!.Invoke(window, null)!).GetAwaiter().GetResult();
+        var queued = (List<string>)typeof(MainWindow).GetField("queuedMessages", Flags)!.GetValue(window)!;
+        Check(queued.SequenceEqual(["also add a FAQ"]) && prompt.Text.Length == 0 && ((TextBlock)window.FindName("ComposerStatus")).Text.StartsWith("Queued"),
+            "Enter while the agent works queues the message instead of dropping it");
+        queued.Clear();
+        typeof(MainWindow).GetField("activeRun", Flags)!.SetValue(window, null);
         SidebarState.Collapsed.Add("site");
         window.RefreshSidebar();
         Check(!System.Windows.Data.CollectionViewSource.GetDefaultView(list.ItemsSource).Cast<Project>().Any(p => p.Id == session.Id), "Collapsing a project folder hides its sessions");
