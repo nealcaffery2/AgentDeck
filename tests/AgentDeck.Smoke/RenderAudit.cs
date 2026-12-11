@@ -35,6 +35,9 @@ internal static class RenderAudit
         // Tour step 6: the second brain, with open, attach and profile buttons, on the tour's dark sky.
         var brain = (FrameworkElement)typeof(MainWindow).GetMethod("SecondBrainChoice", Flags)!.Invoke(window, null)!;
         Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = brain }, 760, 140, Path.Combine(output, "tour-second-brain.png"));
+        // Tour step 2: engines, with Gemini and Grok set-up rows.
+        var engines = (FrameworkElement)typeof(MainWindow).GetMethod("PreflightList", Flags)!.Invoke(window, null)!;
+        Snap(new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0D, 0x22)), Padding = new Thickness(48, 0, 48, 24), Child = engines }, 760, 260, Path.Combine(output, "tour-engines.png"));
         // Chat bubbles follow the theme: one shot per theme family, no custom colors set.
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("You", "Check the comps on 123 Main St", [])]);
         typeof(MainWindow).GetMethod("AddEntry", Flags)?.Invoke(window, [new Entry("Hermes", "Hello. **How can I assist** you today?", [])]);

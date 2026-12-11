@@ -84,6 +84,10 @@ internal static class CapabilityChecks
             Environment.SetEnvironmentVariable("PATH", shims + Path.PathSeparator + path);
             var echoed = CliAgent.Gemini.RunAsync(shims, "Compare a < b > c & d | e", _ => { }, CancellationToken.None).GetAwaiter().GetResult();
             Check(echoed.Text == "Compare a < b > c & d | e", "A .cmd-installed CLI receives the prompt on stdin with shell characters intact");
+            Check(CliAgent.Gemini.SetupScript.Contains("npm install -g @google/gemini-cli") && CliAgent.Gemini.SetupScript.TrimEnd().EndsWith("gemini")
+                    && CliAgent.Grok.SetupScript.Contains("https://x.ai/cli/unified/install.ps1") && CliAgent.Grok.SetupScript.TrimEnd().EndsWith("grok login")
+                    && !CliAgent.Gemini.SetupScript.Contains("API_KEY") && !CliAgent.Grok.SetupScript.Contains("API_KEY"),
+                "Tour set-up installs Gemini CLI and Grok Build only when missing and signs in through their own login, no API key");
         }
         finally { Environment.SetEnvironmentVariable("PATH", path); Directory.Delete(shims, true); }
         var manual = settings with { Mode = "Manual assignment", ManualAgent = Agent.Ollama, LocalModel = "worker" };
