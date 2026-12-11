@@ -51,7 +51,11 @@ public partial class MainWindow
 
     private void RefreshChips()
     {
-        AgentChip.Content = Chip(AgentPick.SelectedItem as string ?? "Smart routing");
+        var pick = AgentPick.SelectedItem as string ?? SmartRouting;
+        var plain = pick == SmartRouting || agentProfiles.Any(a => a.Name == pick);
+        AgentChip.Content = Chip(plain ? pick : ProviderOfChoice(pick));
+        ModelChip.Visibility = plain ? Visibility.Collapsed : Visibility.Visible;
+        if (!plain) ModelChip.Content = Chip(ModelOptions(ProviderOfChoice(pick)).FirstOrDefault(o => o.Choice == pick)?.Label ?? pick.Split(" · ")[^1]);
         ModeChip.Content = Chip(RunMode.SelectedItem as string ?? "Ask");
         FolderChip.Content = Chip(project?.Root is { } root ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)).Length > 0 ? System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(root)) : root : "No folder");
     }
@@ -77,7 +81,6 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    private void PickAgent(object sender, RoutedEventArgs e) => ChipMenu(AgentChip, AgentPick);
     private void PickMode(object sender, RoutedEventArgs e) => ChipMenu(ModeChip, RunMode);
 
     private void MoreOptions(object sender, RoutedEventArgs e)

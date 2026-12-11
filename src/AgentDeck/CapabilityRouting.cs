@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
-internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false)
+internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false)
 {
     public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
@@ -16,6 +16,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
         var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
         var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+            || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
         var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
@@ -38,9 +39,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github, communications, download);
+            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text));
     }
-    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
@@ -72,6 +73,8 @@ internal static class CapabilityRouter
     internal static string? Exclusion(LocalModel m, Settings settings, TaskNeeds needs) =>
         settings.LocalPaused ? "local models are paused"
         : settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true ? "turned off in Settings"
+        : needs.Explicit && !ModelCatalog.Uncensored(m.Name) ? "filtered model; explicit requests go to an uncensored one"
+        : needs.Pdf ? "long PDFs go to Codex, which opens the extracted text itself"
         : !m.Completion ? "cannot chat"
         : needs.Connector ? "connected apps need Codex or Claude"
         : needs.Vision && !m.Vision ? "cannot read images"
@@ -83,8 +86,9 @@ internal static class CapabilityRouter
     /// <summary>Every executor and why it was left out, for the routing inspector.</summary>
     internal static IEnumerable<(string Name, string? Excluded)> Consider(Settings settings, Roster roster, TaskNeeds needs, DateTimeOffset now)
     {
-        yield return ("Codex", !roster.Codex ? "not signed in or not available" : settings.CodexPaused ? "paused in Settings" : null);
-        yield return ("Claude", !roster.Claude ? "not signed in or not available" : settings.ClaudePaused ? "paused in Settings" : needs.Vision ? "this adapter takes text only" : null);
+        yield return ("Codex", !roster.Codex ? "not signed in or not available" : settings.CodexPaused ? "paused in Settings" : needs.Explicit ? "filtered model" : null);
+        yield return ("Claude", !roster.Claude ? "not signed in or not available" : settings.ClaudePaused ? "paused in Settings" : needs.Vision ? "this adapter takes text only"
+            : needs.Explicit ? "filtered model" : needs.Pdf ? "no file tools to open the PDF text" : null);
         foreach (var m in roster.Models)
             yield return (m.Label, Exclusion(m, settings, needs) ?? (RouteStats.Current.Rested(m.Id, needs.Primary, now) ? "rested: failed this kind of task 3 times this week" : null));
     }
@@ -101,7 +105,14 @@ internal static class CapabilityRouter
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters is 0 or >= 7).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0) capable = qualified;
-        var candidate = capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
+        if (needs.Explicit)
+            return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")
+                : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");
+        if (needs.Pdf)
+            return roster.Codex && !settings.CodexPaused ? new(Agent.Codex, null, needs.Describe() + "; Codex opens the extracted PDF text")
+                : throw new InvalidOperationException("Long PDFs need Codex, which opens the extracted text file. Turn Codex on in Settings, or attach a shorter PDF.");
+        // Hard tasks take the smartest eligible model; everything else the cheapest that works.
+        var candidate = needs.Tier == Tier.Heavy ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
             + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)

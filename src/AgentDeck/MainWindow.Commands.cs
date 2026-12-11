@@ -38,10 +38,14 @@ public partial class MainWindow
     {
         var token = CurrentToken();
         var items = token.StartsWith('/') && Prompt.Text.TrimStart().StartsWith(token)
-            ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true)).ToList()
+            ? Commands.Where(c => c.Name.StartsWith(token, StringComparison.OrdinalIgnoreCase)).Select(c => (Key: c.Name, Title: c.Name, Detail: c.What, Glyph: "/", On: true))
+                .Concat(AttachableSkills().Where(s => s.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(12)
+                    .Select(s => (Key: "skill:" + s.Path, Title: s.Name, Detail: "Skill · " + (s.Description.Length > 70 ? s.Description[..70] + "…" : s.Description), Glyph: "S", On: true))).ToList()
             : token.StartsWith('@')
                 ? Connectors.All.Where(c => c.Name.StartsWith(token[1..], StringComparison.OrdinalIgnoreCase))
-                    .Select(c => (Key: "@" + c.Name, Title: c.Name, Detail: Connectors.Active.Any(a => a.Id == c.Id) ? "Connected" : "Not connected yet", Glyph: c.Name[..1], On: Connectors.Active.Any(a => a.Id == c.Id))).ToList()
+                    .Select(c => (Key: "@" + c.Name, Title: c.Name, Detail: Connectors.Active.Any(a => a.Id == c.Id) ? "Connected" : "Not connected yet", Glyph: c.Name[..1], On: Connectors.Active.Any(a => a.Id == c.Id)))
+                    .Concat(projects.Where(p => p.Id != project?.Id && !p.Archived && p.Name.Contains(token[1..], StringComparison.OrdinalIgnoreCase)).Take(10)
+                        .Select(p => (Key: "@" + p.Name, Title: p.Name, Detail: (p.Parent is null ? "Project" : "Session") + " · its latest messages go with yours", Glyph: "#", On: true))).ToList()
                 : [];
         if (items.Count == 0) { CloseSuggest(); return; }
         var list = new StackPanel();
@@ -84,6 +88,17 @@ public partial class MainWindow
     {
         var token = CurrentToken();
         var caret = Prompt.CaretIndex;
+        if (key.StartsWith("skill:") && AttachableSkills().FirstOrDefault(s => s.Path == key[6..]) is { } skill)
+        {
+            // "/" + skill attaches it to this message, like the Skills picker.
+            selectedSkills = [.. selectedSkills.Where(s => s.Path != skill.Path), skill];
+            RefreshSkillsLabel();
+            Prompt.Text = Prompt.Text[..(caret - token.Length)] + Prompt.Text[caret..];
+            Prompt.CaretIndex = caret - token.Length;
+            CloseSuggest();
+            Prompt.Focus();
+            return;
+        }
         Prompt.Text = Prompt.Text[..(caret - token.Length)] + key + " " + Prompt.Text[caret..];
         Prompt.CaretIndex = caret - token.Length + key.Length + 1;
         CloseSuggest();

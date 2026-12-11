@@ -1,0 +1,56 @@
+using System.Text.RegularExpressions;
+
+namespace AgentDeck;
+
+/// <summary>One pickable model: its provider, the routing choice it maps to, what it can do, and why it is greyed out (null when usable).</summary>
+internal sealed record ModelOption(string Provider, string Choice, string Label, string[] Tags, int Score, string? Unavailable);
+
+// The composer's LLM and model pickers, and the capability facts smart routing uses (Venice-style tags).
+// ponytail: scores are a hand-kept rough index (cloud table, local by parameter count), not live benchmark data.
+internal static partial class ModelCatalog
+{
+    internal static readonly string[] Providers = ["ChatGPT", "Claude", "Grok", "Qwen", "DeepSeek"];
+
+    // Current Claude Code model IDs. Which ones a plan can use is decided by Anthropic; a refusal shows in the chat.
+    internal static readonly (string Id, string Label, int Score)[] Claude =
+        [("claude-fable-5-2", "Fable 5.2", 96), ("claude-opus-5-5", "Opus 5.5", 93), ("claude-sonnet-5-5", "Sonnet 5.5", 88), ("claude-haiku-5-5", "Haiku 5.5", 74)];
+
+    // Shown greyed out with the pull command when not installed.
+    internal static readonly (string Provider, string Name)[] Suggested =
+        [("Qwen", "qwen3:8b"), ("Qwen", "qwen3:32b"), ("Qwen", "qwen3-coder:30b"), ("DeepSeek", "deepseek-r1:8b"), ("DeepSeek", "deepseek-r1:32b"),
+         ("Qwen", "huihui_ai/qwen3-abliterated:8b"), ("Llama", "dolphin3:8b")];
+
+    internal static string ProviderOf(string modelName)
+    {
+        var n = modelName.ToLowerInvariant();
+        return n.Contains("qwen") || n.Contains("qwq") ? "Qwen" : n.Contains("deepseek") ? "DeepSeek" : n.Contains("grok") ? "Grok"
+            : n.Contains("llama") || n.Contains("dolphin") ? "Llama" : n.Contains("gemma") ? "Gemma" : Regex.IsMatch(n, "mistral|mixtral|devstral|magistral") ? "Mistral"
+            : n.Contains("phi") ? "Phi" : n.Contains("gpt-oss") ? "GPT-OSS" : n.Contains("hermes") ? "Nous Hermes" : "Other local";
+    }
+
+    internal static bool Uncensored(string modelName) => UncensoredName().IsMatch(modelName);
+
+    /// <summary>Rough intelligence index 0-100. Local: by parameter count (8B about 50, 32B about 70, 70B about 81).</summary>
+    internal static int Score(LocalModel m) => Uncensored(m.Name) && m.Parameters == 0 ? 50
+        : m.Parameters > 0 ? (int)Math.Clamp(20 + 10 * Math.Log2(m.Parameters), 10, 90) : 55;
+
+    internal static int CodexScore(string model) => Regex.IsMatch(model, "mini|nano", RegexOptions.IgnoreCase) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
+
+    internal static string[] LocalTags(LocalModel m) => new[]
+    {
+        m.Vision ? "Vision" : null, m.Capabilities.Contains("tools") ? "Tools" : null, m.Capabilities.Contains("tools") ? "Browse" : null,
+        m.Capabilities.Contains("thinking") ? "Reasoning" : null, Uncensored(m.Name) ? "Uncensored" : null,
+        m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null,
+    }.OfType<string>().ToArray();
+
+    [GeneratedRegex("uncensored|abliterat|dolphin|venice|nsfw|lexi|tiger-gemma|wizard-vicuna", RegexOptions.IgnoreCase)]
+    private static partial Regex UncensoredName();
+
+    // Adult requests go to an uncensored model instead of being refused by a filtered one.
+    [GeneratedRegex(@"\b(porn\w*|nsfw|xxx|nude|nudes|naked|hentai|onlyfans|erotic\w*|explicit (?:sex|content|scene|story|image)|sex (?:scene|story|tape|video)|smut|fetish|stripper|camgirl|pornhub|xvideos|xhamster|rule ?34)\b", RegexOptions.IgnoreCase)]
+    internal static partial Regex Explicit();
+
+    // Hard stop: AgentDeck never routes sexual content involving minors anywhere.
+    [GeneratedRegex(@"\b(child|children|kid|kids|minor|minors|underage|under-age|teen|teens|preteen|loli|lolita|shota|schoolgirl|schoolboy|(?:[1-9]|1[0-7])[ -]?(?:yo|y/o|year[ -]old))\b", RegexOptions.IgnoreCase)]
+    internal static partial Regex Minor();
+}

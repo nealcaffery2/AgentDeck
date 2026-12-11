@@ -93,6 +93,15 @@ internal sealed class CodexClient : IDisposable
 
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
+    public static readonly AsyncLocal<string?> Model = new(); // the model picked in the composer; null lets Codex choose
+
+    /// <summary>The models this Codex sign-in offers, from the app-server's model/list.</summary>
+    public async Task<(string Id, string Label)[]> ListModelsAsync(CancellationToken ct)
+    {
+        var list = await RequestAsync("model/list", new { }, ct);
+        return list.Get("data").Items().Select(m => (Id: m.Str("model") ?? m.Str("id") ?? "", Label: m.Str("displayName") ?? m.Str("model") ?? ""))
+            .Where(m => m.Id.Length > 0).ToArray();
+    }
     public static readonly AsyncLocal<Func<JsonElement, CancellationToken, Task<JsonElement>>?> UserInput = new();
     public static readonly AsyncLocal<Func<JsonElement, CancellationToken, Task<bool>>?> McpApproval = new();
     internal static string ApprovalPolicy => UserInput.Value is null && McpApproval.Value is null ? "never" : "on-request";
@@ -105,8 +114,9 @@ internal sealed class CodexClient : IDisposable
         var limits = await GetLimitsAsync(ct);
         if (!limits.CanRun)
             throw new InvalidOperationException(limits.Display);
-        var started = await RequestAsync("thread/start",
-            new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
+        var started = await RequestAsync("thread/start", Model.Value is { } model
+            ? new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only", model }
+            : (object)new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
         var input = new List<object> { new { type = "text", text = prompt } };
         input.AddRange(images.Select(image => new { type = "localImage", path = image.Path }));

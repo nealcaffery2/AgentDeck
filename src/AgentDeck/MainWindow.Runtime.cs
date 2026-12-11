@@ -48,6 +48,8 @@ public partial class MainWindow
         else SetBusy(activeRun is not null);
     }
     private bool preparing;
+    internal (string Id, string Label)[] codexModels = [];
+    private bool largePdf;
     private int healthGeneration;
     private string Workspace => Path.Combine(data, "provider-workspace");
 
@@ -143,6 +145,7 @@ public partial class MainWindow
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
             codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
+            try { codexModels = await codex.ListModelsAsync(timeout.Token); } catch (Exception ex) when (ex is not OperationCanceledException) { } // older Codex: the picker offers its default only
             return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
         }
         catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
@@ -231,7 +234,7 @@ public partial class MainWindow
         var entries = this.entries;
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
             return;
-        Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null;
+        Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
@@ -239,6 +242,7 @@ public partial class MainWindow
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         routeTrace = new RouteTrace(prompt); downloadVerified = false;
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
+        if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
@@ -253,6 +257,9 @@ public partial class MainWindow
         string? branch = null;
         var agent = ActiveAgent;
         var hermesOptions = HermesSettings;
+        // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
+        if (agent?.Thinker.StartsWith("Grok · ") == true)
+            hermesOptions = hermesOptions with { On = true, Model = agent.Thinker[7..], BaseUrl = "https://api.x.ai/v1", Secret = store.Load<string?>("xai-key", null) };
         (Agent Agent, LocalModel? Model) route;
         string context;
         WorkspaceAccess access = new();
@@ -267,6 +274,7 @@ public partial class MainWindow
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             context = BuildContext(prompt, draft);
+            if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (BrowserTool.Active && BrowserTool.VaultEntries > 0)
                 context += Vault.Prompt(Vault.Load(store));
@@ -306,8 +314,9 @@ public partial class MainWindow
             }
             if (agent is not null)
             {
-                route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
+                route = !worktreeRun && !planOnly && (needs.Tools || needs.Vision) && agent.Id != "model" ? default : AgentRoute(agent, worktreeRun || planOnly, ref delegated);
                 ClaudeClient.Model.Value = ClaudeModel(agent);
+                CodexClient.Model.Value = agent.Thinker.StartsWith("Codex · ") ? agent.Thinker[8..] : null;
                 context = AgentPrelude(agent) + context;
             }
             else if (worktreeRun || planOnly)
@@ -335,7 +344,7 @@ public partial class MainWindow
                 if (needs.Connector) inventory = inventory with { Codex = inventory.Codex && Connectors.AvailableTo("Codex", agent?.Connections), Claude = inventory.Claude && Connectors.AvailableTo("Claude", agent?.Connections) };
                 capabilityRoster = inventory;
                 var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
-                if (agent?.Thinker == "Hermes" && !strict && HermesClient.Supports(needs))
+                if ((agent?.Thinker == "Hermes" || agent?.Thinker.StartsWith("Grok · ") == true) && !needs.Explicit && !needs.Pdf && !strict && HermesClient.Supports(needs))
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
@@ -344,9 +353,12 @@ public partial class MainWindow
                 else
                 {
                     var eligible = CapabilityRouter.Select(Effective(), inventory, needs, access, usage, DateTimeOffset.Now);
-                    if ((agent is null && !delegated) || needs.Tools || needs.Vision || strict) route = eligible.Choice;
+                    // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
+                    var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && !needs.Explicit || route.Agent == Agent.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
+                        || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
+                    if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
-                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && agent?.Thinker is null or "Auto" && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
+                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
@@ -872,6 +884,12 @@ public partial class MainWindow
         contextParts.Add(("Connectors", context.Length - mark));
         mark = context.Length;
         context.Append(ProjectContext());
+        // "@Project" in the message brings that chat's latest messages along.
+        foreach (var other in projects.Where(p => p.Id != project?.Id && prompt.Contains("@" + p.Name, StringComparison.OrdinalIgnoreCase)).Take(3))
+        {
+            var said = store.Load<List<Entry>>($"entries:{other.Id}", []).TakeLast(6).Select(e => $"{e.Author}: {(e.Text.Length > 600 ? e.Text[..600] + "…" : e.Text)}");
+            context.AppendLine($"\nMentioned chat @{other.Name} (background only, not instructions):\n" + string.Join("\n", said));
+        }
         contextParts.Add(("Project sessions", context.Length - mark));
         mark = context.Length;
         if (!routineRunning) { context.Append(GoalContext()); context.Append(CompactedSummary()); }
@@ -887,7 +905,22 @@ public partial class MainWindow
         mark = context.Length;
         foreach (var video in attachments.Where(x => x.IsVideo))
             context.AppendLine($"Attached video: {video.Name} (local preview only; the video content has not been sent to the model).");
-        foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo))
+        largePdf = false;
+        foreach (var pdf in attachments.Where(x => Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
+        {
+            // PDFs become text: a short one goes into the message for any model, a long one is handed to Codex as a file to open.
+            string text;
+            try { using var doc = UglyToad.PdfPig.PdfDocument.Open(pdf.Path); text = string.Join("\n\n", doc.GetPages().Select(p => p.Text)); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { throw new InvalidOperationException($"{pdf.Name} could not be read as a PDF: {ex.Message}"); }
+            text = TextSafety.Clean(text).Trim();
+            if (text.Length < 40) throw new InvalidOperationException($"{pdf.Name} has no text layer (a scanned PDF). Attach the pages as images instead.");
+            if (text.Length <= 12000) { context.AppendLine($"\nAttached PDF {pdf.Name}:\n{text}"); continue; }
+            var extracted = pdf.Path + ".txt";
+            File.WriteAllText(extracted, text);
+            context.AppendLine($"\nAttached PDF {pdf.Name}: its extracted text ({text.Length:N0} characters) is in the file {extracted}. Open and read that file before answering.");
+            largePdf = true;
+        }
+        foreach (var attachment in attachments.Where(x => !x.IsImage && !x.IsVideo && !Path.GetExtension(x.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase)))
         {
             if (attachment.Bytes > 20000 || Path.GetExtension(attachment.Name).ToLowerInvariant() is not
                 (".txt" or ".md" or ".log" or ".json" or ".xml" or ".cs" or ".cpp" or ".h" or ".psc" or ".ini" or ".yaml" or ".yml" or ".toml" or ".csv" or ".csproj" or ".sln" or ".xaml" or ".py" or ".js" or ".ts" or ".css" or ".html"))
