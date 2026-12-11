@@ -9,7 +9,18 @@ internal sealed record HermesOptions(bool On = false, string Source = "", string
 internal static class HermesClient
 {
     internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop && needs.Target != ToolTarget.PersonalBrowser;
-    internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py"));
+    internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py")) && BaseInterpreter(options.Python);
+    /// <summary>
+    /// A uv venv's python.exe only launches the Python named by "home" in pyvenv.cfg. When uv moves or removes that Python, every run fails with
+    /// "uv trampoline failed to spawn Python child process". False then; true for a plain interpreter with no pyvenv.cfg.
+    /// </summary>
+    internal static bool BaseInterpreter(string python)
+    {
+        var config = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(python)) ?? "", "pyvenv.cfg");
+        if (!File.Exists(config)) return true;
+        var home = File.ReadLines(config).Select(l => l.Split('=', 2)).FirstOrDefault(p => p.Length == 2 && p[0].Trim() == "home")?[1].Trim();
+        return string.IsNullOrEmpty(home) || File.Exists(Path.Combine(home, "python.exe"));
+    }
     /// <summary>The local model Hermes should use when the user has not chosen: their default if it can use tools, else the smallest capable one.</summary>
     internal static string? Pick(IReadOnlyCollection<LocalModel> models, string? preferred)
     {

@@ -81,6 +81,17 @@ internal static class WorkspaceUiChecks
             var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 8);
             var big = new LocalModel("big-tools", ["completion", "tools"], Bytes: 17_000_000_000, Parameters: 27);
             var chat = new LocalModel("chat-only", ["completion"], Bytes: 2_000_000_000, Parameters: 3);
+            // uv moved or removed the Python a Hermes venv was built on: detected, so AgentDeck rebuilds it instead of failing with "uv trampoline failed".
+            var venv = Path.Combine(Path.GetTempPath(), "AgentDeck-hermes-venv-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(venv, "Scripts"));
+            var launcher = Path.Combine(venv, "Scripts", "python.exe"); File.WriteAllText(launcher, "");
+            File.WriteAllText(Path.Combine(venv, "pyvenv.cfg"), "home = " + Path.Combine(venv, "gone-python") + "\nversion_info = 3.14.3\n");
+            var broken = !HermesClient.BaseInterpreter(launcher);
+            Directory.CreateDirectory(Path.Combine(venv, "base")); File.WriteAllText(Path.Combine(venv, "base", "python.exe"), "");
+            File.WriteAllText(Path.Combine(venv, "pyvenv.cfg"), "home = " + Path.Combine(venv, "base") + "\n");
+            Require(broken && HermesClient.BaseInterpreter(launcher) && HermesClient.BaseInterpreter(Path.Combine(venv, "base", "python.exe")),
+                "A Hermes venv whose base Python uv removed is caught before a run; a healthy venv or plain Python passes");
+            Directory.Delete(venv, true);
             Require(HermesClient.Pick([chat, big, small], null) == "small-tools" && HermesClient.Pick([chat, big, small], "big-tools") == "big-tools"
                 && HermesClient.Pick([chat], "missing") == "chat-only" && HermesClient.Pick([], null) is null, "Hermes picks your default tool model, else the smallest capable one");
         }
