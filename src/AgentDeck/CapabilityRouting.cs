@@ -4,9 +4,9 @@ namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
-    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null)
+    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false)
 {
-    public bool Tools => Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -46,6 +46,10 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         string? noExecutor = makeMedia && Has(@"\b(generate|make|create|render|produce|animate)\b.{0,60}\b(video|clip|animation|reel|short film|movie)\b") ? "video generation"
             : makeMedia && Has(@"\b(generate|make|create|compose|produce|write and produce)\b.{0,60}\b(song|music|beat|jingle|soundtrack|instrumental)\b") && !Has(@"\b(lyrics|playlist)\b") ? "music generation"
             : makeMedia && Has(@"\b(generate|make|create)\b.{0,40}\b(3d model|3d asset|mesh)\b") ? "3D generation" : null;
+        // A creative app added from the Store makes the job possible: route it to the agents that carry connectors.
+        if (noExecutor is not null && StoreCatalog.Connected(noExecutor)) { connector = true; noExecutor = null; }
+        var mesh = Has(@"\b(which|what|best)\b.{0,30}\b(agent|model|device|computer|executor)s?\b.{0,60}\b(for|should|could|would|can|handle)\b")
+            || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
         if (codeRun) terminal = true;
         if (research || reasoning) tier = Tier.Heavy;
@@ -53,7 +57,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor);
+            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh);
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
@@ -74,7 +78,7 @@ internal static class CapabilityRouter
     }
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
-        if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Connect a {kind} app in Connectors (Composio lists several), then ask again. Images, voice audio, research, data analysis and documents work now.");
+        if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
         if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");

@@ -41,6 +41,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Terminal && !needs.Edits) names.AddRange(["terminal_run", "terminal_read"]);
         if (needs.ImageGeneration) names.Add("image_generate");
         if (needs.Speech) names.Add("speech_generate");
+        if (needs.Mesh) names.AddRange(["mesh_list_nodes", "mesh_find_best_agent"]);
         if (needs.Routines) names.AddRange(["routine_create", "routine_list", "routine_update"]);
         if (needs.AgentManagement) names.AddRange(["agent_update", "agent_add_skill", "agent_connect"]);
         if (needs.GitHub) names.AddRange(["github_status", "github_sync"]);

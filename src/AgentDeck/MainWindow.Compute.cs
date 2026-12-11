@@ -180,3 +180,38 @@ public partial class MainWindow
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }
 }
+
+public partial class MainWindow
+{
+    // Read-only mesh view for agents. Submitting or cancelling work stays with the owner's own controls, so agent calls cannot grant themselves anything.
+    private async Task<string> MeshTool(string name, System.Text.Json.Nodes.JsonObject args)
+    {
+        var roster = EffectiveRoster();
+        if (name == "mesh_list_nodes")
+        {
+            var probes = await RefreshComputeAsync();
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                thisPc = new { codex = roster.Codex && !settings.CodexPaused, claude = roster.Claude && !settings.ClaudePaused, localModels = roster.Models.Select(m => m.Label) },
+                devices = probes.Select(p => new { p.Node.Name, p.Status, latencyMs = Math.Round(p.LatencyMs), device = p.Manifest?.Device, ramGb = p.Manifest?.RamGb, freeRamGb = p.Manifest?.AvailableRamGb,
+                    busy = p.Manifest?.Busy, browser = p.Manifest?.Browser, models = p.Manifest?.Models.Select(m => m.Name) }),
+            });
+        }
+        var task = args["task"]?.GetValue<string>() ?? "";
+        if (task.Trim().Length == 0) return "Error: give the task to route.";
+        var needs = TaskNeeds.Analyze(task, null, false);
+        string choice;
+        try
+        {
+            var access = WorkspaceAccessFor(project?.Root);
+            CapabilityRouter.CheckAccess(needs, access);
+            choice = CapabilityRouter.Select(Effective(), roster, needs, access, usage, DateTimeOffset.Now).Describe();
+        }
+        catch (InvalidOperationException ex) { choice = "None: " + ex.Message; }
+        return System.Text.Json.JsonSerializer.Serialize(new
+        {
+            needs = needs.Describe(), choice,
+            considered = CapabilityRouter.Consider(Effective(), roster, needs, DateTimeOffset.Now).Select(c => new { c.Name, excluded = c.Excluded ?? "eligible" }),
+        });
+    }
+}

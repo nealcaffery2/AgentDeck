@@ -137,6 +137,7 @@ public partial class MainWindow
                 case "image_generate": return await GenerateImageForTask(args, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
+                case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);
                 default: return await AgentTool(name, args);
             }
         }

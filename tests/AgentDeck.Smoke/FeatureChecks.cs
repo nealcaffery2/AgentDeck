@@ -208,6 +208,52 @@ internal static class FeatureChecks
         window.Close();
     }
 
+    private sealed class ZipStub(byte[] zip) : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new System.Net.Http.ByteArrayContent(zip) });
+    }
+
+    private static byte[] Zip(params (string Name, string Text)[] files)
+    {
+        using var memory = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(memory, System.IO.Compression.ZipArchiveMode.Create, true))
+            foreach (var (name, text) in files) using (var w = new StreamWriter(zip.CreateEntry(name).Open())) w.Write(text);
+        return memory.ToArray();
+    }
+
+    private static async Task Store(string folder)
+    {
+        Check(StoreCatalog.MediaTags.All(t => StoreCatalog.Create.Any(c => c.Tags.Contains(t) && c.McpUrl!.StartsWith("https://"))),
+            "The Store pins music, video, 3D, image editing and transcription connectors with real MCP addresses");
+        Check(StoreCatalog.TagsFor("Generate music from a text description").Contains("Music") && StoreCatalog.TagsFor("Transcribe audio with Whisper").Contains("Transcription")
+            && StoreCatalog.TagsFor("Remove background from product photos").Contains("Image editing"), "Store items are tagged by what they make");
+        Check(StoreCatalog.Packs.Length >= 10 && StoreCatalog.Packs.All(p => p.SkillSearches.Length > 0 && p.Connectors.All(c => StoreCatalog.Create.Any(x => x.Id == c) || Connectors.All.Any(x => x.Id == c))),
+            "Every industry pack has skills to find and only connectors AgentDeck knows");
+
+        var roots = new[] { Path.Combine(folder, "skills-a"), Path.Combine(folder, "skills-b") };
+        var skill = new StoreItem("skill", "someone/good-skill", "Good skill", "someone", "", 10, "other", []);
+        await StoreCatalog.InstallSkillAsync(skill, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(Zip(("SKILL.md", "---\nname: good\n---\nhi"), ("scripts/run.py", "print(1)")))));
+        Check(roots.All(r => File.Exists(Path.Combine(r, "good-skill", "SKILL.md")) && File.Exists(Path.Combine(r, "good-skill", "scripts", "run.py"))),
+            "A Store skill installs into every agent's skill folder");
+        foreach (var (bad, why) in new[] { (Zip(("SKILL.md", "x"), ("../escape.txt", "x")), "a path outside its folder"), (Zip(("readme.md", "x")), "no SKILL.md") })
+        {
+            string? error = null;
+            try { await StoreCatalog.InstallSkillAsync(skill with { Id = "someone/bad" }, roots, CancellationToken.None, new System.Net.Http.HttpClient(new ZipStub(bad))); }
+            catch (InvalidOperationException ex) { error = ex.Message; }
+            Check(error is not null && !File.Exists(Path.Combine(folder, "skills-a", "escape.txt")), $"A skill archive with {why} is refused");
+        }
+
+        TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
+        Check(N("generate a video of a house tour").NoExecutor == "video generation", "Without a video app, video requests still say what to connect");
+        Connectors.Apply([new ConnectorState("runway", true, null, "https://mcp.runwayml.com/mcp", null, false, "Runway")]);
+        var video = N("generate a video of a house tour");
+        Connectors.Apply([]);
+        Check(video.NoExecutor is null && video.Connector, "Once Runway is connected from the Store, video requests route to an agent that can use it");
+        var mesh = N("which model should handle downloading the installer?");
+        Check(mesh.Mesh && WorkspaceSession.Names(mesh, null).Contains("mesh_find_best_agent"), "Routing questions get the read-only mesh tools");
+    }
+
     private static void SecondBrain(string folder)
     {
         var vault = Path.Combine(folder, "brain"); var old = Path.Combine(folder, "old-library"); var config = Path.Combine(folder, "obsidian", "obsidian.json");
@@ -228,6 +274,7 @@ internal static class FeatureChecks
         ModelPickers(folder);
         SecondBrain(folder);
         await Toolkit(folder);
+        await Store(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");
