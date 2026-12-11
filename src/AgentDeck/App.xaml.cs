@@ -52,6 +52,7 @@ public partial class App : Application
             store = new DeckStore(Path.Combine(data, "agentdeck.db"));
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
+            _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();
         }
         catch (Exception ex)
         {
