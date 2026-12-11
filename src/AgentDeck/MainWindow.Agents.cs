@@ -20,7 +20,7 @@ public partial class MainWindow
 {
     internal const string SmartRouting = "Smart routing";
     private static readonly string[] Thinkers = [AgentKit.Auto, "Claude Opus", "Claude Sonnet", "Claude", "Codex"];
-    private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes"];
+    private static readonly string[] ExtraThinkers = ["Factory droid", "Hermes", "Gemini CLI", "Grok Build"];
     private List<AgentProfile> agentProfiles = [];
 
     [GeneratedRegex(@"```memory[^\n]*\n([\s\S]*?)```")]
@@ -333,6 +333,11 @@ public partial class MainWindow
         {
             delegated = delegated && worker is not null;
             return (agent.Thinker == "Factory droid" ? Agent.Droid : Agent.Hermes, worker);
+        }
+        if (agent.Thinker is "Gemini CLI" or "Grok Build")
+        {
+            delegated = delegated && worker is not null;
+            return (agent.Thinker == "Gemini CLI" ? Agent.Gemini : Agent.Grok, worker);
         }
         var senior = agent.Thinker.StartsWith("Codex") ? Agent.Codex : Agent.Claude;
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");

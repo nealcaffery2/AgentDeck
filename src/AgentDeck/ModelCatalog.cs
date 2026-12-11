@@ -9,7 +9,7 @@ internal sealed record ModelOption(string Provider, string Choice, string Label,
 // ponytail: scores are a hand-kept rough index (cloud table, local by parameter count), not live benchmark data.
 internal static partial class ModelCatalog
 {
-    internal static readonly string[] Providers = ["ChatGPT", "Claude", "Grok", "Qwen", "DeepSeek"];
+    internal static readonly string[] Providers = ["ChatGPT", "Claude", "Gemini", "Grok", "Qwen", "DeepSeek"];
 
     // Current Claude Code model IDs. Which ones a plan can use is decided by Anthropic; a refusal shows in the chat.
     internal static readonly (string Id, string Label, int Score)[] Claude =

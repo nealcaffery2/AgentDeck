@@ -33,3 +33,31 @@ internal static class DroidClient
         finally { File.Delete(file); }
     }
 }
+
+// Official vendor CLIs run one-shot and read-only, like droid: Gemini CLI and xAI's Grok Build both run in plan mode,
+// so neither can edit files or run commands. The prompt goes on stdin; each CLI keeps its own sign-in or API key.
+internal sealed record CliAgent(string Label, string Command, string Install, string[] Args)
+{
+    public static readonly CliAgent Gemini = new("Gemini CLI", "gemini",
+        "npm install -g @google/gemini-cli, then run gemini once to sign in. A GEMINI_API_KEY is the supported way for other apps to use it.",
+        ["-p", "Complete the task given on standard input.", "--output-format", "text", "--approval-mode", "plan"]);
+    public static readonly CliAgent Grok = new("Grok Build", "grok",
+        "In PowerShell: irm https://x.ai/cli/unified/install.ps1 | iex, then grok login (SuperGrok, X Premium or Cursor account) or set XAI_API_KEY.",
+        ["-p", "--permission-mode", "plan"]); // bare -p: Grok reads the whole prompt from stdin
+
+    public async Task<AgentResult> RunAsync(string workspace, string prompt, Action<string> delta, CancellationToken ct)
+    {
+        if (ToolPath.Find(Command) is null) throw new InvalidOperationException($"{Label} is not installed. {Install}");
+        using var cli = new ProviderProcess(Command, workspace, Args);
+        await cli.WriteAndCloseAsync(prompt, ct);
+        var text = new StringBuilder();
+        while (await cli.ReadLineAsync(ct) is string line)
+        {
+            text.AppendLine(line);
+            delta(line + "\n");
+        }
+        if (await cli.ExitAsync(ct) != 0) throw await cli.FailureAsync(Label, ct);
+        var answer = text.ToString().Trim();
+        return answer.Length > 0 ? new AgentResult(answer, null, null) : throw await cli.FailureAsync(Label + " returned no answer", ct);
+    }
+}

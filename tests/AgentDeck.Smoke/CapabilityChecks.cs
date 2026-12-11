@@ -72,6 +72,20 @@ internal static class CapabilityChecks
         var email = TaskNeeds.Analyze("Search Gmail for the weekly inventory email", null, false);
         var cloud = new Settings(CodexPaused: false, ClaudePaused: true);
         Check(CapabilityRouter.Select(cloud, roster with { Codex = true }, email, available with { Connectors = true }, [], DateTimeOffset.Now).Agent == Agent.Codex, "Connected-app work selects an adapter with connector tools instead of an unconnected local worker");
+        var shims = Path.Combine(Path.GetTempPath(), "AgentDeck-cli-shims", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(shims);
+        var path = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", "");
+            try { CliAgent.Gemini.RunAsync(shims, "hi", _ => { }, CancellationToken.None).GetAwaiter().GetResult(); Check(false, "missing gemini"); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains("npm install -g @google/gemini-cli"), "A missing Gemini CLI explains how to install it"); }
+            File.WriteAllText(Path.Combine(shims, "gemini.cmd"), "@echo off\r\nfindstr \"^\"\r\n");
+            Environment.SetEnvironmentVariable("PATH", shims + Path.PathSeparator + path);
+            var echoed = CliAgent.Gemini.RunAsync(shims, "Compare a < b > c & d | e", _ => { }, CancellationToken.None).GetAwaiter().GetResult();
+            Check(echoed.Text == "Compare a < b > c & d | e", "A .cmd-installed CLI receives the prompt on stdin with shell characters intact");
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", path); Directory.Delete(shims, true); }
         var manual = settings with { Mode = "Manual assignment", ManualAgent = Agent.Ollama, LocalModel = "worker" };
         Check(CapabilityRouter.Select(manual, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "A compatible explicit local model remains selectable");
     }
