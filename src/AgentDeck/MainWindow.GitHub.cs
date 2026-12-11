@@ -170,7 +170,10 @@ public partial class MainWindow
             var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(path, StringComparison.OrdinalIgnoreCase));
             if (existing is not null) link = link with { Id = existing.Id };
             store.Save("github-repositories", GitLinks.Where(r => r.Id != link.Id).Append(link).ToList()); Links(link.Id);
-            status.Text = "Connected " + chosen.FullName + ". Link it to this chat or choose it in an agent's settings."; RefreshOverview();
+            // Connecting from a chat means "use it here": link it unless this chat already has a repository.
+            var here = project is not null && project.Repository is null && !preparing && activeRun is null;
+            if (here) LinkChatRepository(link);
+            status.Text = "Connected " + chosen.FullName + (here ? " and linked it to this chat." : ". Use Link to this chat below to switch this chat to it."); RefreshOverview();
         }
         Section(body, "Add repository", Row(load), Words("Filter loaded repositories"), search, Words("Repository"), repo, Words("Local folder. For a clone, choose its parent; AgentDeck creates a new folder named after the repository."), folder,
             Row(browse, Action("Connect existing folder", ct => Connect(false, ct)), Action("Clone new copy", ct => Connect(true, ct))));
@@ -220,7 +223,14 @@ public partial class MainWindow
         // Like Codex and Claude Code: reuse the gh login already on this PC and connect the project's own checkout, so Sync works with no setup.
         async Task AutoLink(CancellationToken ct)
         {
-            if (project?.Root is not { } root || await GitHubSync.OriginRepo(root, ct) is not { } repoName) return;
+            if (project?.Root is not { } root) return;
+            if (await GitHubSync.OriginRepo(root, ct) is not { } repoName)
+            {
+                // The chat's folder is not a checkout, but a connected repository lives inside it (a clone made from here): use that one.
+                var inside = project.Repository is null ? GitLinks.Where(r => r.Folder.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)).ToArray() : [];
+                if (inside.Length == 1 && !preparing && activeRun is null) { LinkChatRepository(inside[0]); Links(inside[0].Id); await Inspect(ct); status.Text = inside[0].Repo + " is linked to this chat."; }
+                return;
+            }
             var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase));
             var owner = GitAccounts.FirstOrDefault(a => a.Login.Equals(existing?.Account, StringComparison.OrdinalIgnoreCase))
                 ?? GitAccounts.FirstOrDefault(a => repoName.StartsWith(a.Login + "/", StringComparison.OrdinalIgnoreCase)) ?? GitAccounts.FirstOrDefault();
