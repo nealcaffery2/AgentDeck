@@ -119,7 +119,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = agent.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                CopyOnDoubleClick(new TextBlock { Text = agent.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis }, t => t.Text),
                 new TextBlock { Text = entries.LastOrDefault(x => x.Author.StartsWith(agent.Name + " ·")) is { } said ? PreviewOf(said) : Stack(agent),
                     Foreground = (Brush)FindResource("Muted"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
             },

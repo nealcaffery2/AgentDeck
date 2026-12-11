@@ -18,6 +18,7 @@ internal static class FeatureChecks
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
         var dispatcher = Dispatcher.CurrentDispatcher;
+        ChatCopyChecks.Run(folder);
         var task = RunAsync(folder);
         if (!task.IsCompleted)
         {
