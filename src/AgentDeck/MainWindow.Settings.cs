@@ -299,12 +299,16 @@ public partial class MainWindow
 
         var agentsPage = Page("Agents and models", "", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, Ollama {(local.IsChecked == true ? "paused" : "on")}");
         agentsPage.Children.Add(intro);
-        Section(agentsPage, "Providers", codex, claude, credits, local);
-        Section(agentsPage, "Limits and local models", llm);
+        Section(agentsPage, "Providers", codex, claude, local, Fold("Advanced", "Credit confirmation, limits and local model list", "", [credits, .. llm]));
+
+        // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
+        BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
+        hermesRow = (Button)list.Children[^1];
 
         Section(Page("Routing", "", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
-            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-            new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills);
+            new TextBlock { Text = "Ollama model" }, model,
+            Fold("Advanced", "Parallel tasks, answer length, difficulty routing, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills));
 
         var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
         Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);

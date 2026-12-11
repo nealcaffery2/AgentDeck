@@ -10,62 +10,99 @@ public partial class MainWindow
 {
     private HermesOptions HermesSettings => store.Load("hermes-runtime", new HermesOptions());
     private string HermesProfile(string? agentId, string chatId) => Path.Combine(data, "hermes-profiles", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(agentId ?? "chat:" + chatId)))[..24]);
+    private Button? hermesRow;
+    private string HermesSummary() { var saved = HermesSettings; return !HermesClient.Installed(saved) ? "Not set up" : saved.On ? "On · " + saved.Model : "Off"; }
+    /// <summary>Hermes is part of AgentDeck, so it lives in Settings; every older entry point lands on that page.</summary>
     private void ShowHermes(object sender, RoutedEventArgs e)
     {
-        SettingsTitle.Text = "Hermes runtime"; var body = SettingsBody; body.Children.Clear(); var saved = HermesSettings;
+        EditSettings(false);
+        hermesRow?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    private async Task CheckHermesAsync(HermesOptions options, CancellationToken ct)
+    {
+        HermesClient.Validate(options);
+        using var cli = new ProviderProcess(options.Python, options.Source, ["-c", "import run_agent; import mcp; import tools.mcp.manager; print('AGENTDECK_HERMES_READY')"], new Dictionary<string, string> { ["PYTHONUTF8"] = "1", ["HERMES_HOME"] = HermesProfile(null, "health") });
+        var result = await cli.ReadAllAsync(ct);
+        if (await cli.ExitAsync(ct) != 0 || !result.Contains("AGENTDECK_HERMES_READY")) throw await cli.FailureAsync("Hermes runtime check", ct);
+    }
+
+    /// <summary>One step for the user: install the managed runtime if missing, pick a local model, check it, turn it on.</summary>
+    internal async Task<HermesOptions> SetUpHermesAsync(Action<string> report, string? model, CancellationToken ct)
+    {
+        var saved = HermesSettings;
+        if (!HermesClient.Installed(saved))
+        {
+            var destination = Path.Combine(data, "runtimes", "hermes"); Directory.CreateDirectory(destination);
+            report("Installing Hermes. This takes a few minutes and needs internet, Git and uv.");
+            using var cli = new ProviderProcess("powershell", destination, ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "Hermes", "install.ps1"), "-Destination", destination]);
+            await cli.ReadAllAsync(ct); if (await cli.ExitAsync(ct) != 0) throw await cli.FailureAsync("Hermes installation", ct);
+            saved = saved with { Source = Path.Combine(destination, "source"), Python = Path.Combine(destination, "python", "Scripts", "python.exe") };
+            store.Save("hermes-runtime", saved); // the install is kept even if the model step below fails
+        }
+        var local = roster.Models.Where(m => m.Source == "local").ToArray();
+        model ??= saved.Model.Length > 0 ? saved.Model : HermesClient.Pick(local, settings.LocalModel)
+            ?? throw new InvalidOperationException("Hermes is installed but needs a local model. Add one with /model in any chat, then come back.");
+        var options = saved with { On = true, Model = model };
+        if (local.Any(m => m.Name == model)) options = options with { BaseUrl = new HermesOptions().BaseUrl };
+        report("Checking Hermes…");
+        await CheckHermesAsync(options, ct);
+        store.Save("hermes-runtime", options);
+        return options;
+    }
+
+    private void BuildHermesPage(StackPanel body)
+    {
+        var saved = HermesSettings;
         TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8) };
         TextBox Field(string label, string value) { var field = new TextBox { Text = value, MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; System.Windows.Automation.AutomationProperties.SetName(field, label); return field; }
-        var enabled = new CheckBox { Content = "Enable Hermes", IsChecked = saved.On, Margin = new Thickness(0, 6, 0, 8) };
-        var auto = new CheckBox { Content = new TextBlock { Text = "Use Hermes for eligible local Auto-agent tasks", TextWrapping = TextWrapping.Wrap }, IsChecked = saved.Auto, Margin = new Thickness(0, 6, 0, 8) };
+        var auto = new CheckBox { Content = new TextBlock { Text = "Let Smart routing pick Hermes for local agent tasks", TextWrapping = TextWrapping.Wrap }, IsChecked = saved.Auto, Margin = new Thickness(0, 6, 0, 8) };
         var source = Field("Hermes source folder", saved.Source); var python = Field("Hermes Python interpreter", saved.Python);
-        var model = Field("Hermes model", saved.Model); var endpoint = Field("Hermes model endpoint", saved.BaseUrl);
+        var endpoint = Field("Hermes model endpoint", saved.BaseUrl); var customModel = Field("Hermes model name", saved.Model);
         var secret = new PasswordBox { MinHeight = 34, Margin = new Thickness(0, 4, 0, 10) }; System.Windows.Automation.AutomationProperties.SetName(secret, "Hermes model API key");
-        var status = Note("Hermes owns a separate profile for each saved agent or standalone chat. Workspace actions use AgentDeck's scoped tools and visible panels. Email and phone use the same native connections as other models.");
-        body.Children.Add(status);
-        var install = new Button { Content = "Install managed Hermes runtime", Margin = new Thickness(0, 6, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
-        var cancel = new Button { Content = "Cancel installation", Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left }; CancellationTokenSource? pending = null;
+        string Ready(HermesOptions o) => !HermesClient.Installed(o) ? "Hermes is AgentDeck's built-in agent runtime. It is not set up on this PC yet."
+            : o.On ? $"Hermes is on and uses {o.Model}. Pick Hermes as an agent's thinker, or let Smart routing use it."
+            : "Hermes is installed but turned off.";
+        var status = Note(Ready(saved));
+        var names = roster.Models.Where(m => m.Source == "local" && m.Completion).Select(m => m.Name).ToArray();
+        var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, SelectedItem = names.Contains(saved.Model) ? saved.Model : null, Margin = new Thickness(0, 4, 0, 10) };
+        System.Windows.Automation.AutomationProperties.SetName(local, "Model Hermes uses");
+        var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
+        var off = new Button { Content = "Turn Hermes off", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
+        var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left }; CancellationTokenSource? pending = null;
         cancel.Click += (_, _) => pending?.Cancel();
-        install.Click += async (_, _) =>
+        void Refresh()
         {
-            if (pending is not null) return; install.IsEnabled = false; cancel.Visibility = Visibility.Visible;
+            setup.Content = !HermesClient.Installed(saved) ? "Set up Hermes" : saved.On ? "Check Hermes" : "Turn Hermes on";
+            off.Visibility = saved.On ? Visibility.Visible : Visibility.Collapsed;
+            source.Text = saved.Source; python.Text = saved.Python; endpoint.Text = saved.BaseUrl; customModel.Text = saved.Model;
+        }
+        async Task Run(string? model)
+        {
+            if (pending is not null) return; setup.IsEnabled = local.IsEnabled = false; cancel.Visibility = Visibility.Visible;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20)); pending = deadline;
-            try
-            {
-                var destination = Path.Combine(data, "runtimes", "hermes"); Directory.CreateDirectory(destination);
-                status.Text = "Installing pinned upstream Hermes and its locked Python dependencies. Git, uv and internet access are required. Existing agent profiles are preserved.";
-                using var cli = new ProviderProcess("powershell", destination, ["-NoProfile", "-File", Path.Combine(AppContext.BaseDirectory, "Hermes", "install.ps1"), "-Destination", destination]);
-                await cli.ReadAllAsync(deadline.Token); if (await cli.ExitAsync(deadline.Token) != 0) throw await cli.FailureAsync("Hermes installation", deadline.Token);
-                source.Text = Path.Combine(destination, "source"); python.Text = Path.Combine(destination, "python", "Scripts", "python.exe");
-                status.Text = "Installed. Choose a model, save and check the runtime.";
-            }
-            catch (Exception ex) { status.Text = ShortError(ex); }
-            finally { pending = null; install.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; }
-        };
+            try { saved = await SetUpHermesAsync(text => status.Text = text, model, deadline.Token); status.Text = Ready(saved); if (names.Contains(saved.Model)) local.SelectedItem = saved.Model; }
+            catch (Exception ex) { saved = HermesSettings; status.Text = ex is OperationCanceledException ? "Cancelled. Nothing was changed." : ShortError(ex); }
+            finally { pending = null; setup.IsEnabled = local.IsEnabled = true; cancel.Visibility = Visibility.Collapsed; Refresh(); }
+        }
+        setup.Click += async (_, _) => await Run(local.SelectedItem as string);
+        local.SelectionChanged += async (_, _) => { if (pending is null && local.SelectedItem is string name && name != saved.Model && HermesClient.Installed(saved)) await Run(name); };
+        off.Click += (_, _) => { saved = saved with { On = false }; store.Save("hermes-runtime", saved); status.Text = Ready(saved); Refresh(); };
+        body.Children.Add(status);
+        Section(body, "Hermes", setup, cancel, off, Note("Model Hermes uses"), local, Note("Hermes needs a model with 64K context. AgentDeck prepares that from the model you pick and leaves the original untouched."));
         var choose = new Button { Content = "Use existing Hermes checkout…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };
         choose.Click += (_, _) => { var dialog = new OpenFolderDialog { Title = "Choose the Hermes source folder containing run_agent.py" }; if (dialog.ShowDialog(this) == true) { source.Text = dialog.FolderName; var candidate = Path.Combine(dialog.FolderName, ".venv", "Scripts", "python.exe"); if (File.Exists(candidate)) python.Text = candidate; } };
         var browsePython = new Button { Content = "Choose Python interpreter…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 8) };
         browsePython.Click += (_, _) => { var dialog = new OpenFileDialog { Title = "Choose Hermes' prepared Python interpreter", Filter = "Python executable|python.exe" }; if (dialog.ShowDialog(this) == true) python.Text = dialog.FileName; };
-        var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = roster.Models.Where(m => m.Source == "local" && m.Completion).Select(m => m.Name).ToArray(), Margin = new Thickness(0, 4, 0, 10) };
-        System.Windows.Automation.AutomationProperties.SetName(local, "Use installed Ollama model for Hermes"); local.SelectionChanged += (_, _) => { if (local.SelectedItem is string name) { model.Text = name; endpoint.Text = "http://127.0.0.1:11434/v1"; } };
-        Section(body, "Installation", install, cancel, choose, Note("Source folder"), source, Note("Prepared Python interpreter"), python, browsePython);
-        Section(body, "Model and routing", enabled, auto, Note("Choose an installed local model"), local, Note("Model name"), model, Note("OpenAI-compatible model endpoint"), endpoint, Note("Model API key (optional for Ollama; leave blank to keep saved key)"), secret);
-        body.Children.Add(Note("This Hermes version requires at least 64K context. AgentDeck prepares a separate 64K Ollama alias using your existing weights, preserves the original model, and checks the live served context. This needs more RAM/VRAM than a normal short chat."));
-        var save = new Button { Content = "Save and check runtime", HorizontalAlignment = HorizontalAlignment.Left, Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
+        var save = new Button { Content = "Save advanced settings", HorizontalAlignment = HorizontalAlignment.Left };
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;
             try
             {
-                var options = new HermesOptions(enabled.IsChecked == true, source.Text.Trim(), python.Text.Trim(), model.Text.Trim(), endpoint.Text.Trim().TrimEnd('/'), secret.Password.Length > 0 ? Connectors.Protect(secret.Password) : saved.Secret, auto.IsChecked == true);
-                if (options.On)
-                {
-                    HermesClient.Validate(options);
-                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-                    using var cli = new ProviderProcess(options.Python, options.Source, ["-c", "import run_agent; import mcp; import tools.mcp.manager; print('AGENTDECK_HERMES_READY')"], new Dictionary<string, string> { ["PYTHONUTF8"] = "1", ["HERMES_HOME"] = HermesProfile(null, "health") });
-                    var result = await cli.ReadAllAsync(deadline.Token);
-                    if (await cli.ExitAsync(deadline.Token) != 0 || !result.Contains("AGENTDECK_HERMES_READY")) throw await cli.FailureAsync("Hermes runtime check", deadline.Token);
-                }
-                store.Save("hermes-runtime", options); saved = options; secret.Clear(); status.Text = options.On ? "Runtime imports passed and settings saved. Choose Hermes as an agent's thinker, or use Auto with a compatible local model. This check does not prove a model response or tool execution." : "Hermes disabled. Profiles were preserved.";
+                var options = saved with { Source = source.Text.Trim(), Python = python.Text.Trim(), Model = customModel.Text.Trim(), BaseUrl = endpoint.Text.Trim().TrimEnd('/'), Secret = secret.Password.Length > 0 ? Connectors.Protect(secret.Password) : saved.Secret, Auto = auto.IsChecked == true };
+                if (options.On) { using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60)); await CheckHermesAsync(options, deadline.Token); }
+                store.Save("hermes-runtime", options); saved = options; secret.Clear(); status.Text = "Advanced settings saved. " + Ready(saved); Refresh();
             }
             catch (Exception ex) { status.Text = ShortError(ex); }
             finally { save.IsEnabled = true; }
@@ -92,6 +129,8 @@ public partial class MainWindow
             catch (Exception ex) { status.Text = ShortError(ex); }
             finally { scope?.Dispose(); workspaceSession = previous; WorkspaceSession.Current.Value = previousScope; preparing = false; test.IsEnabled = save.IsEnabled = ProjectsList.IsEnabled = true; }
         };
-        body.Children.Add(save); body.Children.Add(test); SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
+        body.Children.Add(Fold("Advanced", "Own Hermes copy, remote model, live check", "", auto, choose, Note("Source folder"), source, Note("Python interpreter"), python, browsePython,
+            Note("Model name"), customModel, Note("Model endpoint (OpenAI compatible)"), endpoint, Note("Model API key (blank keeps the saved one)"), secret, save, test));
+        Refresh();
     }
 }

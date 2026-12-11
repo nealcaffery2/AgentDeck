@@ -10,10 +10,18 @@ internal static class HermesClient
 {
     internal static bool Supports(TaskNeeds needs) => !needs.Vision && !needs.Connector && !needs.Edits && !needs.Desktop && needs.Target != ToolTarget.PersonalBrowser;
     internal static bool Installed(HermesOptions options) => File.Exists(options.Python) && File.Exists(Path.Combine(options.Source, "run_agent.py"));
+    /// <summary>The local model Hermes should use when the user has not chosen: their default if it can use tools, else the smallest capable one.</summary>
+    internal static string? Pick(IReadOnlyCollection<LocalModel> models, string? preferred)
+    {
+        var able = models.Where(m => m.Completion && m.GgufPath is null).ToArray(); // Hermes talks to Ollama, not the plain GGUF runtime
+        var tools = able.Where(m => m.Capabilities.Contains("tools")).ToArray();
+        return (tools.FirstOrDefault(m => m.Id == preferred || m.Name == preferred) ?? tools.Where(m => m.Parameters is 0 or >= 7).OrderBy(m => m.Bytes).FirstOrDefault()
+            ?? tools.OrderByDescending(m => m.Bytes).FirstOrDefault() ?? able.OrderByDescending(m => m.Bytes).FirstOrDefault())?.Name;
+    }
     internal static void Validate(HermesOptions options)
     {
-        if (!options.On || !Path.IsPathFullyQualified(options.Source) || !Path.IsPathFullyQualified(options.Python) || !Installed(options)) throw new InvalidOperationException("Configure Hermes in Connectors → Hermes runtime. Choose the Hermes source folder and its prepared Python interpreter using full paths.");
-        if (string.IsNullOrWhiteSpace(options.Model)) throw new InvalidOperationException("Choose a Hermes model in Hermes runtime settings.");
+        if (!options.On || !Path.IsPathFullyQualified(options.Source) || !Path.IsPathFullyQualified(options.Python) || !Installed(options)) throw new InvalidOperationException("Set up Hermes in Settings, under Hermes. Choose the Hermes source folder and its prepared Python interpreter using full paths.");
+        if (string.IsNullOrWhiteSpace(options.Model)) throw new InvalidOperationException("Choose a model for Hermes in Settings, under Hermes.");
         if (!Uri.TryCreate(options.BaseUrl, UriKind.Absolute, out var url) || url.UserInfo.Length > 0 || url.Query.Length > 0 || url.Fragment.Length > 0 || url.Scheme != "https" && !(url.Scheme == "http" && url.IsLoopback)) throw new InvalidOperationException("Hermes needs an HTTPS model endpoint, or HTTP on loopback for a local model.");
     }
     internal static JsonObject Config(bool localOllama = false)
