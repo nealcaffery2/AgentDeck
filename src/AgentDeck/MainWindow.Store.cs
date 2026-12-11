@@ -159,9 +159,11 @@ public partial class MainWindow
             }
         }
 
+        // The last search's source is disposed once it finishes; cancelling it then threw and crashed the next search or the close.
+        void Stop() { try { running?.Cancel(); } catch (ObjectDisposedException) { } }
         async Task Load()
         {
-            running?.Cancel();
+            Stop();
             using var cts = running = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             var mine = ++loads;
             if (tab == "packs") { Packs(); return; }
@@ -219,7 +221,7 @@ public partial class MainWindow
         search.KeyDown += (_, k) => { if (k.Key == Key.Enter) _ = Load(); };
         period.SelectionChanged += (_, _) => { if (period.SelectedIndex >= 0 && period.IsLoaded) _ = Load(); };
         category.SelectionChanged += (_, _) => { if (category.IsLoaded) _ = Load(); };
-        dialog.Closed += (_, _) => running?.Cancel();
+        dialog.Closed += (_, _) => Stop();
         Show("skills");
         dialog.Show();
     }
