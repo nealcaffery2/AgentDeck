@@ -78,15 +78,17 @@ public partial class MainWindow
         RefreshSidebar();
     }
 
-    private void SidebarAdd(object sender, RoutedEventArgs e)
+    private void SidebarAdd(object sender, RoutedEventArgs e) => SidebarAddMenu((UIElement)sender).IsOpen = true;
+
+    internal ContextMenu SidebarAddMenu(UIElement target)
     {
-        var menu = new ContextMenu { PlacementTarget = (UIElement)sender, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var menu = new ContextMenu { PlacementTarget = target, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
         Add("New chat", NewChat);
         Add("New project from a folder…", () => AddProject(this, new RoutedEventArgs()));
         Add("New agent…", () => EditAgent(null));
         Add("New team (planner + worker)…", () => NewTeam(this, new RoutedEventArgs()));
-        menu.IsOpen = true;
+        return menu;
     }
 
     // A chat without a folder, for one-off tasks; it asks for the goal first.
