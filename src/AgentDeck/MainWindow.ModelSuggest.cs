@@ -84,14 +84,16 @@ public partial class MainWindow
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         words.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold });
-        if (detail is not null) words.Children.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 2, 0, 0) });
-        var chip = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(7), Background = (Brush)FindResource("Panel"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = ((char)('A' + index)).ToString(), FontSize = 12, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
+        if (detail is not null) words.Children.Add(new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 2, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
+        var chip = new Border { Width = 26, Height = 26, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = ((char)('A' + index)).ToString(), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }.Themed(TextBlock.ForegroundProperty, "Muted") };
+        chip.SetResourceReference(Border.BackgroundProperty, "Panel"); chip.SetResourceReference(Border.BorderBrushProperty, "Line");
         var row = new DockPanel();
         DockPanel.SetDock(chip, Dock.Left);
         row.Children.Add(chip); row.Children.Add(words);
         var button = new Button { Content = row, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 8, 14, 8), Margin = new Thickness(0, 0, 0, 6),
-            Background = (Brush)FindResource("Canvas"), MinHeight = 44, IsEnabled = enabled };
+            MinHeight = 44, IsEnabled = enabled };
+        button.SetResourceReference(Control.BackgroundProperty, "Canvas"); button.SetResourceReference(Control.ForegroundProperty, "Text");
         System.Windows.Automation.AutomationProperties.SetName(button, detail is null ? text : text + ". " + detail);
         return button;
     }
@@ -217,4 +219,10 @@ public partial class MainWindow
         if (!folders.Contains(folder, StringComparer.OrdinalIgnoreCase)) store.Save("model-folders", folders = [.. folders, folder]);
         LocalInference.ExtraFolders = folders;
     }
+}
+
+internal static class ThemeRefs
+{
+    /// <summary>Binds a property to a theme brush by name, so a theme switch repaints it (FindResource copies the brush once).</summary>
+    public static T Themed<T>(this T element, DependencyProperty property, string key) where T : FrameworkElement { element.SetResourceReference(property, key); return element; }
 }

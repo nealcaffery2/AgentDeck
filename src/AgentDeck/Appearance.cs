@@ -10,7 +10,6 @@ namespace AgentDeck;
 internal static class Appearance
 {
     public static string[] Themes => [.. Palettes.Keys];
-    public const string DefaultUserBubble = "#2F6FEB";
 
     private static readonly Dictionary<string, string[]> Palettes = new()
     {
@@ -116,7 +115,7 @@ internal static class Appearance
         catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidOperationException) { return null; }
     }
 
-    public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(DefaultUserBubble)!.Value;
+    public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(Palette(settings.Theme)[6])!.Value; // no custom color: the theme accent
 
     /// <summary>Black or white, whichever reads better on this background.</summary>
     public static Brush ReadableOn(Color background) =>
