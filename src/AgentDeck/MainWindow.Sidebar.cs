@@ -14,6 +14,7 @@ internal static class SidebarState
     public static readonly HashSet<string> UnreadAgents = [];
     public static readonly Dictionary<string, string> AgentNames = [];
     public static readonly HashSet<string> Folders = [], Sessions = [], Collapsed = [], Empty = [];
+    public static string? Running;
 }
 
 public partial class MainWindow
@@ -78,6 +79,21 @@ public partial class MainWindow
         if (!SidebarState.Collapsed.Remove(id)) SidebarState.Collapsed.Add(id);
         RefreshSidebar();
         e.Handled = true;
+    }
+
+    // Like Codex /fork: a copy of this conversation (messages, summary, goal) as a new session, so a tangent doesn't muddy the original.
+    internal void ForkChat()
+    {
+        if (project is null || preparing || activeRun is not null) return;
+        var parent = project.Parent is { } p && projects.Any(x => x.Id == p) ? p : SidebarState.Folders.Contains(project.Id) ? project.Id : null;
+        var fork = project with { Id = Guid.NewGuid().ToString("N"), Name = project.Name + " (fork)", Parent = parent, Archived = false };
+        store.Save($"entries:{fork.Id}", entries.ToList());
+        if (store.Load($"summary:{project.Id}", "") is { Length: > 0 } summary) store.Save($"summary:{fork.Id}", summary);
+        if (Goal is { } goal) store.Save($"goal:{fork.Id}", goal);
+        projects.Insert(projects.FindIndex(x => x.Id == project.Id) + 1, fork);
+        store.Save("projects", projects);
+        RefreshSidebar();
+        ProjectsList.SelectedItem = fork;
     }
 
     private void NewChatClick(object sender, RoutedEventArgs e) => NewChat();
@@ -247,6 +263,9 @@ public partial class MainWindow
         rename.Click += (_, _) => RenameProject(selected.Id);
         var tools = new MenuItem { Header = "Project tools…" };
         tools.Click += (_, _) => ShowProjectTools(this, new RoutedEventArgs());
+        var forkItem = new MenuItem { Header = "Fork chat" };
+        forkItem.Click += (_, _) => { if (project?.Id != selected.Id) ProjectsList.SelectedItem = selected; ForkChat(); };
+        menu.Items.Add(forkItem);
         if (SidebarState.Folders.Contains(selected.Id) || SidebarState.Sessions.Contains(selected.Id))
         {
             var session = new MenuItem { Header = "New session in this project" };

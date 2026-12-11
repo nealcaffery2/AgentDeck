@@ -18,6 +18,7 @@ public partial class MainWindow
     [
         ("/compact", "Summarize older messages to save context"),
         ("/clear", "Start fresh: the next message ignores earlier ones"),
+        ("/fork", "Copy this chat into a new session and keep going there"),
         ("/finish", "Wrap up this task, compact and archive the chat"),
         ("/goal", "Set or change this chat's end goal"),
         ("/routine", "Add a routine with Smart routing or the selected agent"),
@@ -138,6 +139,7 @@ public partial class MainWindow
         switch (name)
         {
             case "/compact": Compact(0); break;
+            case "/fork": ForkChat(); break;
             case "/clear":
                 freshContext = true;
                 Note("The next message starts fresh; earlier messages stay here but are not sent.");
