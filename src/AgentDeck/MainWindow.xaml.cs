@@ -25,6 +25,10 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
+        // The name used to default to "Trevor Rice", and first-run setup saved it on every PC. Use this Windows account's name instead.
+        // ponytail: name heuristic; anyone else named Trevor Rice keeps it.
+        if (Environment.UserName is { Length: > 0 } account && (settings.UserName.Length == 0 || settings.UserName == "Trevor Rice" && !account.StartsWith("trev", StringComparison.OrdinalIgnoreCase)))
+            settings = settings with { UserName = char.ToUpper(account[0]) + account[1..] };
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         BrowserDriver.Open = OpenBrowserForAgentAsync;
@@ -59,10 +63,12 @@ public partial class MainWindow : Window
         ApplyAppearance();
         UpdateHealth();
         StartSync();
-        if (!store.Load("tour-done", false))
-            Dispatcher.BeginInvoke(ShowTour, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        if (!settings.SetupComplete)
-            EditSettings(true);
+        // Tour first, then setup, so setup starts from the theme picked in the tour. Skip setup this launch if the tour opened another drawer (Hermes).
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!store.Load("tour-done", false)) ShowTour();
+            if (!settings.SetupComplete && SettingsPanel.Visibility != Visibility.Visible) EditSettings(true);
+        }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
     private void ProjectChanged(object sender, SelectionChangedEventArgs e)

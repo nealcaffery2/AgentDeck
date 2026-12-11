@@ -84,6 +84,8 @@ public partial class MainWindow
         roster = new Roster(results[0].Ready, results[1].Ready, models);
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
+        foreach (var row in new[] { CodexHealth, ClaudeHealth })
+            row.Cursor = row.Text.Contains("Click here to sign in") ? System.Windows.Input.Cursors.Hand : null;
         RefreshLocalModels();
         RenderUsage();
         RefreshAgents();
@@ -117,6 +119,23 @@ public partial class MainWindow
             return (limits.CanRun, $"Codex · {plan}\n{limits.Display}");
         }
         catch (Exception ex) { return (false, $"Codex · {ShortError(ex)}"); }
+    }
+
+    // Claude Code and Codex sign in with their own browser OAuth, which needs a real console window; run it there, then re-check.
+    private async void SignInProvider(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var row = (TextBlock)sender;
+        if (!row.Text.Contains("Click here to sign in")) return;
+        var (name, command, args) = row == ClaudeHealth ? ("Claude Code", "claude", "auth login --claudeai") : ("Codex", "codex", "login");
+        if (ToolPath.Find(command) is not { } exe) return;
+        row.Text = $"{name} · Finish signing in in your browser…";
+        try
+        {
+            using var login = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {name} & \"{exe}\" {args} || pause") { UseShellExecute = true });
+            if (login is not null) await login.WaitForExitAsync();
+        }
+        catch (System.ComponentModel.Win32Exception) { }
+        UpdateHealth();
     }
 
     private async Task<(bool Ready, string Label)> CheckClaude(Settings snapshot)

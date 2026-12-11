@@ -1,3 +1,9 @@
+// The download buttons use releases/latest, which Publish-Latest.ps1 moves to each new main commit; name that build.
+fetch('https://api.github.com/repos/nealcaffery2/AgentDeck/releases/latest')
+  .then(r => r.ok ? r.json() : null)
+  .then(r => { if (r?.tag_name) document.querySelector('#release-version').textContent = r.tag_name; })
+  .catch(() => {});
+
 const film = document.querySelector('#deck-film');
 // Some browsers ignore the autoplay attribute until the video is in view; nudge it.
 film.play().catch(() => {});

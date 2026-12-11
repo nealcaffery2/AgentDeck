@@ -62,7 +62,7 @@ internal sealed class CodexClient : IDisposable
         var result = await RequestAsync("account/read", new { refreshToken = false }, ct);
         var account = result.Get("account");
         if (account.Str("type") != "chatgpt")
-            throw new InvalidOperationException("Codex needs a ChatGPT login. Run codex login in a terminal, then refresh health.");
+            throw new InvalidOperationException("Not signed in with ChatGPT. Click here to sign in.");
         return account.Str("planType") ?? "ChatGPT";
     }
 

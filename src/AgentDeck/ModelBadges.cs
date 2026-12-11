@@ -20,24 +20,14 @@ public sealed class ModelBadgeConverter : IValueConverter
 internal static class ModelBadges
 {
     private static readonly Lazy<BitmapSource> Local = new(() => Load("model-icons-local.png"));
-    private static readonly Lazy<BitmapSource> Cloud = new(() => Load("model-icons-cloud.png"));
     private static readonly Dictionary<(bool Cloud, int X, int Y), ImageSource> Cache = [];
 
     internal static ImageSource? Find(string model)
     {
         var name = model.ToLowerInvariant().Replace("ollama · ", "").Replace("ollama / ", "");
+        // Local models only. Claude, Codex and GPT get their real marks from Brand.Badge.
         var region = name switch
         {
-            // Paid sheet is a 4x3 grid of 112px tiles; centres at 56 + 112 * column/row.
-            _ when name.Contains("claude") && name.Contains("opus") => (true, 168, 56),
-            _ when name.Contains("claude") && name.Contains("sonnet") => (true, 280, 56),
-            _ when name.Contains("claude") && name.Contains("haiku") => (true, 392, 56),
-            _ when name.Contains("claude") || name.Contains("fable") => (true, 56, 56),
-            _ when name.StartsWith("gpt") && name.Contains("astra") => name.Contains("6.2") ? (true, 56, 280) : (true, 392, 168),
-            _ when name.StartsWith("gpt") && name.Contains("sol") => name.Contains("6.2") ? (true, 280, 280) : (true, 168, 280),
-            _ when name.Contains("router") => (true, 392, 280),
-            _ when name.Contains("codex") && !name.Contains("review") => (true, 280, 168),
-            _ when name.Contains("codex") || name.StartsWith("gpt") => (true, 168, 168),
             _ when name.Contains("openclaw") => (false, 337, 148),
             _ when name.Contains("opencode") => (false, 560, 148),
             _ when name.Contains("hermes") && name.Contains("desktop") => (false, 1006, 148),
@@ -60,8 +50,8 @@ internal static class ModelBadges
         lock (Cache)
         {
             if (Cache.TryGetValue(region, out var cached)) return cached;
-            var (cloud, x, y) = region;
-            var image = new CroppedBitmap(cloud ? Cloud.Value : Local.Value, new Int32Rect(x - 56, y - 56, 112, 112));
+            var (_, x, y) = region;
+            var image = new CroppedBitmap(Local.Value, new Int32Rect(x - 56, y - 56, 112, 112));
             image.Freeze();
             Cache[region] = image;
             return image;
