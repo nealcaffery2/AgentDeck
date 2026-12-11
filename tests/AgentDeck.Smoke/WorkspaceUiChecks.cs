@@ -424,6 +424,7 @@ internal static class WorkspaceUiChecks
         Require(window.SwarmThread("swarm-test").Count == 2 && window.SwarmContext("swarm-test", "Nova").Contains("[result] Felix: Call it Deck"),
             "Swarm chat keeps a per-project thread that the next agent reads");
         File.Delete(window.SwarmFile("swarm-test"));
+        Require(((System.Windows.Controls.TextBlock)window.FindName("VersionText")).Text.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · "), "The header shows the installed version and build");
         window.StartRemote();
         using (var http = new System.Net.Http.HttpClient())
         {
