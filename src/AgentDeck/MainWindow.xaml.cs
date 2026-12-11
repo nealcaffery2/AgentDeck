@@ -756,8 +756,11 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
         TextBlock.SetLineHeight(content, ChatSize * 1.5);
         // iPhone-style contrast: my messages are a solid color with readable text, everyone else's sit on the neutral panel color.
-        var bubble = mine ? new SolidColorBrush(Appearance.UserBubble(settings)) : Appearance.Parse(settings.AgentBubble) is { } own ? new SolidColorBrush(own) : (Brush)FindResource("Control");
-        if (bubble is SolidColorBrush solid) content.Foreground = mine || Appearance.Parse(settings.AgentBubble) is not null ? Appearance.ReadableOn(solid.Color) : (Brush)FindResource("Text");
+        // With no custom color, both bubbles take the theme's own colors (mine: accent; agents: control), as live references so a theme switch repaints them.
+        var custom = mine ? Appearance.Parse(settings.UserBubble) : Appearance.Parse(settings.AgentBubble);
+        Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
+        if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
+        else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Foreground = (Brush)FindResource("Text"), Visibility = Visibility.Collapsed, Focusable = true };
@@ -769,8 +772,9 @@ public partial class MainWindow : Window
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
         var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
-            Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
+            Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || custom is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
+        if (bubble is null) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Mint" : "Control");
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));

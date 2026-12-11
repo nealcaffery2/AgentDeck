@@ -86,7 +86,7 @@ public partial class MainWindow
         allThemes.Click += (_, _) => { showAllThemes = !showAllThemes; PaintThemes(); };
         PaintThemes();
         var themeHint = Note("Click a theme to preview it. Save keeps it.");
-        var userBubble = new ColorChoice(settings.UserBubble, Appearance.DefaultUserBubble, "Default blue");
+        var userBubble = new ColorChoice(settings.UserBubble, Appearance.Palette(settings.Theme)[6], "Follow theme");
         var agentBubble = new ColorChoice(settings.AgentBubble, "#2A2A2C", "Follow theme");
 
         var notifyUi = NotifySettingsUi(out var readNotify);
@@ -313,7 +313,7 @@ public partial class MainWindow
         var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
         Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
         Section(appearancePage, "Theme", themeLabel, themeGrid, allThemes, themeHint);
-        Section(appearancePage, "Message colors", Fold("My messages", "Color of your chat bubbles", "", userBubble), Fold("Agent messages", "Color of agent chat bubbles", "", agentBubble),
+        Section(appearancePage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
 
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
