@@ -16,7 +16,7 @@ internal static class RenderAudit
         Directory.CreateDirectory(output);
         var folder = Path.Combine(Path.GetTempPath(), "agentdeck-audit-" + Guid.NewGuid().ToString("N")[..6]);
         Directory.CreateDirectory(folder);
-        if (Application.Current is null) new App().InitializeComponent();
+        if (Application.Current is null) new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown }.InitializeComponent();
         using var store = new DeckStore(Path.Combine(folder, "audit.db"));
         store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true));
         store.Save("tour-done", true);
@@ -29,6 +29,18 @@ internal static class RenderAudit
             Snap(root, w, h, Path.Combine(output, $"main-{w}.png"));
             Call("EditSettings", false);
             Snap(root, w, h, Path.Combine(output, $"settings-{w}.png"));
+            // Each category opens its own page in the same drawer; "Back to settings" returns to the list.
+            var list = (StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0];
+            foreach (var page in new[] { "Appearance", "API keys", "Agents and models", "Routing" })
+            {
+                Press(list, page);
+                var shown = ((StackPanel)window.FindName("SettingsBody")).Children.OfType<StackPanel>().First(p => p.Visibility == Visibility.Visible);
+                if (page == "API keys") foreach (var fold in shown.Children.OfType<StackPanel>().SelectMany(p => p.Children.OfType<StackPanel>()).Take(1)) Press(fold, null);
+                Snap(root, w, h, Path.Combine(output, $"settings-{page.ToLowerInvariant().Replace(' ', '-')}-{w}.png"));
+                Press(shown, "Back to settings");
+            }
+            Call("EditSettings", true);
+            Snap(root, w, h, Path.Combine(output, $"settings-setup-{w}.png"));
             Call("ShowConnectors", window, new RoutedEventArgs());
             Snap(root, w, h, Path.Combine(output, $"connectors-{w}.png"));
             ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;
@@ -51,6 +63,9 @@ internal static class RenderAudit
         Console.WriteLine("skills: " + File.Exists(Path.Combine(output, "skills.png")) + " status: " + ((TextBlock)window.FindName("ComposerStatus")).Text);
         window.Close();
     }
+
+    private static void Press(Panel panel, string? name) => panel.Children.OfType<Button>()
+        .First(b => name is null || System.Windows.Automation.AutomationProperties.GetName(b) == name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static void SnapMenu(ContextMenu menu, string file)
     {
