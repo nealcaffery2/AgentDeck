@@ -9,7 +9,7 @@ namespace AgentDeck;
 // so replacing them here repaints the whole window.
 internal static class Appearance
 {
-    public static readonly string[] Themes = ["AgentDeck", "Codex", "Claude"];
+    public static string[] Themes => [.. Palettes.Keys];
     public const string DefaultUserBubble = "#2F6FEB";
 
     private static readonly Dictionary<string, string[]> Palettes = new()
@@ -18,8 +18,46 @@ internal static class Appearance
         ["AgentDeck"] = ["#141719", "#1B2022", "#272E31", "#384145", "#E7EFEC", "#A6B5B1", "#91E6BC"],
         ["Codex"] = ["#121212", "#1B1B1B", "#2A2A2A", "#3A3A3A", "#F2F2F2", "#A3A3A3", "#8AB4FF"],
         ["Claude"] = ["#262624", "#30302E", "#3B3B38", "#4A4944", "#F5F4EE", "#B0AEA5", "#D97757"],
+        // Editor classics
+        ["Dracula"] = ["#1E1F29", "#282A36", "#343746", "#44475A", "#F8F8F2", "#A3A8C3", "#BD93F9"],
+        ["Nord"] = ["#2E3440", "#3B4252", "#434C5E", "#4C566A", "#ECEFF4", "#A7B0C3", "#88C0D0"],
+        ["Monokai"] = ["#1E1F1C", "#272822", "#3E3D32", "#49483E", "#F8F8F2", "#A6A68F", "#A6E22E"],
+        ["One Dark"] = ["#21252B", "#282C34", "#323842", "#3E4451", "#ABB2BF", "#8A93A5", "#61AFEF"],
+        ["Tokyo Night"] = ["#16161E", "#1A1B26", "#24283B", "#32344A", "#C0CAF5", "#8089B3", "#7AA2F7"],
+        ["Gruvbox"] = ["#1D2021", "#282828", "#3C3836", "#504945", "#EBDBB2", "#A89984", "#FABD2F"],
+        ["GitHub Dark"] = ["#0D1117", "#161B22", "#21262D", "#30363D", "#E6EDF3", "#8B949E", "#58A6FF"],
+        ["Catppuccin"] = ["#11111B", "#1E1E2E", "#313244", "#45475A", "#CDD6F4", "#A6ADC8", "#CBA6F7"],
+        ["Rose Pine"] = ["#191724", "#1F1D2E", "#26233A", "#403D52", "#E0DEF4", "#908CAA", "#EBBCBA"],
+        ["Solarized Dark"] = ["#00212B", "#002B36", "#073642", "#12505F", "#EEE8D5", "#93A1A1", "#2AA198"],
+        ["Material Ocean"] = ["#0F111A", "#151823", "#1F2233", "#2B2F45", "#C9D1F0", "#7F8AB0", "#84FFFF"],
+        ["Midnight"] = ["#0B0D12", "#11141B", "#1A1F29", "#262C3A", "#EAF0FF", "#98A3BD", "#6AA3FF"],
+        // Light
+        ["Light"] = ["#F6F7F9", "#FFFFFF", "#EEF0F4", "#D5D9E0", "#1B1F27", "#5B6472", "#2563EB"],
+        ["Snow"] = ["#F4F8FC", "#FFFFFF", "#E8F0F8", "#CFDCEA", "#16233A", "#5A6F88", "#4A9BE8"],
+        ["Solarized Light"] = ["#FDF6E3", "#EEE8D5", "#E4DDC4", "#CFC8AE", "#073642", "#586E75", "#268BD2"],
+        ["GitHub Light"] = ["#F6F8FA", "#FFFFFF", "#EAEEF2", "#D0D7DE", "#1F2328", "#59636E", "#0969DA"],
+        // Flowers
+        ["Cherry Blossom"] = ["#FFF5F8", "#FFFFFF", "#FDE6EE", "#F3C6D6", "#4A2335", "#8A5A70", "#E0527E"],
+        ["Lavender Fields"] = ["#F6F2FC", "#FFFFFF", "#EBE3F8", "#D3C5EE", "#2E2347", "#6E5F90", "#8B5CF6"],
+        ["Sunflower"] = ["#FFFBEA", "#FFFFFF", "#FDF1BF", "#EBD98A", "#3A2E05", "#7C6A22", "#D99A00"],
+        ["Mint Garden"] = ["#F1FAF4", "#FFFFFF", "#DFF2E6", "#BCE0CB", "#14301F", "#4E7A60", "#1FA463"],
+        // Retro, arcade, sci-fi
+        ["Fallout Terminal"] = ["#0A0F08", "#0F160C", "#162312", "#24401D", "#6BFF7C", "#4FB04A", "#B5FF6B"],
+        ["Retro Amber"] = ["#140C00", "#1C1100", "#2A1A00", "#4A3000", "#FFB000", "#B37B00", "#FFD04D"],
+        ["Arcade"] = ["#0B0426", "#130838", "#1F0F52", "#3A1E85", "#F4EBFF", "#B7A4E8", "#FF3DCB"],
+        ["Synthwave"] = ["#241B2F", "#2B213A", "#34294F", "#4C3A78", "#F4E9FF", "#B8A5D9", "#FF7EDB"],
+        ["Futuristic"] = ["#05080F", "#0A1220", "#10203A", "#1C3A66", "#E4F4FF", "#8FB4D6", "#00E5FF"],
+        ["Cyberpunk"] = ["#0D0221", "#150634", "#240B4F", "#3F1A7A", "#FDF500", "#C9C24A", "#FF2A6D"],
+        // Glow in the dark: near-black with a lit edge
+        ["Glow Green"] = ["#040A06", "#07120B", "#0D2016", "#14442A", "#D7FFE6", "#7FBF98", "#39FF88"],
+        ["Glow Cyan"] = ["#02090C", "#051218", "#0A2530", "#0F4A5C", "#D9FBFF", "#7FB8C4", "#22F3FF"],
+        ["Glow Pink"] = ["#0C0309", "#16050F", "#2A0A1D", "#5C1440", "#FFE0F1", "#C98AAE", "#FF3EA5"],
+        ["Glow Purple"] = ["#07030F", "#0E0620", "#1B0C3F", "#3C1A82", "#EDE1FF", "#A58BD6", "#B05CFF"],
     };
     private static readonly string[] Keys = ["Canvas", "Panel", "Control", "Line", "Text", "Muted", "Mint"];
+
+    /// <summary>The seven theme colors: canvas, panel, control, line, text, muted, accent.</summary>
+    public static string[] Palette(string theme) => Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"];
 
     public static Color? Parse(string? hex)
     {
@@ -38,7 +76,7 @@ internal static class Appearance
             if (picture is not null && Keys[i] == "Panel") color.A = 0xD0;
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
-        Glass.Brushes(colors[0], colors[1], colors[2]);
+        Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
         if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();

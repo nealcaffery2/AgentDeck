@@ -226,11 +226,12 @@
           <TextBlock Text="Images, PDFs, docs and code go with your next message" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,8,0,0" HorizontalAlignment="Center"/>
         </StackPanel>
       </Grid>
-      <Border x:Name="SettingsPanel" Grid.Column="2" Grid.ColumnSpan="3" HorizontalAlignment="Right" Width="380" Visibility="Collapsed" Panel.ZIndex="1"
+      <Border x:Name="SettingsPanel" Grid.Column="2" Grid.ColumnSpan="3" HorizontalAlignment="Right" Width="420" Visibility="Collapsed" Panel.ZIndex="1"
               Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" KeyDown="SettingsKeyDown">
         <Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.5" Color="Black"/></Border.Effect>
         <DockPanel>
           <DockPanel DockPanel.Dock="Top" Margin="24,20,16,4">
+            <Button x:Name="SettingsSave" DockPanel.Dock="Right" Visibility="Collapsed" Content="Save" Click="SaveSettingsClick" Margin="0,0,8,0" Padding="16,6" Background="{DynamicResource Mint}" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" AutomationProperties.Name="Save settings"/>
             <Button x:Name="SettingsClose" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Content="Close" Padding="10,6" Click="CloseSettings" AutomationProperties.Name="Close settings"/>
             <TextBlock x:Name="SettingsTitle" Text="Settings" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
           </DockPanel>

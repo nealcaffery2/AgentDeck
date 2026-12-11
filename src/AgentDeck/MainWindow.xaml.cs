@@ -166,11 +166,36 @@ public partial class MainWindow : Window
         var llm = LlmSettings(out var applyLlm);
         Section(body, "Agents", [codex, claude, credits, local, browser, control, .. llm]);
         var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 12), ToolTip = "Shown above every message you send, in personal and team projects." };
-        var theme = new ComboBox { ItemsSource = Appearance.Themes, SelectedItem = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck",
-            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var chosenTheme = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck";
+        var themeGrid = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
+        void PaintThemes()
+        {
+            foreach (Border chip in themeGrid.Children) chip.BorderBrush = (string)chip.Tag == chosenTheme ? (Brush)FindResource("Mint") : (Brush)FindResource("Line");
+        }
+        foreach (var name in Appearance.Themes)
+        {
+            var colors = Appearance.Palette(name).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
+            var chip = new Border { Tag = name, Width = 104, Height = 56, Margin = new Thickness(0, 0, 8, 8), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(2), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(colors[0]), ToolTip = name, SnapsToDevicePixels = true,
+                Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0), Children = {
+                    new TextBlock { Text = name, Foreground = new SolidColorBrush(colors[4]), FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                    new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = {
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[6]), Margin = new Thickness(0, 0, 4, 0) },
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[2]), BorderBrush = new SolidColorBrush(colors[3]), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 4, 0) },
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[1]), BorderBrush = new SolidColorBrush(colors[3]), BorderThickness = new Thickness(1) } } } } } };
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                // The drawer keeps its current look while the rest of the window previews, so its text stays readable.
+                if (SettingsPanel.Background is not null && SettingsPanel.ReadLocalValue(Border.BackgroundProperty) is not Brush)
+                { SettingsPanel.Background = (Brush)FindResource("Panel"); System.Windows.Documents.TextElement.SetForeground(SettingsPanel, (Brush)FindResource("Text")); SettingsClose.Foreground = (Brush)FindResource("Text"); }
+                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background);
+            }; // live preview; Save keeps it, Close restores the saved theme
+            themeGrid.Children.Add(chip);
+        }
+        PaintThemes();
         var userBubble = new ColorChoice(settings.UserBubble, Appearance.DefaultUserBubble, "Default blue");
         var agentBubble = new ColorChoice(settings.AgentBubble, "#2A2A2C", "Follow theme");
-        Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (AgentDeck, Codex, Claude)" }, theme,
+        Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (click to preview, Save to keep)" }, themeGrid,
             new TextBlock { Text = "My message color" }, userBubble, new TextBlock { Text = "Agent message color" }, agentBubble,
             new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         Section(body, "Notifications", NotifySettingsUi(out var readNotify));
@@ -312,7 +337,7 @@ public partial class MainWindow : Window
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
-                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
+                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
@@ -329,7 +354,19 @@ public partial class MainWindow : Window
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };
-        body.Children.Add(save);
+        settingsSave = () => save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SettingsSave.Content = setup ? "Finish setup" : "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
+        // Sections in a sensible order: you and the look first, then agents and routing, then everything that connects or stores.
+        string[] order = ["You and appearance", "Agents", "Routing", "Notifications", "Devices and tools", "Library", "Updates", "Saved logins", "API keys"];
+        var pairs = new List<(string Title, UIElement Head, UIElement Card)>();
+        for (var i = body.Children.Count - 1; i >= 1; i -= 2)
+            if (body.Children[i - 1] is TextBlock head && body.Children[i] is Border card) pairs.Add((head.Text, head, card));
+        if (pairs.Count == (body.Children.Count - 1) / 2)
+        {
+            var sorted = pairs.OrderBy(p => Array.IndexOf(order, p.Title) is var at and >= 0 ? at : 99).ToList();
+            while (body.Children.Count > 1) body.Children.RemoveAt(1);
+            foreach (var p in sorted) { body.Children.Add(p.Head); body.Children.Add(p.Card); }
+        }
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
         codex.Focus();
@@ -345,7 +382,18 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 16, 8) });
     }
 
-    private void CloseSettings(object sender, RoutedEventArgs e) => SettingsPanel.Visibility = Visibility.Collapsed;
+    private Action? settingsSave;
+    private string? settingsSaveTitle;
+    private void SaveSettingsClick(object sender, RoutedEventArgs e) => settingsSave?.Invoke();
+
+    private void CloseSettings(object sender, RoutedEventArgs e)
+    {
+        SettingsPanel.Visibility = Visibility.Collapsed;
+        SettingsSave.Visibility = Visibility.Collapsed;
+        SettingsPanel.SetResourceReference(Border.BackgroundProperty, "Panel");
+        SettingsPanel.ClearValue(System.Windows.Documents.TextElement.ForegroundProperty); SettingsClose.ClearValue(Control.ForegroundProperty);
+        ApplyAppearance(); // drops an unsaved theme preview
+    }
 
     private void SettingsKeyDown(object sender, KeyEventArgs e)
     {
