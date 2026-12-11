@@ -15,7 +15,7 @@ public partial class MainWindow
 {
     private static readonly HashSet<string> SkipFolders = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", "bin", "obj", ".vs", ".next", "dist" };
     private readonly Dictionary<string, FrameworkElement> tools = [];
-    private sealed class Reveal { public string Target = ""; public double Shown; public int Drawn = -1; public long Painted; }
+    private sealed class Reveal { public string Target = ""; public double Shown; public int Drawn = -1; public long Painted; public List<(int At, long Ticks)> Marks = []; public string Rendered = ""; }
     private readonly Dictionary<TextBox, Reveal> typing = [];
     private long lastTick;
     private string tool = "Activity";
@@ -407,7 +407,7 @@ public partial class MainWindow
                     MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return "Error: the user declined to run that command.";
-                ShowTool("Terminal");
+                // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
                 Log("Agent ran in Terminal: " + command);
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
                 return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
@@ -635,10 +635,10 @@ public partial class MainWindow
             var finished = whole >= reveal.Target.Length;
             if (!finished)
                 while (whole > 0 && whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
-            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 33;
+            var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 50;
             if (whole != reveal.Drawn && (due || finished))
             {
-                ShowAnswer(box, reveal.Target[..Math.Min(whole, reveal.Target.Length)]);
+                ShowAnswer(box, reveal.Target[..Math.Min(whole, reveal.Target.Length)], finished ? null : reveal);
                 ShowWhenText(box);
                 reveal.Drawn = whole;
                 reveal.Painted = now;

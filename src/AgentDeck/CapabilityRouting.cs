@@ -4,9 +4,9 @@ namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
-    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false)
+    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false)
 {
-    public bool Tools => Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -17,13 +17,17 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
         var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
         var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
-            || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|site|website)\b")
+            || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
         var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
         if (download && !Has(@"https?://")) browser = true;
         var files = edit || Has(@"\b(read|inspect|list|open|review)\b.{0,50}\b(files?|folders?|repo|directory|codebase)\b");
         var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
+        // Everyday requests (watch a movie, book a table, install an app) that need a tool without naming it.
+        var intents = Intents.Match(text);
+        if (intents.Any(i => i.Browser)) browser = true;
+        if (intents.Any(i => i.Terminal) && !edit) terminal = true;
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
@@ -57,7 +61,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh);
+            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill));
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";

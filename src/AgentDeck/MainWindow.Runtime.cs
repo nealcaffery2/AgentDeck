@@ -375,7 +375,7 @@ public partial class MainWindow
                     if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
                 routeTrace.Ok("Selected: " + routeLine);
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes || strict) delegated = false;
-                context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n";
+                context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt);
             }
             if (SwitchNotice() is { } notice) Log(notice);
             if ((worktreeRun || planOnly) && project.Root is null)
@@ -636,7 +636,8 @@ public partial class MainWindow
             }
             else Type(streaming, item.Output);
             if (!item.Final) return;
-            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [])));
+            // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
+            entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
             if (agent is not null) Remember(agent, item.Output);
             Learn(item.Output);
             SaveEntries(run.Project);

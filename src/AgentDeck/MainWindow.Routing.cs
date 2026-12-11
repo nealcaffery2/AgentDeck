@@ -143,4 +143,34 @@ public partial class MainWindow
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
     }
+
+    private const string ThumbUp = "M7,11 V21 H4 V11 Z M7,11 L11,3 A2,2 0 0 1 14,5 L13,9 H19 A2,2 0 0 1 21,11.5 L19,19 A2,2 0 0 1 17,21 H7";
+    private const string ThumbDown = "M17,13 V3 H20 V13 Z M17,13 L13,21 A2,2 0 0 1 10,19 L11,15 H5 A2,2 0 0 1 3,12.5 L5,5 A2,2 0 0 1 7,3 H17";
+
+    /// <summary>A thumbs up counts as a verified success for that model and kind of task; a thumbs down as a failure it is blamed for.
+    /// Smart routing reads both from the same track record, so the next task of that kind leans toward what you liked.</summary>
+    private void RateRoute(string route, int rating, string? why)
+    {
+        var parts = route.Split('|');
+        if (parts.Length != 2 || rating == 0) return;
+        RecordOutcome(parts[0], parts[1], rating > 0, rating > 0, rating > 0 ? FailureKind.None : FailureKind.Unknown, 0, null);
+        try { store.Append("route-feedback", new { At = DateTimeOffset.Now, Executor = parts[0], Capability = parts[1], Rating = rating, Why = why }); }
+        catch (InvalidOperationException) { }
+        if (!string.IsNullOrWhiteSpace(why)) Learn("```field-guide\n- User feedback on a " + parts[1] + " answer: " + why.Trim() + "\n```");
+        ComposerStatus.Text = rating > 0 ? "Thanks. Smart routing will lean toward this model for " + parts[1] + " tasks." : "Noted. Smart routing will try another model for " + parts[1] + " tasks.";
+    }
+
+    /// <summary>Null when the box is closed; empty when sent with no reason.</summary>
+    private string? AskWhy()
+    {
+        var box = new TextBox { AcceptsReturn = false, MinHeight = 32, Margin = new Thickness(0, 8, 0, 12) };
+        var send = new Button { Content = "Send", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(16, 6, 16, 6) };
+        var panel = new StackPanel { Margin = new Thickness(20) };
+        panel.Children.Add(new TextBlock { Text = "What was wrong? (optional)", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(box); panel.Children.Add(send);
+        var dialog = Dialog("Bad answer", panel, 460);
+        send.Click += (_, _) => dialog.DialogResult = true;
+        dialog.Loaded += (_, _) => box.Focus();
+        return dialog.ShowDialog() == true ? box.Text.Trim() : null;
+    }
 }

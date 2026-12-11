@@ -47,6 +47,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.GitHub) names.AddRange(["github_status", "github_sync"]);
         if (needs.Communications) names.Add("communications");
         if (needs.Download) names.Add("download_file");
+        if (needs.SkillInstall) names.Add("skill_install");
         return names.ToArray();
     }
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)

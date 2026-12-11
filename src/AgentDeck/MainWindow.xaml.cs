@@ -378,8 +378,25 @@ public partial class MainWindow : Window
     private static partial System.Text.RegularExpressions.Regex TaskBlocks();
 
     // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
-    private void ShowAnswer(TextBox content, string raw)
+    // New text since the last paint gets a mark; each mark fades from clear to solid over Fade.Millis, so words appear like ChatGPT's instead of popping in.
+    private static Fade? FadeFor(Reveal reveal, string text, RichTextBox rich)
     {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var same = 0;
+        while (same < Math.Min(text.Length, reveal.Rendered.Length) && text[same] == reveal.Rendered[same]) same++;
+        reveal.Marks.RemoveAll(m => m.At >= same);
+        if (text.Length > same) reveal.Marks.Add((same, now));
+        reveal.Rendered = text;
+        double Age(long ticks) => Math.Min(1, (now - ticks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / Fade.Millis);
+        while (reveal.Marks.Count > 0 && Age(reveal.Marks[0].Ticks) >= 1) reveal.Marks.RemoveAt(0);
+        if (reveal.Marks.Count == 0 || rich.Foreground is not SolidColorBrush color) return null;
+        return new Fade(reveal.Marks.Select(m => m.At).ToArray(), reveal.Marks.Select(m => Age(m.Ticks)).ToArray(), color.Color);
+    }
+
+    private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null)
+    {
+        // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
+        if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
         var plan = ReadPlan(raw);
         if (plan is not null) raw = "";
         var code = new List<(string Language, string Body)>();
@@ -419,6 +436,9 @@ public partial class MainWindow : Window
         }).TrimEnd();
         text = CodeBlocks().Replace(text, match =>
         {
+            var body = match.Groups[2].Value.Trim();
+            // A link fenced as code is still a link: show it as a source, not a collapsed "[code 1]" card.
+            if (!body.Contains('\n') && Uri.TryCreate(body, UriKind.Absolute, out var link) && link.Scheme is "http" or "https") return body;
             code.Add((match.Groups[1].Value, match.Groups[2].Value.TrimEnd()));
             return $"[code {code.Count}]";
         });
@@ -447,7 +467,7 @@ public partial class MainWindow : Window
         content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
         if (content.Tag is RichTextBox rich)
         {
-            rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"));
+            rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), reveal is null ? null : FadeFor(reveal, content.Text, rich));
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
@@ -835,6 +855,26 @@ public partial class MainWindow : Window
             PinIcon();
         }, current.Pinned);
         bar.Children.Add(pin);
+        if (current.Route is not null)
+        {
+            Button? up = null, down = null;
+            void Rate(int rating)
+            {
+                var index = entries.FindIndex(e => e == current);
+                if (index < 0) return;
+                var why = rating < 0 && current.Rating != rating ? AskWhy() : null;
+                if (why is null && rating < 0 && current.Rating != rating) return; // closed the box: no rating
+                rating = current.Rating == rating ? 0 : rating;
+                current = current with { Rating = rating };
+                entries[index] = current;
+                SaveEntries();
+                RateRoute(current.Route!, rating, why);
+                up!.Content = Tool(ThumbUp, "", () => { }, rating > 0).Content;
+                down!.Content = Tool(ThumbDown, "", () => { }, rating < 0).Content;
+            }
+            bar.Children.Add(up = Tool(ThumbUp, "Good answer (smart routing uses this)", () => Rate(1), current.Rating > 0));
+            bar.Children.Add(down = Tool(ThumbDown, "Bad answer: say why (smart routing uses this)", () => Rate(-1), current.Rating < 0));
+        }
         bar.Children.Add(Tool("M4,9 H8 L13,5 V19 L8,15 H4 Z M16,9 A4,4 0 0 1 16,15 M18.5,6 A8,8 0 0 1 18.5,18", "Read aloud (click again to stop)", () =>
         {
             if (speech is { State: System.Speech.Synthesis.SynthesizerState.Speaking }) { speech.SpeakAsyncCancelAll(); return; }

@@ -15,6 +15,14 @@ internal static class CapabilityChecks
         Check(needs.Browser && !needs.Edits, "Current YouTube research requires a live browser and does not become a worktree edit");
         Check(TaskNeeds.Analyze("Try again", "Find current real estate YouTube videos", false).Browser, "A follow-up retains the goal's browser requirement");
         Check(!TaskNeeds.Analyze("Translate hello into Spanish", null, false).Browser, "Plain transformations do not acquire browser tools");
+        foreach (var prompt in new[] { "can you open up a good highlight football video in the broswer for me", "I want to watch Remember the Titans", "play some lofi music",
+            "book a table for two tonight", "find the cheapest airpods", "what's the weather tomorrow", "pizza near me", "put on the Cowboys game highlights" })
+            Check(TaskNeeds.Analyze(prompt, null, false).Browser, "An everyday request gets the browser: " + prompt);
+        Check(TaskNeeds.Analyze("install VLC for me", null, false).Terminal && Intents.Hints("install VLC for me").Contains("winget"), "Installing an app runs winget in the terminal");
+        Check(TaskNeeds.Analyze("find me a skill for making slide decks", null, false).SkillInstall, "Asking for a skill gets the skill installer");
+        foreach (var prompt in new[] { "watch the logs and tell me when the build fails", "update the readme", "open the project folder", "watch out for null values in this function" })
+            Check(!Intents.Match(prompt).Any(i => i.Browser || i.Terminal && i.Name == "install"), "Everyday intents leave work talk alone: " + prompt);
+        Check(Intents.Hints("I want to watch Remember the Titans").Contains("browser_open"), "Watch requests are told to open AgentDeck's Browser tab, not paste a link");
         foreach (var prompt in new[] { "Research competitors for a bakery", "Look up current travel availability", "Browse the city permit website", "Check online for the latest package documentation" })
             Check(TaskNeeds.Analyze(prompt, null, false).Browser, "General research uses real browsing: " + prompt);
         var combined = TaskNeeds.Analyze("Research the latest documentation, fix the code in this repo and run tests", null, false);

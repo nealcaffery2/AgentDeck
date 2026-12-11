@@ -1,0 +1,45 @@
+using System.Text.RegularExpressions;
+
+namespace AgentDeck;
+
+internal sealed record Intent(string Name, Regex When, bool Browser, bool Terminal, bool Skill, string Hint);
+
+// Everyday requests that need a tool even though they never say "browser" or "terminal". Each one turns on the tool the job needs
+// and adds one line telling the agent how to finish it, so "I want to watch Remember the Titans" ends with it playing, not a paragraph.
+internal static class Intents
+{
+    private static Regex R(string pattern) => new(pattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    internal static readonly Intent[] All =
+    [
+        new("watch", R(@"\b(?:(?:want to|wanna|like to|let'?s|can i|help me|i'?m going to|gonna|time to)\s+(?:watch|stream)\b(?!\s+(?:out|for|the (?:logs?|build|files?|folder|output|tests?))\b)|(?:watch|stream)\b.{0,60}\b(?:movie|film|tv show|series|episode|season|documentary|trailer|the game|match|on (?:netflix|hulu|prime|disney|max|peacock|youtube|tubi)))"), true, false, false,
+            "To watch something: find where it streams on justwatch.com (search the title), open the service the user has or a free legal one (Tubi, Pluto TV, Freevee, Kanopy, Hoopla, YouTube) in the Browser tab and start it. Say where it is playing and what it costs."),
+        new("media", R(@"\b(open|pull up|put on|play|show me|find me|bring up|queue up|get me)\b.{0,60}\b(videos?|highlights?|clips?|youtube|reels?|tiktoks?|trailers?|livestream|live stream|podcast)\b"), true, false, false,
+            "To show a video: search YouTube (or the site named) with browser_open, open the best match so it plays in AgentDeck's Browser tab, then say what is playing."),
+        new("listen", R(@"\b(listen to|play)\b.{0,60}\b(song|album|playlist|podcast|music|radio|track|artist|by)\b"), true, false, false,
+            "To play music or a podcast: open it on YouTube (or the service the user names) in the Browser tab and press play."),
+        new("shop", R(@"\b(buy|order|purchase|shop for|find (me )?(a |the )?(cheapest|best price)|price (check|compare)|compare prices)\b"), true, false, false,
+            "For shopping: compare real prices from a few stores in the Browser tab, put the best option in the cart if asked, and stop before checkout. The user pays and enters card details."),
+        new("book", R(@"\b(book|reserve|get tickets?|buy tickets?)\b.{0,60}\b(flight|hotel|room|table|restaurant|tickets?|ride|uber|lyft|appointment|concert|show|game)\b"), true, false, false,
+            "For bookings: find real options with times and prices in the Browser tab, fill in what you can, and stop before payment or final confirmation for the user."),
+        new("local", R(@"\b(near me|nearby|directions to|how (do i|to) get to|open now|closest)\b"), true, false, false,
+            "For places: use Google Maps in the Browser tab and give real names, distance, hours and a link."),
+        new("live", R(@"\b(weather|forecast|score of|who won|stock price|share price|exchange rate|traffic|flight status|tracking number|track my (order|package))\b"), true, false, false,
+            "This needs live data: look it up in the Browser tab and give the number with its source and time."),
+        new("account", R(@"\b(sign up|log ?in to|fill (out|in)|apply for|submit (the|a|my) form|unsubscribe)\b"), true, false, false,
+            "For forms and accounts: fill what you know in the Browser tab. The user types passwords, card numbers and one-time codes, and confirms the final submit."),
+        new("install", R(@"\b(install|uninstall|reinstall)\b(?!.{0,40}\bskills?\b).{0,50}\b(app|apps|program|software|application|driver|tool|cli|chrome|firefox|vlc|spotify|discord|steam|zoom|python|node|git|vs ?code|7-?zip|obs)\b"), false, true, false,
+            "For installing apps on Windows: use winget in the terminal (winget search <name>, then winget install --id <Id> -e --accept-package-agreements --accept-source-agreements). Confirm it installed with winget list."),
+        new("open app", R(@"^\s*(open|launch|start)\s+(?!.*\b(browser|https?|site|website|page|link|file|files|folder|repo|project|tests?|build|server)\b)[\w .+-]{2,40}$"), false, true, false,
+            "To open an app on this PC: Start-Process the app (for example Start-Process spotify, Start-Process excel). If it is a website, open it in the Browser tab instead."),
+        new("find file", R(@"\b(find|where is|locate|search for)\b.{0,40}\b(my )?(file|files|folder|document|pdf|photo|photos|download|downloads|spreadsheet)\b"), false, true, false,
+            "To find files on this PC: search with Get-ChildItem -Recurse -Filter in the user's folders (Documents, Desktop, Downloads) and list full paths."),
+        new("skill", R(@"\b(install|add|get|find|download)\b.{0,40}\b(a |an |the )?skills?\b|\bskills? (for|to|that)\b"), false, false, true,
+            "To add a skill: use skill_install with what the skill should do; it searches ClawHub and installs the best match for every agent. Then say what it does."),
+    ];
+
+    public static Intent[] Match(string prompt) => All.Where(i => i.When.IsMatch(prompt)).ToArray();
+
+    /// <summary>One line per matched scenario, added to the task so every engine finishes it the same way.</summary>
+    public static string Hints(string prompt) => Match(prompt) is { Length: > 0 } found ? "\nHow to finish this kind of request:\n" + string.Join("\n", found.Select(i => "- " + i.Hint))
+        + (found.Any(i => i.Browser) ? "\n- Use AgentDeck's own Browser tab (browser_open). Never start an outside browser from the terminal, and never answer with only a link: open it." : "") + "\n" : "";
+}

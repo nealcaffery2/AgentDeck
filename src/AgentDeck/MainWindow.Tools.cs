@@ -102,6 +102,18 @@ public partial class MainWindow
                     return await CaptureBrowserToolAsync(false);
                 }
                 case "agent_update" or "agent_add_skill" or "agent_connect": return AgentManagementTool(name, args);
+                case "skill_install":
+                {
+                    var query = args["query"]?.GetValue<string>()?.Trim() ?? "";
+                    if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
+                    var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
+                        ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
+                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
+                        return "Error: the user declined installing " + found.Name + ".";
+                    var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
+                    AgentActivity.Report(ActivityKind.Skill, found.Name);
+                    return $"Installed {found.Name} by {found.Publisher}: {found.Summary}\n{installed}";
+                }
                 case "github_status" or "github_sync":
                 {
                     var link = session.Repository ?? throw new InvalidOperationException("Link this chat to a repository in the GitHub panel first, then start a new task.");
