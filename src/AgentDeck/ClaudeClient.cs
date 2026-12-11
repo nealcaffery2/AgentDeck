@@ -8,17 +8,22 @@ internal static class ClaudeClient
     // Latest limit reports from Claude Code runs, keyed by rateLimitType (five_hour, seven_day, ...).
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, LimitWindow> Limits = new();
 
+    internal const string SignIn = "Not signed in. Click here to sign in with your Claude subscription.";
+
     public static async Task VerifyAsync(string workspace, CancellationToken ct)
     {
         Directory.CreateDirectory(workspace);
         using var cli = new ProviderProcess("claude", workspace, ["auth", "status", "--json"]);
         var result = await cli.ReadAllAsync(ct);
         if (await cli.ExitAsync(ct) != 0)
-            throw new InvalidOperationException("Claude Code needs a subscription login. Run claude auth login in a terminal and refresh health.");
+            throw new InvalidOperationException(SignIn);
         using var document = JsonDocument.Parse(result);
         var account = document.RootElement;
-        if (!account.True("loggedIn") || account.Str("authMethod") != "claude.ai" || account.Str("apiProvider") != "firstParty")
-            throw new InvalidOperationException("Claude Code did not report a first-party Claude subscription login.");
+        if (!account.True("loggedIn"))
+            throw new InvalidOperationException(SignIn);
+        // claude.ai = `claude auth login`, oauth_token = `claude setup-token`; both use the subscription, never API credits.
+        if (account.Str("apiProvider") != "firstParty" || account.Str("authMethod") is not ("claude.ai" or "oauth_token"))
+            throw new InvalidOperationException($"Signed in with {account.Str("authMethod") ?? "an API key"}, not a Claude subscription. {SignIn}");
     }
 
     // Set per run by an agent profile ("opus", "sonnet"); null keeps Claude Code's default model.

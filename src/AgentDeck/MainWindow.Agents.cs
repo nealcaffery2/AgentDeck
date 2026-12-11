@@ -63,10 +63,6 @@ public partial class MainWindow
 
     private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
 
-    private static (string Mark, string Color) Provider(string thinker) =>
-        thinker.StartsWith("Claude") ? ("Cl", "#E8A27C") : thinker == "Codex" ? ("Cx", "#E7EFEC") : thinker == "Factory droid" ? ("F", "#F2C14E")
-        : thinker == "Hermes" ? ("H", "#B9A6FF") : ("O", "#91E6BC");
-
     private static BitmapImage? LoadImage(string folder)
     {
         var file = Directory.Exists(folder) ? Directory.GetFiles(folder, "avatar.*").FirstOrDefault() : null;
