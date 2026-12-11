@@ -28,7 +28,18 @@ public partial class MainWindow
             SidebarState.AgentNames[p.Id] = string.Join(", ", (p.Agents ?? []).Select(id => agentProfiles.FirstOrDefault(a => a.Id == id)?.Name).OfType<string>());
         }
         ProjectsList.Items.Refresh();
+        KeepProjectSelected();
         RefreshAgents();
+    }
+
+    // Replacing a chat's record (rename, project settings) drops the list's selection. Put it back without treating it as a chat switch.
+    private bool keepingSelection;
+    internal void KeepProjectSelected()
+    {
+        if (project is null || ProjectsList.SelectedItem is Project { } shown && shown.Id == project.Id) return;
+        keepingSelection = true;
+        try { ProjectsList.SelectedItem = projects.FirstOrDefault(p => p.Id == project.Id); }
+        finally { keepingSelection = false; }
     }
 
     // A reply that lands while you're elsewhere gets a blue dot on its chat and its agent.
@@ -54,7 +65,9 @@ public partial class MainWindow
     // A chat without a folder, for one-off tasks; it asks for the goal first.
     internal void NewChat()
     {
+        if (preparing || activeRun is not null) return;
         var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
+        if (GitLinks.FirstOrDefault(r => r.Id == ActiveAgent?.Repository) is { } repository) chat = chat with { Repository = repository.Id, Root = repository.Folder };
         projects.Insert(0, chat);
         store.Save("projects", projects);
         RefreshSidebar();
@@ -142,8 +155,8 @@ public partial class MainWindow
         var dialog = new Window { Owner = this, Title = "Rename chat", SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
             Content = new StackPanel { Margin = new Thickness(16), Children = { box, ok } } };
         ok.Click += (_, _) => dialog.DialogResult = true;
-        box.SelectAll();
-        box.Focus();
+        dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };
+        dialog.PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) dialog.Close(); };
         if (dialog.ShowDialog() != true || box.Text.Trim().Length == 0) return;
         projects[projects.IndexOf(current)] = current with { Name = box.Text.Trim() };
         store.Save("projects", projects);

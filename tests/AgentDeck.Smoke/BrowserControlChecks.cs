@@ -60,6 +60,41 @@ internal static class BrowserControlChecks
         TeamChat.Write(shared, "pcA", mine);
         TeamChat.Write(shared, "pcB", [new Entry("You", "from B", [], t0.AddSeconds(5), Id: "b1", Origin: "pcB", Sender: "Sam"), new Entry("Codex", "reply", [], t0.AddSeconds(9), Id: "b2", Origin: "pcB")]);
         Require(TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && mine.Select(e => e.Id).SequenceEqual(["a1", "b1", "b2"]), "Team chat merges the other PC's messages in time order");
+        File.AppendAllLines(Path.Combine(TeamChat.Dir(shared), "chat-pcB.jsonl"), [System.Text.Json.JsonSerializer.Serialize(new Entry("You", "forged", [], t0.AddSeconds(1), Id: "x1", Origin: "pcA"))]);
+        Require(TeamChat.ReadOthers(shared, "pcA").All(e => e.Id != "x1"), "A message in another PC's file that claims to be ours is ignored");
+        Require(BrowserProxy.FillTool("fill") && BrowserProxy.FillTool("fill_form") && BrowserProxy.FillTool("type_text") && !BrowserProxy.FillTool("evaluate_script") && !BrowserProxy.FillTool("navigate_page"),
+            "Saved logins are only handed to typing tools, never to scripts or navigation");
+        Require(Vault.Scrub("pin 4821 ok", ["4821"]) == "pin [vault secret] ok", "Short saved passwords are scrubbed from replies too");
+        Require(Coordinator.LooksLikeRefusal("I’m sorry, but I can’t help with that.") && Coordinator.LooksLikeRefusal("I cannot assist with this request.")
+            && !Coordinator.LooksLikeRefusal("Here is the plan. I can't help noticing the tests are slow.") && !Coordinator.LooksLikeRefusal("Sorry for the delay, here is the summary."),
+            "A short opening refusal is recognised, and ordinary answers are not");
+        var hinted = "x" + Environment.NewLine + MainWindow.AdminFormat + Environment.NewLine + MainWindow.TasksFormat + Environment.NewLine + "Ollama: ```tasks\n[]\n```\n```powershell-admin\ndir\n```\ny";
+        Require(!MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("powershell-admin") && !MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("```tasks")
+            && MainWindow.ChatContext(hinted, Agent.Codex, "hello") == hinted && MainWindow.ChatContext(hinted, Agent.Ollama, new string('a', 200)) == hinted,
+            "A short chat message to a local model goes without the checklist and admin-command formats");
+        var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
+        var savedPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(npm, "node_modules", "pkg", "bin"));
+            File.WriteAllText(Path.Combine(npm, "node_modules", "pkg", "bin", "tool.exe"), "");
+            File.WriteAllText(Path.Combine(npm, "adshimtest.cmd"), "@ECHO off\r\n\"%dp0%\\node_modules\\pkg\\bin\\tool.exe\"   %*\r\n");
+            File.WriteAllText(Path.Combine(npm, "adshimescape.cmd"), "\"%dp0%\\..\\outside.exe\" %*");
+            Environment.SetEnvironmentVariable("PATH", npm + Path.PathSeparator + savedPath);
+            Require(ToolPath.Find("adshimtest") == Path.Combine(npm, "node_modules", "pkg", "bin", "tool.exe") && ToolPath.Find("adshimescape") is null,
+                "An npm-installed provider is found through its .cmd shim, and only inside the npm folder");
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", savedPath); Directory.Delete(npm, true); }
+        var loop = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        loop.Start();
+        using (var caller = new System.Net.Sockets.TcpClient())
+        {
+            caller.Connect((System.Net.IPEndPoint)loop.LocalEndpoint);
+            using var accepted = loop.AcceptTcpClient();
+            var (from, to) = ((System.Net.IPEndPoint)caller.Client.LocalEndPoint!, (System.Net.IPEndPoint)caller.Client.RemoteEndPoint!);
+            Require(LoopbackPeer.OwnerPid(from, to) == Environment.ProcessId && !LoopbackPeer.FromService(from, to), "Phone access can tell an ordinary program on this PC from the Tailscale service");
+        }
+        loop.Stop();
         Require(!TeamChat.Merge(mine, TeamChat.ReadOthers(shared, "pcA")) && Directory.GetFiles(TeamChat.Dir(shared), "chat-*.jsonl").Length == 2, "Merging again adds nothing and each PC keeps its own file");
 
         // Updates: a clearly newer AgentDeck.exe in the source folder is offered; the running one and older ones are not.

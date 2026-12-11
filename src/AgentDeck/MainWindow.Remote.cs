@@ -16,6 +16,8 @@ public partial class MainWindow
     private HttpListener? remote;
 
     internal static bool RemoteAllowed(string? login) => !string.IsNullOrWhiteSpace(login);
+    // The header alone can be typed by any program on this PC; the connection must also come from the Tailscale service. Tests swap this out.
+    internal Func<IPEndPoint?, IPEndPoint?, bool> RemotePeerTrusted = LoopbackPeer.FromService;
 
     internal void StartRemote()
     {
@@ -46,7 +48,7 @@ public partial class MainWindow
         var (request, response) = (context.Request, context.Response);
         try
         {
-            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"]))
+            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"]) || !RemotePeerTrusted(request.RemoteEndPoint, request.LocalEndPoint))
             {
                 response.StatusCode = 403;
                 return;

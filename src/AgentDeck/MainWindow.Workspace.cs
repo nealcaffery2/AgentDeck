@@ -21,25 +21,97 @@ public partial class MainWindow
     private string tool = "Activity";
     private TextBox? lastText;
     private TreeView? fileTree;
-    private TextBox? fileView, changeView;
-    private TextBlock? fileTitle, changeTitle;
-    private ListBox? changeList;
+    private TextBox? fileView;
+    private TextBlock? fileTitle;
     private FileSystemWatcher? fileWatch;
     private string? terminalRoot;
+    private string taskToolPipe = "";
 
     private void InitWorkspace()
     {
         Motion.Install();
+        ((FrameworkElement)Content).SizeChanged += (_, e) => FitWorkspace(e.NewSize.Width);
+        ConversationScroll.SizeChanged += (_, e) => ResizeChat(e.NewSize.Width);
         PreviewGotKeyboardFocus += (_, e) => { if (e.NewFocus is TextBox box) lastText = box; };
         PreviewKeyDown += WorkspaceKeys;
         var toolsStop = new CancellationTokenSource();
         Closed += (_, _) => toolsStop.Cancel();
-        DeckTools.Host((name, args) => Dispatcher.InvokeAsync(() => AgentTool(name, args)).Task.Unwrap(), toolsStop.Token);
+        taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
         ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
-        Closed += (_, _) => { StopTerminal(); fileWatch?.Dispose(); };
-        SettingsPanel.IsVisibleChanged += (_, _) => { if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed; };
+        Closed += (_, _) =>
+        {
+            routineClock.Stop(); syncTimer?.Stop(); teamTimer?.Stop(); thinkingClock?.Stop();
+            CompositionTarget.Rendering -= TypeTick;
+            typing.Clear(); tickOn = false;
+            changeGeneration++; diffGeneration++;
+            workspaceSession?.Dispose();
+            StopRemote(); StopMic(); StopTerminal(); fileWatch?.Dispose();
+        };
+        SettingsPanel.IsVisibleChanged += (_, _) =>
+        {
+            if (SettingsPanel.IsVisible && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
+            if (tools.TryGetValue("Browser", out var browser)) browser.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Browser" ? Visibility.Visible : Visibility.Collapsed;
+            // The terminal is a WebView2 too, and Windows draws those above every WPF panel.
+            if (tools.TryGetValue("Terminal", out var terminal)) terminal.Visibility = SettingsPanel.IsVisible ? Visibility.Hidden : tool == "Terminal" ? Visibility.Visible : Visibility.Collapsed;
+        };
+    }
+
+    private void ResizeChat(double width)
+    {
+        if (width <= 0) return;
+        var scale = Math.Clamp(1 + (width - 700) / 2400, 1, 1.3);
+        ChatScale.ScaleX = ChatScale.ScaleY = scale;
+        ConversationContent.MaxWidth = Math.Max(80, (width - 28) * 0.94 / scale);
+        ComposerPanel.MaxWidth = Math.Max(80, width);
+        Prompt.FontSize = ChatSize * scale;
+        ThinkingLabel.MaxWidth = Math.Max(60, ConversationContent.MaxWidth - 100);
+        bubbleMax = Math.Min(1000, Math.Max(80, ConversationContent.MaxWidth * (width < 500 ? 1 : 0.8)));
+        foreach (var attachment in DraftAttachments.Children.OfType<Grid>().SelectMany(g => g.Children.OfType<Button>()).Where(b => b.Tag is Attachment))
+            attachment.MaxWidth = Math.Min(280, BubbleText);
+        foreach (var row in Conversation.Children.OfType<Panel>())
+            foreach (var line in row.Children.OfType<Panel>())
+                foreach (var bubble in line.Children.OfType<Border>())
+                    if (bubble.Tag is TextBox content)
+                    {
+                        bubble.MaxWidth = bubbleMax;
+                        if (content.Parent is Panel card)
+                            foreach (var attachments in card.Children.OfType<WrapPanel>())
+                                foreach (var button in attachments.Children.OfType<Button>()) button.MaxWidth = Math.Min(280, BubbleText);
+                        ShowWhenText(content);
+                    }
+    }
+
+    internal void FitWorkspace(double width)
+    {
+        if (width <= 0) return; // not measured yet
+        var compact = width < 1200;
+        MenuHeads.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
+        UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
+        var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
+        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
+        if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
+            MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
+    }
+
+    private void OpenCompactMenu(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = CompactMenu };
+        foreach (var name in new[] { "File", "Edit", "View", "Help" })
+        {
+            var group = new MenuItem { Header = name };
+            foreach (var (header, gesture, action) in MenuItems(name, (IInputElement?)lastText ?? Prompt))
+            {
+                if (header == "-") { group.Items.Add(new Separator()); continue; }
+                var item = new MenuItem { Header = header, InputGestureText = gesture };
+                item.Click += (_, _) => action();
+                group.Items.Add(item);
+            }
+            menu.Items.Add(group);
+        }
+        menu.IsOpen = true;
     }
 
     private string Root => project?.Root is { } root && Directory.Exists(root) ? root : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -47,6 +119,7 @@ public partial class MainWindow
     // Keyboard shortcuts never animate: they run hundreds of times a day.
     private void WorkspaceKeys(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && ChangesOverlay.Visibility == Visibility.Visible) { ToggleChangesExpanded(); e.Handled = true; return; }
         if (Keyboard.Modifiers != ModifierKeys.Control) return;
         switch (e.Key)
         {
@@ -128,6 +201,7 @@ public partial class MainWindow
 
     internal void ShowTool(string name, bool animate = true)
     {
+        if (name != "Changes" && ChangesOverlay.Visibility == Visibility.Visible) ToggleChangesExpanded();
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
@@ -139,6 +213,7 @@ public partial class MainWindow
             ToggleMonitor(this, new RoutedEventArgs());
         if (name != "Activity" && MonitorColumn.Width.Value < 520)
             MonitorColumn.Width = new GridLength(520);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
         ActivityView.Visibility = name == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, view) in tools)
             view.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
@@ -268,7 +343,7 @@ public partial class MainWindow
     private void OpenFile(string path)
     {
         if (fileView is null || fileTitle is null) return;
-        try { fileView.Text = Preview(path); } catch (IOException ex) { fileView.Text = ex.Message; }
+        try { fileView.Text = Preview(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { fileView.Text = ex.Message; }
         fileTitle.Text = Path.GetRelativePath(Root, path) + "  ·  live";
         fileWatch?.Dispose();
         fileWatch = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path)) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size, EnableRaisingEvents = true };
@@ -282,48 +357,6 @@ public partial class MainWindow
             }
             catch (IOException) { } // mid-write; the next change event reloads it
         });
-    }
-
-    private FrameworkElement ChangesView()
-    {
-        if (project?.Root is null)
-        {
-            var choose = new Button { Content = "Choose a folder", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 12, 0, 0) };
-            choose.Click += (_, _) => { if (ChooseFolder()) ShowTool("Changes"); };
-            return new StackPanel { Margin = new Thickness(16), Children = { new TextBlock { Text = "No folder yet", FontWeight = FontWeights.SemiBold, FontSize = 15 },
-                new TextBlock { Text = "Choose the folder this chat works in to see what the agent changed.", Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) }, choose } };
-        }
-        changeList = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 };
-        changeList.SelectionChanged += async (_, _) =>
-        {
-            if (changeList.SelectedItem is not string line || changeView is null || changeTitle is null) return;
-            var path = line[3..].Split(" -> ")[^1].Trim('"');
-            changeTitle.Text = path;
-            changeView.Text = line.StartsWith("??") ? Preview(Path.Combine(Root, path)) : await Git(Root, "diff", "HEAD", "--", path);
-        };
-        var refresh = new Button { Content = "Refresh", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 4, 8, 4), HorizontalAlignment = HorizontalAlignment.Right };
-        refresh.Click += async (_, _) => await LoadChanges();
-        changeTitle = Caption("Select a change to see its diff.");
-        changeView = CodeBox();
-        var top = new DockPanel();
-        DockPanel.SetDock(refresh, Dock.Top);
-        top.Children.Add(refresh);
-        top.Children.Add(changeList);
-        var bottom = new DockPanel();
-        DockPanel.SetDock(changeTitle, Dock.Top);
-        bottom.Children.Add(changeTitle);
-        bottom.Children.Add(changeView);
-        _ = LoadChanges();
-        return Split(top, bottom);
-    }
-
-    private async Task LoadChanges()
-    {
-        if (changeList is null) return;
-        var status = await Git(Root, "status", "--porcelain=v1", "-uall");
-        changeList.ItemsSource = status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(x => x.Length > 3).ToArray();
-        if (changeTitle is not null && changeList.Items.Count == 0)
-            changeTitle.Text = status.Contains("not a git repository") ? "This project is not a git repository." : "No changes.";
     }
 
     private static async Task<string> Git(string root, params string[] args)
@@ -341,79 +374,11 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    internal WebView2? BrowserWeb { get; private set; }
-
     // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
     // that Codex and Claude Code reach through chrome-devtools-mcp.
     private Task<CoreWebView2Environment>? webEnvironment;
     private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
         new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
-
-    // For agents: open the Browser tab if needed and wait for the page engine to start.
-    private async Task<WebView2> OpenBrowserForAgentAsync()
-    {
-        ShowTool("Browser", false);
-        for (var i = 0; i < 100 && BrowserWeb?.CoreWebView2 is null; i++) await Task.Delay(150);
-        return BrowserWeb is { CoreWebView2: not null } web ? web : throw new InvalidOperationException("The in-app browser did not start.");
-    }
-
-    private FrameworkElement BrowserView()
-    {
-        var address = new TextBox { Text = "https://www.google.com", VerticalContentAlignment = VerticalAlignment.Center, MinHeight = 32 };
-        var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(20, 23, 25) };
-        BrowserWeb = web;
-        Button Nav(string glyph, string name, Action act)
-        {
-            var b = new Button { Style = (Style)FindResource("RoundIcon"), Width = 30, Height = 30, ToolTip = name, Content = new TextBlock { Text = glyph, FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 12 } };
-            System.Windows.Automation.AutomationProperties.SetName(b, name);
-            b.Click += (_, _) => { if (web.CoreWebView2 is not null) act(); };
-            return b;
-        }
-        void Go()
-        {
-            var text = address.Text.Trim();
-            var url = Uri.TryCreate(text, UriKind.Absolute, out var full) && full.Scheme is "http" or "https" ? full
-                : !text.Contains(' ') && text.Contains('.') ? new Uri("https://" + text)
-                : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
-            if (web.CoreWebView2 is not null) web.CoreWebView2.Navigate(url.AbsoluteUri);
-        }
-        address.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Go(); e.Handled = true; } };
-        address.GotKeyboardFocus += (_, _) => address.SelectAll();
-        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        foreach (var b in new[] { Nav("", "Back", () => web.GoBack()), Nav("", "Forward", () => web.GoForward()), Nav("", "Reload", () => web.Reload()) })
-        {
-            DockPanel.SetDock(b, Dock.Left);
-            bar.Children.Add(b);
-        }
-        var outside = Nav("", "Open in your browser", () => Process.Start(new ProcessStartInfo(web.Source.AbsoluteUri) { UseShellExecute = true }));
-        DockPanel.SetDock(outside, Dock.Right);
-        bar.Children.Add(outside);
-        address.Margin = new Thickness(6, 0, 6, 0);
-        bar.Children.Add(address);
-        var view = new DockPanel();
-        DockPanel.SetDock(bar, Dock.Top);
-        view.Children.Add(bar);
-        view.Children.Add(new Border { CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = web });
-        view.Loaded += async (_, _) =>
-        {
-            if (web.CoreWebView2 is not null) return;
-            try
-            {
-                await web.EnsureCoreWebView2Async(await WebEnvironment());
-                web.CoreWebView2!.SourceChanged += (_, _) => { if (!address.IsKeyboardFocused) address.Text = web.Source.AbsoluteUri; };
-                if (!browserReady.Task.IsCompleted) Go(); // an agent's first browser_open navigates instead
-                browserReady.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                view.Children.Add(Caption("The browser needs the Microsoft WebView2 runtime: " + ex.Message));
-                browserReady.TrySetException(ex);
-            }
-        };
-        return view;
-    }
-
-    private readonly TaskCompletionSource browserReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
     private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args)
@@ -427,15 +392,17 @@ public partial class MainWindow
             case "terminal_run":
             {
                 var command = Arg("command");
-                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan")
+                var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
+                if (permission is "Ask" or "Plan")
                     Notify(NotifyEvent.Calling, "An agent wants to run a command");
-                if ((RunMode.SelectedItem as string ?? "Ask") is "Ask" or "Plan" &&
+                if (permission is "Ask" or "Plan" &&
                     MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                    return "The user declined to run that command.";
+                    return "Error: the user declined to run that command.";
                 ShowTool("Terminal");
                 Log("Agent ran in Terminal: " + command);
-                return await RunTerminalForAgent(command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+                var root = WorkspaceSession.Current.Value?.Root ?? Root;
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -466,6 +433,12 @@ public partial class MainWindow
             }
             case "browser_run_js":
             {
+                if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl)
+                {
+                    if (MessageBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                        return "Error: the user declined browser control for this task.";
+                    scope.BrowserApproved = true;
+                }
                 var web = await AgentBrowser();
                 Log("Agent ran a script in the Browser");
                 return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
@@ -474,12 +447,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task<WebView2> AgentBrowser()
-    {
-        ShowTool("Browser");
-        await browserReady.Task;
-        return BrowserWeb!;
-    }
+    private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
     internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)
@@ -658,7 +626,7 @@ public partial class MainWindow
             var whole = (int)reveal.Shown;
             var finished = whole >= reveal.Target.Length;
             if (!finished)
-                while (whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
+                while (whole > 0 && whole < reveal.Target.Length && whole - (int)reveal.Shown < 8 && !char.IsWhiteSpace(reveal.Target[whole - 1])) whole++;
             var due = (now - reveal.Painted) * 1000.0 / System.Diagnostics.Stopwatch.Frequency >= 33;
             if (whole != reveal.Drawn && (due || finished))
             {

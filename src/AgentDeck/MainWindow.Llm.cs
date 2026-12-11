@@ -20,7 +20,30 @@ public partial class MainWindow
         return settings with { CodexPaused = settings.CodexPaused || codexOver, ClaudePaused = settings.ClaudePaused || claudeOver };
     }
 
-    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Name) != true).ToArray() };
+    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray() };
+
+    /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
+    internal string NoAgentReason()
+    {
+        var limit = settings.SwitchAtPercent;
+        string? Cloud(string name, bool paused, bool ready, double? used, bool needsCredits = false) =>
+            paused ? $"{name} is paused" :
+            needsCredits ? $"{name} needs the usage credits box ticked" :
+            limit < 100 && used >= limit ? $"{name} is at {used:0}% of its plan and auto-switch is set to {limit}%" :
+            ready ? null : $"{name} is not ready";
+        var local = settings.LocalPaused ? "Ollama is paused" : EffectiveRoster().Models.Any(m => m.Completion) ? null : "no local model is installed";
+        var reasons = new[] { Cloud("Codex", settings.CodexPaused, roster.Codex, CodexUsedPercent), Cloud("Claude Code", settings.ClaudePaused, roster.Claude, ClaudeUsedPercent, !settings.ClaudeCreditsOff), local }.OfType<string>().ToArray();
+        return reasons.Length == 0 ? "No agent fits the selected routing mode. Change the mode in Settings." : "No agent can answer: " + string.Join("; ", reasons) + ". Change this in Settings.";
+    }
+
+    /// <summary>The local model that answers when Codex or Claude declines: an uncensored one if installed, else the chosen local model.</summary>
+    internal LocalModel? RefusalFallback()
+    {
+        if (settings.LocalPaused) return null;
+        var models = EffectiveRoster().Models.Where(m => m.Completion).ToArray();
+        return models.FirstOrDefault(m => System.Text.RegularExpressions.Regex.IsMatch(m.Name, "uncensored|abliterat|dolphin", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            ?? models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
+    }
 
     internal string? SwitchNotice()
     {
@@ -45,7 +68,7 @@ public partial class MainWindow
             Text = $"Now: Codex {(CodexUsedPercent is double c ? $"{c:0}%" : "not read")} · Claude {(ClaudeUsedPercent is double l ? $"{l:0}%" : "not read")}" };
         var local = new StackPanel();
         foreach (var model in roster.Models.Where(m => m.Completion))
-            local.Children.Add(new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Name, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Name, IsChecked = settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
+            local.Children.Add(new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Label, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Id, IsChecked = settings.OffModels?.Contains(model.Id) != true && settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
         if (local.Children.Count == 0)
             local.Children.Add(new TextBlock { Text = "Start Ollama and refresh health to list local models.", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
         apply = s => s with
@@ -58,7 +81,7 @@ public partial class MainWindow
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => "Ollama · " + m.Name)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => "Ollama · " + m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {
@@ -67,10 +90,10 @@ public partial class MainWindow
         body.Children.Clear();
         ComboBox Pick(string[] items, string selected) => new() { ItemsSource = items, SelectedItem = selected, Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 4) };
         TextBlock Hint(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
-        var choices = ModelChoices();
-        var local = EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.Name).ToArray();
-        var planner = Pick(choices, choices.Contains("Claude Opus") ? "Claude Opus" : choices[0]);
-        var worker = Pick(local.Prepend("None").ToArray(), local.FirstOrDefault(m => m.StartsWith("qwen")) ?? local.FirstOrDefault() ?? "None");
+        var choices = ModelChoices().Prepend(AgentKit.Auto).ToArray();
+        var local = EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
+        var planner = Pick(choices, AgentKit.Auto);
+        var worker = Pick(local.Prepend(AgentKit.Auto).Prepend("None").ToArray(), AgentKit.Auto);
         Section(body, "Roles",
             new TextBlock { Text = "Planner / orchestrator" }, planner,
             Hint("Breaks the work down, decides the design, reviews. Never writes the code itself. Few tokens, so a strong model pays off here."),

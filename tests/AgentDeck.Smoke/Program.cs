@@ -7,9 +7,35 @@ static async Task<int> RunAsync(string[] args)
 {
     try
     {
-        WorkspaceUiChecks.Run();
+        if (args.Contains("--connections")) { await CommunicationChecks.RunAsync(); return 0; }
+        if (args.Contains("--github-live"))
+        {
+            using var liveDeadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+            var accounts = await GitHubSync.Import(liveDeadline.Token);
+            Require(accounts.Length > 0, "Live GitHub CLI account discovery and API identity validation");
+            foreach (var account in accounts) { var repos = await GitHubSync.Repos(account, liveDeadline.Token); Require(repos.Length > 0, "Live repository listing for " + account.Login + " (" + repos.Length + " repositories)"); }
+            return 0;
+        }
+        if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args.Contains("--routing"))
+        {
+            CapabilityChecks.Run();
+            await GeneralWorkspaceChecks.RunAsync();
+            await ComputeChecks.RunAsync();
+            return 0;
+        }
+        if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
+        WorkspaceUiChecks.Run(args.Contains("--browser-local"));
+        await GitHubChecks.RunAsync();
+        await CommunicationChecks.RunAsync();
+        await ModelInstallChecks.RunAsync();
+        ConnectorChecks.Run();
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        CapabilityChecks.Run();
+        await GeneralWorkspaceChecks.RunAsync();
+        await ComputeChecks.RunAsync();
         VaultChecks.Run();
         KeyChecks.Run();
         BrowserControlChecks.Run();
@@ -59,6 +85,11 @@ static async Task<int> RunAsync(string[] args)
         await Git(repo, ct, "add", "test.txt");
         await Git(repo, ct, "-c", "user.name=AgentDeck Smoke", "-c", "user.email=smoke@example.invalid", "-c", "commit.gpgSign=false",
             "commit", "-m", "fixture");
+        var meshPeer = Path.Combine(directory, "mesh-peer-checkout");
+        var meshOwner = Path.Combine(directory, "mesh-owner-checkout");
+        await Git(directory, ct, "clone", repo, meshPeer);
+        await Git(directory, ct, "clone", repo, meshOwner);
+        await CheckMesh(directory, meshOwner, meshPeer, args.Contains("--mesh-local"), ct);
         Require(Coordinator.Route(both with { ClaudeCreditsOff = false }, available,
                 [new Assignment(now, Agent.Codex, 2, true, null, null)], false, false, false, now).Agent == Agent.Codex,
             "Credits gate applies even when a stale roster reports Claude ready");
@@ -183,7 +214,7 @@ static async Task<int> RunAsync(string[] args)
             Console.WriteLine($"{models.Length} local models with metadata; {models.Count(m => m.Vision)} advertise vision.");
         if (runLocal)
         {
-            var model = models.First(m => m.Name == "qwen3.5:9b");
+            var model = models.FirstOrDefault(m => m.Name == "qwen3.5:9b") ?? models.First(m => m.Completion);
             var result = await OllamaClient.RunAsync(model, "Reply with only the word MINT.", [], _ => { }, ct);
             Require(result.Text.Trim().Trim('.') == "MINT", $"Actual Ollama response ({result.InputTokens}/{result.OutputTokens} input/output tokens)");
         }
@@ -247,6 +278,92 @@ static async Task<int> RunAsync(string[] args)
         Console.Error.WriteLine(TextSafety.Clean(ex.Message));
         return 1;
     }
+}
+
+static async Task CheckMesh(string directory, string requesterRoot, string workerRoot, bool live, CancellationToken ct)
+{
+    var reviewConfig = CodexClient.McpConfig([DeckTools.Server, "personal.browser"], useTools: false);
+    Require(reviewConfig == "mcp_servers={ \"" + DeckTools.Server + "\" = { enabled = false }, \"personal.browser\" = { enabled = false } }",
+        "Mesh review disables configured Codex tools while preserving the normal connector settings path");
+    const string requester = "01020304";
+    const string worker = "02030405";
+    const string reviewer = "03040506";
+    var origin = Path.Combine(directory, "mesh-origin");
+    var peer = Path.Combine(directory, "mesh-peer");
+    var baseCommit = await GitWorkspace.HeadCommitAsync(requesterRoot, ct);
+    await File.WriteAllTextAsync(Path.Combine(requesterRoot, "test.txt"), "uncommitted requester edit", ct);
+    var now = DateTimeOffset.UtcNow;
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer(worker, "Worker", "qwen3.5:9b", now, baseCommit));
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer(reviewer, "Reviewer", "Cloud review only", now,
+        ReviewProvider: Agent.Codex, TextReady: false));
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer("11111111", "Stale", "qwen3.5:9b", now.AddMinutes(-4), baseCommit));
+    Require(TeamWorkers.Offers(origin, now).Length == 2 &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Code, baseCommit, now)?.Machine == worker &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Review, null, now)?.Machine == reviewer &&
+        TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Code, new string('a', 40), now) is null,
+        "Mesh routes coding jobs by exact Git base and cloud reviews by provider while excluding stale offers");
+    TeamWorkers.Advertise(origin, new MeshWorkerOffer("40404040", "Other worker", "qwen3.5:4b", now));
+    var first = TeamWorkers.Send(origin, requester, worker, "Answer this routine question.");
+    Require(TeamWorkers.ChooseWorker(origin, requester, MeshJobKind.Text, null, now)?.Machine == "40404040",
+        "Mesh sends text to the compatible worker with fewer pending jobs");
+    TeamWorkers.Cancel(origin, first, requester);
+    Require(TeamWorkers.Status(origin, first, now).State == MeshJobState.Cancelled, "Mesh sender can cancel a queued request");
+
+    var code = TeamWorkers.Send(origin, requester, worker,
+        "Create a file named mesh-note.txt in the project root containing exactly MESH_OK. Use the write_file tool. Do not change any other file.",
+        MeshJobKind.Code, baseCommit);
+    var originFiles = Path.Combine(origin, "agentdeck-workers");
+    var peerFiles = Path.Combine(peer, "agentdeck-workers");
+    Directory.CreateDirectory(peerFiles);
+    File.Copy(Path.Combine(originFiles, $"code-{code.Id:N}.json"), Path.Combine(peerFiles, $"code-{code.Id:N}.json"));
+    var wrongWorkerRejected = false;
+    try { TeamWorkers.Start(peer, code, reviewer); }
+    catch (InvalidOperationException) { wrongWorkerRejected = true; }
+    Require(wrongWorkerRejected, "Only the assigned mesh worker can start a job");
+    TeamWorkers.Start(peer, code, worker);
+    Require(TeamWorkers.Status(peer, code, now).State == MeshJobState.Running, "Mesh records an approved job as running");
+
+    var workerStorage = Path.Combine(directory, "mesh-worker-trees");
+    if (live)
+    {
+        var model = (await OllamaClient.DiscoverAsync(ct)).Where(LocalWorker.Supports)
+            .OrderByDescending(m => m.Name == "qwen36-coding-q3:latest").ThenBy(m => m.Parameters).FirstOrDefault()
+            ?? throw new InvalidOperationException("The live mesh test needs a locally installed model with a tool-call template.");
+        await MeshCode.RunAsync(peer, code, worker, workerRoot, workerStorage, null, model, _ => { }, ct);
+    }
+    else
+    {
+        var fixture = await GitWorkspace.CreateAtHeadAsync(workerRoot, baseCommit, workerStorage, ct);
+        var sandbox = new WorkerSandbox(fixture, workerStorage, null);
+        sandbox.Write("mesh-note.txt", "MESH_OK");
+        TeamWorkers.Complete(peer, code, worker, "Added the note.", model: "fixture", edits: await MeshCode.ExportAsync(sandbox, ct));
+    }
+    var scratch = await GitWorkspace.CreateAtHeadAsync(workerRoot, baseCommit, workerStorage, ct);
+    await GitWorkspace.RemoveAsync(workerRoot, scratch, workerStorage, ct);
+    Require(!Directory.Exists(scratch) && !(await GitWorkspace.BranchesAsync(workerRoot, ct)).Contains("agentdeck/" + Path.GetFileName(scratch)), "A finished scratch worktree and its branch are removed");
+    File.Copy(Path.Combine(peerFiles, $"result-{code.Id:N}.json"), Path.Combine(originFiles, $"result-{code.Id:N}.json"));
+    var completed = TeamWorkers.Status(origin, code, now);
+    Require(completed is { State: MeshJobState.Completed, Result.Edits: { Length: 1 } }, "Mesh receives the worker's code result through the second synced folder");
+    var imported = await MeshCode.ImportAsync(requesterRoot, Path.Combine(directory, "mesh-review-trees"), baseCommit, completed.Result!.Edits!, ct);
+    Require((await File.ReadAllTextAsync(Path.Combine(imported.Root, "mesh-note.txt"), ct)).Trim() == "MESH_OK" &&
+        !File.Exists(Path.Combine(requesterRoot, "mesh-note.txt")) && !File.Exists(Path.Combine(workerRoot, "mesh-note.txt")),
+        "Mesh imports proposed work into a review worktree without changing either checkout");
+    var review = TeamWorkers.Send(origin, requester, reviewer, "Review the note.", MeshJobKind.Review, reviewOf: code.Id);
+    Require(TeamWorkers.Queue(origin, reviewer).Any(j => j.Request.ReviewOf == code.Id && j.State == MeshJobState.Queued),
+        "Mesh connects the cloud review job to its original coding result");
+    var reviewStorage = Path.Combine(directory, "mesh-review-trees");
+    await GitWorkspace.CommitAsync(imported.Root, reviewStorage, "mesh: review the note", imported.Changed, ct);
+    var kept = await GitWorkspace.HeadCommitAsync(imported.Root, ct);
+    var dirtyBlocked = false;
+    try { await GitWorkspace.MergeReviewedMeshAsync(requesterRoot, "main", imported.Root, reviewStorage, baseCommit, kept, ct); }
+    catch (InvalidOperationException ex) when (ex.Message.Contains("Commit or stash")) { dirtyBlocked = true; }
+    Require(dirtyBlocked && !File.Exists(Path.Combine(requesterRoot, "mesh-note.txt")), "Mesh merge preserves a dirty target checkout");
+    await Git(requesterRoot, ct, "restore", "test.txt");
+    await GitWorkspace.MergeReviewedMeshAsync(requesterRoot, "main", imported.Root, reviewStorage, baseCommit, kept, ct);
+    Require(await GitWorkspace.HeadCommitAsync(requesterRoot, ct) == kept &&
+        (await File.ReadAllTextAsync(Path.Combine(requesterRoot, "mesh-note.txt"), ct)).Trim() == "MESH_OK",
+        "Mesh fast-forwards a clean target to the explicitly reviewed commit");
+    if (live) Require(true, "A real local model produced the mesh code changes");
 }
 
 static void CreateImage(string path)

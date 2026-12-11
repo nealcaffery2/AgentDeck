@@ -51,6 +51,8 @@ internal sealed class ColorChoice : StackPanel
         var b = new Border { Height = 26, Margin = new Thickness(2), CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(Appearance.Parse(hex)!.Value), BorderThickness = new Thickness(2), Tag = hex, Cursor = Cursors.Hand, ToolTip = hex };
         System.Windows.Automation.AutomationProperties.SetName(b, "Color " + hex);
         b.MouseLeftButtonUp += (_, _) => Text = hex;
+        b.Focusable = true;
+        b.KeyDown += (_, e) => { if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Space) { Text = hex; e.Handled = true; } };
         return b;
     }
 

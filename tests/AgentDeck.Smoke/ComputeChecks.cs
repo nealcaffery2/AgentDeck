@@ -1,0 +1,66 @@
+using AgentDeck;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+
+internal static class ComputeChecks
+{
+    private sealed class Backend : HttpMessageHandler
+    {
+        public int Calls;
+        public JsonObject? Last;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            Last = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!.AsObject();
+            return new(HttpStatusCode.OK) { Content = new StringContent("{\"message\":{\"content\":\"REMOTE_OK\"},\"done\":true,\"prompt_eval_count\":4,\"eval_count\":2}\n", Encoding.UTF8, "application/x-ndjson") };
+        }
+    }
+    public static async Task RunAsync()
+    {
+        void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+        var tcp = new TcpListener(IPAddress.Loopback, 0); tcp.Start(); var port = ((IPEndPoint)tcp.LocalEndpoint).Port; tcp.Stop();
+        var key = ComputeHost.NewKey(); var backend = new Backend(); var policy = new ComputeShare(true, ["fixture"], 4096, Browser: true);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)); var ct = timeout.Token;
+        var node = new ComputeNode("home", "Home PC", $"http://127.0.0.1:{port}", Connectors.Protect(key));
+        // Size 0 (unknown) so the check does not depend on this PC's free memory: a sized model is hidden when the device is short on RAM.
+        LocalModel[] inventory = [new("fixture", ["completion", "tools"], Bytes: 0)];
+        using (var host = new ComputeHost(policy, key, port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)) { Tools = (name, _, _) => Task.FromResult("owner tool: " + name) })
+        {
+            using var wrong = new HttpClient();
+            var unauthorized = await wrong.GetAsync(node.Url + "/agentdeck/node", ct);
+            Check(unauthorized.StatusCode == HttpStatusCode.Unauthorized && backend.Calls == 0, "Unpaired devices cannot discover models or start inference");
+            var probe = await ComputeDevices.ProbeAsync(node, ct);
+            Check(probe.Manifest?.Models.Single().Name == "fixture" && ComputeDevices.Models([probe]).Single().Source == "home", "Authenticated discovery identifies the owner device and remote model source");
+            ComputeDevices.Configure([node]);
+            var model = ComputeDevices.Models([probe]).Single();
+            var reply = await OllamaClient.RunAsync(model, "Reply REMOTE_OK", [], _ => { }, ct);
+            Check(reply.Text == "REMOTE_OK" && backend.Last?["model"]?.ToString() == "fixture" && backend.Calls == 1, "Selected remote-model inference uses the paired endpoint and preserves streaming output");
+            using var client = ComputeDevices.Client(node);
+            var badModel = await client.PostAsJsonAsync("api/chat", new { model = "not-shared", messages = new[] { new { role = "user", content = "test" } } }, ct);
+            Check(badModel.StatusCode == HttpStatusCode.BadRequest && backend.Calls == 1, "Host model allowlists are enforced before any inference");
+            var forbidden = await client.PostAsJsonAsync("api/pull", new { name = "fixture" }, ct);
+            Check(forbidden.StatusCode == HttpStatusCode.NotFound, "Compute host cannot proxy model installs or arbitrary endpoints");
+            var control = await client.PostAsJsonAsync("agentdeck/tools", new { name = "computer_click", arguments = new { x = 1 } }, ct);
+            Check(control.StatusCode == HttpStatusCode.Forbidden, "Inference/browser grants do not grant computer control");
+            var allowed = await client.PostAsJsonAsync("agentdeck/tools", new { name = "browser_read", arguments = new { } }, ct);
+            Check(allowed.IsSuccessStatusCode, "Remote browser calls require a separate owner grant");
+            var payload = JsonNode.Parse("""{"model":"fixture","messages":[{"role":"user","content":"test"}],"options":{"num_ctx":999999,"num_predict":999999,"num_gpu":9999}}""")!.AsObject();
+            ComputeHost.Validate(payload, policy);
+            Check(payload["options"]?["num_ctx"]!.GetValue<int>() == 4096 && payload["options"]?["num_gpu"] is null, "Owner context/output limits replace untrusted runtime allocation options");
+        }
+        using (var revoked = new ComputeHost(policy, ComputeHost.NewKey(), port, requireIdentity: false, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)))
+            Check((await ComputeDevices.ProbeAsync(node, ct)).Manifest is null, "Rotating the owner's key revokes an existing pairing");
+        using (var privateHost = new ComputeHost(policy, key, port, requireIdentity: true, backend, _ => Task.FromResult(inventory), _ => Task.FromResult<IDisposable?>(null)))
+        {
+            using var client = ComputeDevices.Client(node);
+            Check((await client.GetAsync("agentdeck/node", ct)).StatusCode == HttpStatusCode.Forbidden, "Production host also requires the Tailscale identity header");
+        }
+        ComputeDevices.Configure([]);
+        try { ComputeDevices.Endpoint("http://192.168.1.2:11434"); Check(false, "plain LAN"); }
+        catch (InvalidOperationException) { Check(true, "Pairing refuses an unencrypted LAN endpoint"); }
+    }
+}

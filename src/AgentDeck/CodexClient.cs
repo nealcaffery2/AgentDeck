@@ -8,6 +8,7 @@ internal sealed class CodexClient : IDisposable
 {
     private readonly ProviderProcess process;
     private int nextId;
+    internal Action<JsonElement>? Observe { get; init; }
 
     private static readonly string[] Isolation = ["--disable", "shell_tool", "--disable", "hooks",
         "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent",
@@ -17,15 +18,24 @@ internal sealed class CodexClient : IDisposable
     // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
     private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
 
-    public CodexClient(string workspace)
+    public CodexClient(string workspace, (string Id, string Url)? connector = null, bool useTools = true)
     {
         Directory.CreateDirectory(workspace);
-        var off = UserServers.Value.SelectMany(name => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_-]+$")
-            ? new[] { "-c", $"mcp_servers.{name}.enabled=false" }
-            : throw new InvalidOperationException($"Codex has an MCP server AgentDeck cannot switch off ({name}), so AgentDeck did not start it."));
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", .. Isolation, "-c", BrowserTool.CodexConfig, .. off,
+            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
+    }
+
+    internal static string McpConfig(IEnumerable<string> names, (string Id, string Url)? connector = null, bool useTools = true)
+    {
+        if (!useTools)
+            return "mcp_servers={ " + string.Join(", ", names.Select(name => $"{JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
+        var managed = (BrowserTool.IncludeConnectors ? Connectors.CodexIds : []).Append(DeckTools.Server).Concat(BrowserTool.AttachChrome ? [BrowserTool.Server] : Array.Empty<string>()).ToHashSet();
+        var extra = connector is { } c && !managed.Contains(c.Id) ? $", {JsonSerializer.Serialize(c.Id)} = {{ url = {JsonSerializer.Serialize(c.Url)}, enabled = true, startup_timeout_sec = 30 }}" : "";
+        if (connector is { } candidate) managed.Add(candidate.Id);
+        // One override: repeated mcp_servers overrides replace each other. Inline TOML also preserves dotted names.
+        return BrowserTool.CodexConfig[..^2] + extra + string.Concat(names.Where(name => !managed.Contains(name))
+            .Select(name => $", {JsonSerializer.Serialize(name)} = {{ enabled = false }}")) + " }";
     }
 
     internal static string[] ListUserServers()
@@ -37,15 +47,17 @@ internal sealed class CodexClient : IDisposable
         using var cli = System.Diagnostics.Process.Start(start)!;
         _ = cli.StandardError.ReadToEndAsync();
         var output = cli.StandardOutput.ReadToEndAsync();
-        if (!cli.WaitForExit(30_000) || cli.ExitCode != 0)
+        var exited = cli.WaitForExit(30_000);
+        if (!exited) try { cli.Kill(entireProcessTree: true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        if (!exited || cli.ExitCode != 0)
             throw new InvalidOperationException("Codex could not list its MCP servers, so AgentDeck did not start it.");
         using var list = JsonDocument.Parse(output.Result);
-        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).Where(x => x != BrowserTool.Server && x != DeckTools.Server && Connectors.All.All(c => c.Id != x)).ToArray();
+        return list.RootElement.EnumerateArray().Select(x => x.GetProperty("name").GetString()!).ToArray();
     }
 
     public async Task<string> InitializeAsync(CancellationToken ct)
     {
-        await RequestAsync("initialize", new { clientInfo = new { name = "agentdeck", title = "AgentDeck", version = "0.1.0" } }, ct);
+        await RequestAsync("initialize", new { clientInfo = new { name = "agentdeck", title = "AgentDeck", version = typeof(CodexClient).Assembly.GetName().Version!.ToString(3) } }, ct);
         await process.SendAsync(new { method = "initialized" }, ct);
         var result = await RequestAsync("account/read", new { refreshToken = false }, ct);
         var account = result.Get("account");
@@ -81,6 +93,11 @@ internal sealed class CodexClient : IDisposable
 
     // Set per run by Smart routing; null keeps the old fixed medium effort.
     public static readonly AsyncLocal<string?> Effort = new();
+    public static readonly AsyncLocal<Func<JsonElement, CancellationToken, Task<JsonElement>>?> UserInput = new();
+    public static readonly AsyncLocal<Func<JsonElement, CancellationToken, Task<bool>>?> McpApproval = new();
+    internal static string ApprovalPolicy => UserInput.Value is null && McpApproval.Value is null ? "never" : "on-request";
+    internal static async Task<bool> ReviewMcpAsync(JsonElement request, CancellationToken ct) => request.Str("mode") == "form" &&
+        request.Get("_meta").Str("codex_approval_kind") == "mcp_tool_call" && McpApproval.Value is { } approve && await approve(request.Clone(), ct);
 
     public async Task<AgentResult> RunAsync(string prompt, Attachment[] images, object? schema,
         Action<string> delta, CancellationToken ct)
@@ -89,7 +106,7 @@ internal sealed class CodexClient : IDisposable
         if (!limits.CanRun)
             throw new InvalidOperationException(limits.Display);
         var started = await RequestAsync("thread/start",
-            new { ephemeral = true, approvalPolicy = "never", sandbox = "read-only" }, ct);
+            new { ephemeral = true, approvalPolicy = ApprovalPolicy, sandbox = "read-only" }, ct);
         var id = started.Get("thread").Str("id") ?? throw new InvalidOperationException("Codex did not return a thread ID.");
         var input = new List<object> { new { type = "text", text = prompt } };
         input.AddRange(images.Select(image => new { type = "localImage", path = image.Path }));
@@ -100,7 +117,7 @@ internal sealed class CodexClient : IDisposable
         string? failure = null;
         string? turnId = null;
         var request = await SendAsync("turn/start", new { threadId = id, input, effort = Effort.Value ?? "medium",
-            approvalPolicy = "never", sandboxPolicy = new { type = "readOnly", networkAccess = false }, outputSchema = schema }, ct);
+            approvalPolicy = ApprovalPolicy, sandboxPolicy = new { type = "readOnly", networkAccess = false }, outputSchema = schema }, ct);
         while (true)
         {
             var message = await ReadAsync(ct);
@@ -186,8 +203,22 @@ internal sealed class CodexClient : IDisposable
                 continue;
             using var document = JsonDocument.Parse(line);
             var message = document.RootElement;
+            Observe?.Invoke(message.Clone());
             if (message.Str("method") is string method && message.Get("id").ValueKind is JsonValueKind.Number or JsonValueKind.String)
             {
+                if (method == "mcpServer/elicitation/request")
+                {
+                    var parameters = message.Get("params");
+                    var approved = await ReviewMcpAsync(parameters, ct);
+                    await process.SendAsync(new { id = message.Get("id"), result = new { action = approved ? "accept" : "decline", content = approved ? new { } : null } }, ct);
+                    continue;
+                }
+                if (method is "item/tool/requestUserInput" or "tool/requestUserInput")
+                {
+                    var answer = UserInput.Value is { } ask ? await ask(message.Get("params").Clone(), ct) : JsonSerializer.SerializeToElement(new { answers = new { } });
+                    await process.SendAsync(new { id = message.Get("id"), result = answer }, ct);
+                    continue;
+                }
                 object response = method switch
                 {
                     "item/commandExecution/requestApproval" or "item/fileChange/requestApproval" => new { id = message.Get("id"), result = new { decision = "decline" } },

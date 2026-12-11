@@ -7,21 +7,6 @@ using System.Windows.Threading;
 
 namespace AgentDeck;
 
-// Recurring work an agent does on its own: a prompt on a schedule, switched on and off from the agent's profile.
-internal sealed record Routine(string Id, string AgentId, string Title, string Prompt, int EveryMinutes, bool WeekdaysOnly, bool On, DateTimeOffset? LastRun = null)
-{
-    public string Schedule => (EveryMinutes switch
-    {
-        < 60 => $"Every {EveryMinutes} minutes",
-        60 => "Every hour",
-        < 1440 => $"Every {EveryMinutes / 60} hours",
-        _ => "Every day",
-    }) + (WeekdaysOnly ? " on weekdays" : "");
-
-    public bool Due(DateTimeOffset now) => On && (!WeekdaysOnly || now.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
-        && (LastRun is not { } last || now - last >= TimeSpan.FromMinutes(EveryMinutes));
-}
-
 // The right panel's Overview: the agent's profile and routines, where it works, what fills its context,
 // its connectors, the files it produced and the uncommitted changes. Modeled on Codex and Claude's side panels.
 public partial class MainWindow
@@ -34,22 +19,70 @@ public partial class MainWindow
 
     private void InitOverview()
     {
-        routines = store.Load<List<Routine>>("routines", []);
+        routines = store.Load<List<Routine>>("routines", []).Select(r =>
+        {
+            if (r.LastStatus == "Running") r = r with { LastStatus = "Interrupted during a previous session" };
+            try
+            {
+                var next = r.Next(DateTimeOffset.Now);
+                return r.ProjectId is null ? r with { On = false, RunOnce = false, LastStatus = "Choose a project before enabling", NextRun = next }
+                    : r with { NextRun = r.NextRun ?? next };
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { return r with { On = false, RunOnce = false, LastStatus = "Schedule needs repair" }; }
+        }).ToList();
+        store.Save("routines", routines);
         routineClock.Tick += (_, _) => RunDueRoutine();
         routineClock.Start();
+        Closed += (_, _) => routineClock.Stop();
         RefreshOverview();
     }
 
-    internal void RunDueRoutine()
+    private bool routineRunning;
+    internal async void RunDueRoutine()
     {
-        if (activeRun is not null || project is null) return;
+        if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
+        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && (r.AgentId.Length == 0 || r.AgentId == "smart" || agentProfiles.Any(a => a.Id == r.AgentId)));
+        if (routine is not null) await RunRoutineAsync(routine);
+    }
+
+    private async Task RunRoutineAsync(Routine routine)
+    {
+        if (routineRunning || preparing || activeRun is not null) return;
+        var owner = projects.FirstOrDefault(p => p.Id == routine.ProjectId);
+        if (owner is null) { SaveRoutine(routine with { On = false, LastStatus = "Project unavailable" }); RefreshOverview(); return; }
+        routineRunning = preparing = true;
+        var previous = project; var prompt = Prompt.Text; var attachments = draft.ToArray();
+        var agentName = AgentPick.SelectedItem; var skills = selectedSkills; var runMode = RunMode.SelectedItem;
+        var previousPlan = approvedPlan; var previousFresh = freshContext;
         var now = DateTimeOffset.Now;
-        if (routines.FirstOrDefault(r => r.Due(now) && agentProfiles.Any(a => a.Id == r.AgentId)) is not { } routine) return;
-        SaveRoutine(routine with { LastRun = now });
-        AgentPick.SelectedItem = agentProfiles.First(a => a.Id == routine.AgentId).Name;
-        Prompt.Text = routine.Prompt;
-        Log($"Routine: {routine.Title}");
-        Submit(this, new RoutedEventArgs());
+        var before = runs.Select(r => r.Id).ToHashSet();
+        try
+        {
+            SaveRoutine(routine with { LastRun = now, NextRun = routine.Next(now), LastStatus = "Running", RunOnce = false });
+            ProjectsList.SelectedItem = owner;
+            AgentPick.SelectedItem = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
+            RunMode.SelectedItem = "Ask";
+            Prompt.Text = routine.Prompt;
+            freshContext = true;
+            draft.Clear(); selectedSkills = []; RefreshDraft();
+            ProjectsList.IsEnabled = false;
+            await SubmitPromptAsync();
+            var result = runs.FirstOrDefault(r => !before.Contains(r.Id));
+            var status = result?.Status ?? "Not started: " + ComposerStatus.Text;
+            var output = result is null ? ComposerStatus.Text : entries.LastOrDefault(e => e.Author != "You")?.Text ?? status;
+            SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = status, LastResult = output[..Math.Min(2000, output.Length)] });
+            store.Save("routine-history:" + routine.Id, store.Load<List<string>>("routine-history:" + routine.Id, []).Append($"{now:O} · {status} · {output[..Math.Min(1000, output.Length)]}").TakeLast(30).ToList());
+        }
+        catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }
+        finally
+        {
+            if (previous is not null) ProjectsList.SelectedItem = previous;
+            AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
+            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
+            routineRunning = preparing = false;
+            ProjectsList.IsEnabled = RunButton.IsEnabled = true;
+            RefreshOverview();
+        }
     }
 
     internal void SaveRoutine(Routine routine)
@@ -99,6 +132,7 @@ public partial class MainWindow
         else
             header.Children.Add(new TextBlock { Text = AgentPick.SelectedItem as string ?? SmartRouting, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
         body.Children.Add(header);
+        if (routeLine.Length > 0) body.Children.Add(new TextBlock { Text = routeLine, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 8, 8, 4) });
 
         var recent = runs.Where(r => r.Project == project?.Id).OrderByDescending(r => r.Updated).Take(3).ToList();
         if (recent.Count > 0)
@@ -110,21 +144,22 @@ public partial class MainWindow
             body.Children.Add(Card(list));
         }
 
-        if (agent is not null)
+        body.Children.Add(Head("GitHub"));
+        body.Children.Add(Line("brand:GitHub", ChatRepository?.Repo ?? "Connect a repository", ChatRepository is { } github ? github.Account + " · " + github.Folder : "Link this chat to a personal or work repository", () => ShowGitHub(this, new RoutedEventArgs())));
+        body.Children.Add(Head("Routines"));
+        var routineList = new StackPanel();
+        foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title))
         {
-            body.Children.Add(Head("Routines"));
-            var list = new StackPanel();
-            foreach (var routine in routines.Where(r => r.AgentId == agent.Id).OrderBy(r => r.Title))
-            {
-                var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = routine.On, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.Prompt };
-                System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
-                var id = routine.Id;
-                toggle.Click += (_, _) => SaveRoutine(routines.First(r => r.Id == id) with { On = toggle.IsChecked == true });
-                list.Children.Add(Line("", routine.Title, routine.Schedule, right: toggle));
-            }
-            list.Children.Add(Line("", "Add a routine", "A prompt this agent runs on a schedule", () => AddRoutine(agent)));
-            body.Children.Add(Card(list));
+            var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = routine.On, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.On ? "Pause routine" : "Resume routine" };
+            System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
+            toggle.Click += (_, _) => { var current = routines.First(r => r.Id == routine.Id); SaveRoutine(current with { On = toggle.IsChecked == true, NextRun = current.Next(DateTimeOffset.Now) }); RefreshOverview(); };
+            var runner = agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId)?.Name ?? SmartRouting;
+            var detail = (projects.FirstOrDefault(p => p.Id == routine.ProjectId)?.Name ?? "Missing project") + " · " + runner + " · " + (routine.On ? "Next " + routine.NextRun?.ToLocalTime().ToString("g") : "Paused") + "\n" + (routine.LastStatus ?? "Ready");
+            routineList.Children.Add(Line("", routine.Title, detail, () => ShowRoutine(routines.First(r => r.Id == routine.Id)), toggle));
         }
+        routineList.Children.Add(Line("", "Add a routine", "Smart routing or a saved agent", () => AddRoutine(agent)));
+        routineList.Children.Add(new TextBlock { Text = "Runs while AgentDeck is open. Missed runs execute once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
+        body.Children.Add(Card(routineList));
 
         // Environment: where the agent works.
         body.Children.Add(Head("Environment"));
@@ -134,6 +169,7 @@ public partial class MainWindow
             env.Children.Add(Line("", project.Name, project.Root ?? "No folder yet", project.Root is { } root ? () => Process.Start("explorer.exe", $"\"{root}\"") : null));
         if (environmentLine.Length > 0) env.Children.Add(Line("", environmentLine));
         env.Children.Add(Line("", "Library", Library, OpenLibrary));
+        if (IsTeam) env.Children.Add(Line("", "Mesh job queue", "Assign, run, and review shared project jobs", ShowTeamWorkers));
         body.Children.Add(Card(env));
 
         // Context: what this chat sends to the model, by part.
@@ -145,12 +181,17 @@ public partial class MainWindow
         var connectorList = new StackPanel();
         foreach (var def in Connectors.All)
         {
+            if (def.Id is "agentmail" or "agentphone")
+            {
+                connectorList.Children.Add(Line("brand:" + def.Name, def.Name, CommunicationStatus(def.Id == "agentmail" ? "email" : "phone", ActiveAgent), () => ShowCommunications(this, new RoutedEventArgs()))); continue;
+            }
             var on = Connectors.Active.Any(a => a.Id == def.Id);
             var state = new TextBlock { Text = on ? used.Contains(def.Id) ? "Used" : "On" : "Connect", FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
                 Foreground = (Brush)FindResource(on ? "Mint" : "Blue") };
             connectorList.Children.Add(Line("brand:" + def.Name, def.Name, null, () => ShowConnectors(this, new RoutedEventArgs()), state));
         }
         body.Children.Add(Card(connectorList));
+        body.Children.Add(Line("brand:Hermes", "Hermes runtime", HermesSettings.On ? "Configured · " + HermesSettings.Model : "Set up isolated agent runtime", () => ShowHermes(this, new RoutedEventArgs())));
 
         // Outputs: files agents changed or handed back this session.
         var outputs = sessionActivity.Where(a => a.Kind == ActivityKind.File).Select(a => a.Detail).Concat(entries.TakeLast(20).SelectMany(e => HandedFiles(e.Text)))
@@ -165,8 +206,8 @@ public partial class MainWindow
         }
 
         body.Children.Add(Head("Changes"));
-        body.Children.Add(Card(Line("", changesLine.Length > 0 ? changesLine : "No uncommitted changes", project?.Root is null ? "Set a project folder to track changes" : "Open the diff",
-            () => { if (project?.Root is null) { if (ChooseFolder()) ShowTool("Changes"); } else ShowTool("Changes"); })));
+        body.Children.Add(Card(Line("", project?.Root is { } changeRoot ? Path.GetFileName(changeRoot) + " · " + environmentLine : "No project folder", changesLine.Length > 0 ? changesLine : project?.Root is null ? "Set a project folder to track changes" : "Working tree is clean",
+            () => { if (project?.Root is null && !ChooseFolder()) return; ShowTool("Changes"); if (ChangesOverlay.Visibility != Visibility.Visible) ToggleChangesExpanded(); })));
     }
 
     private FrameworkElement ContextSection()
@@ -214,48 +255,62 @@ public partial class MainWindow
     // Branch, repository and a diff summary for the project folder; cheap git calls, refreshed after each run.
     internal async Task RefreshEnvironmentAsync()
     {
-        if (project?.Root is not { } root || !Directory.Exists(Path.Combine(root, ".git")))
+        if (project?.Root is not { } root)
         {
             (environmentLine, changesLine) = ("", "");
             RefreshOverview();
             return;
         }
-        var branch = (await Git(root, "branch", "--show-current")).Trim();
-        var remote = (await Git(root, "remote", "get-url", "origin")).Trim();
-        var repo = remote.Contains("github.com") ? remote.Split("github.com")[1].Trim(':', '/').Replace(".git", "") : "";
-        environmentLine = branch + (repo.Length > 0 ? "  ·  " + repo : "");
-        var stat = (await Git(root, "diff", "--shortstat", "HEAD")).Trim();
-        changesLine = stat.Replace(" changed", "").Replace("insertions(+)", "+").Replace("insertion(+)", "+").Replace("deletions(-)", "-").Replace("deletion(-)", "-");
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var snapshot = await GitChanges.ReadAsync(root, false, timeout.Token);
+            if (project?.Root != root) return;
+            environmentLine = snapshot.Branch;
+            changesLine = snapshot.Files.Length > 0 ? snapshot.Summary : "";
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        { environmentLine = "Git unavailable"; changesLine = ShortError(ex); }
         RefreshOverview();
     }
 
-    private void AddRoutine(AgentProfile agent)
+    private void AddRoutine(AgentProfile? agent, Routine? existing = null)
     {
-        SettingsTitle.Text = $"New routine for {agent.Name}";
-        var body = SettingsBody;
-        body.Children.Clear();
-        var title = new TextBox { MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
-        var prompt = new TextBox { MinHeight = 110, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        System.Windows.Automation.AutomationProperties.SetName(title, "Routine name");
-        System.Windows.Automation.AutomationProperties.SetName(prompt, "What the agent should do");
-        var every = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = new[] { "Every 30 minutes", "Every hour", "Every 4 hours", "Every day" }, SelectedIndex = 1 };
-        var weekdays = new CheckBox { Content = "Weekdays only", IsChecked = true, Margin = new Thickness(0, 10, 0, 0) };
-        var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, Margin = new Thickness(0, 8, 0, 0) };
+        SettingsTitle.Text = existing is null ? $"New routine for {agent?.Name ?? SmartRouting}" : "Edit " + existing.Title;
+        var body = SettingsBody; body.Children.Clear();
+        TextBox Input(string value, string label) { var input = new TextBox { Text = value, MinHeight = 32, Margin = new Thickness(0, 4, 0, 8) }; System.Windows.Automation.AutomationProperties.SetName(input, label); return input; }
+        TextBlock Label(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 8, 0, 0) };
+        var title = Input(existing?.Title ?? "", "Routine name");
+        var prompt = Input(existing?.Prompt ?? "", "What the agent should do");
+        prompt.MinHeight = 110; prompt.MaxHeight = 240; prompt.AcceptsReturn = true; prompt.TextWrapping = TextWrapping.Wrap; prompt.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        var runner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = agentProfiles.Select(a => a.Name).Prepend(SmartRouting).ToArray(), SelectedItem = agent?.Name ?? SmartRouting };
+        var owner = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = projects, DisplayMemberPath = "Name", SelectedItem = projects.FirstOrDefault(p => p.Id == existing?.ProjectId) ?? project };
+        var daily = new CheckBox { Content = new TextBlock { Text = "Run at a local time instead of an interval", TextWrapping = TextWrapping.Wrap }, IsChecked = existing?.Time is not null, Margin = new Thickness(0, 10, 0, 0) };
+        var minutes = Input((existing?.EveryMinutes > 0 ? existing.EveryMinutes : 60).ToString(), "Interval in minutes");
+        var time = Input(existing?.Time ?? "09:00", "Local time HH:mm");
+        var zone = Input(existing?.TimeZone ?? TimeZoneInfo.Local.Id, "Time zone");
+        var days = Input(existing?.Days is { Length: > 0 } selected ? string.Join(", ", selected) : "", "Weekdays, comma-separated");
+        var weekdays = new CheckBox { Content = "Weekdays only", IsChecked = existing?.WeekdaysOnly ?? false, Margin = new Thickness(0, 10, 0, 0) };
+        var error = Label(""); error.Foreground = Brushes.IndianRed;
         var save = new Button { Content = "Save routine", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) };
         save.Click += (_, _) =>
         {
-            if (title.Text.Trim().Length == 0 || prompt.Text.Trim().Length == 0) { error.Text = "Give it a name and say what to do."; return; }
-            var minutes = new[] { 30, 60, 240, 1440 }[Math.Max(0, every.SelectedIndex)];
-            SaveRoutine(new Routine(Guid.NewGuid().ToString("N"), agent.Id, title.Text.Trim(), prompt.Text.Trim(), minutes, weekdays.IsChecked == true, true, DateTimeOffset.Now));
-            CloseSettings(this, new RoutedEventArgs());
-            RefreshOverview();
+            try
+            {
+                if (title.Text.Trim().Length is < 1 or > 180 || prompt.Text.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Provide a name (up to 180 characters) and task (up to 12,000 characters).");
+                var interval = daily.IsChecked == true ? 0 : int.TryParse(minutes.Text, out var parsed) ? parsed : throw new InvalidOperationException("Enter an interval in minutes.");
+                var selectedDays = days.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(d => Enum.TryParse<DayOfWeek>(d, true, out var day) && Enum.IsDefined(day) ? day : throw new InvalidOperationException("Use full weekday names, separated by commas.")).Distinct().ToArray();
+                var routine = new Routine(existing?.Id ?? Guid.NewGuid().ToString("N"), agentProfiles.FirstOrDefault(a => a.Name == runner.SelectedItem as string)?.Id ?? "smart", title.Text.Trim(), prompt.Text.Trim(), interval, weekdays.IsChecked == true, existing?.On ?? true,
+                    existing?.LastRun, (owner.SelectedItem as Project)?.Id ?? throw new InvalidOperationException("Choose a project for this routine."), zone.Text.Trim(), daily.IsChecked == true ? time.Text.Trim() : null, selectedDays, LastStatus: existing?.LastStatus, LastResult: existing?.LastResult);
+                routine = routine with { NextRun = routine.Next(DateTimeOffset.Now) };
+                SaveRoutine(routine); CloseSettings(this, new RoutedEventArgs()); RefreshOverview();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or TimeZoneNotFoundException or InvalidTimeZoneException or ArgumentException) { error.Text = ShortError(ex); }
         };
-        Section(body, "Routine", new TextBlock { Text = "Name", FontSize = 12 }, title, new TextBlock { Text = "What to do each time", FontSize = 12, Margin = new Thickness(0, 10, 0, 0) }, prompt,
-            new TextBlock { Text = "How often", FontSize = 12, Margin = new Thickness(0, 10, 0, 0) }, every, weekdays,
-            new TextBlock { Text = "Runs in the open project while AgentDeck is open, when no other run is going.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
-        body.Children.Add(save);
-        body.Children.Add(error);
-        SettingsPanel.Visibility = Visibility.Visible;
-        Motion.SlideIn(SettingsPanel);
+        Section(body, "Task", Label("Name"), title, Label("What to do each time"), prompt, Label("Project"), owner, Label("Agent"), runner);
+        Section(body, "Schedule", daily, Label("Interval in minutes"), minutes, Label("Local time (HH:mm)"), time, Label("Time zone"), zone, Label("Days (blank means every day)"), days, weekdays,
+            Label("Bound to this project. Runs while AgentDeck is open; your chat draft is preserved. Browser and terminal actions may need your approval."));
+        body.Children.Add(save); body.Children.Add(error);
+        SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }
 }

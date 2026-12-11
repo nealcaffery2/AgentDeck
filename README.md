@@ -1,6 +1,37 @@
 # AgentDeck
 
-AgentDeck is a Windows 11 x64 workspace for Codex, Claude Code, and Ollama. It supports resumable multi-provider text objectives and Qwen-powered edits in isolated Git worktrees.
+<p>
+  <a href="https://github.com/nealcaffery2/AgentDeck/releases/latest/download/AgentDeck-Setup.exe"><img alt="Download for Windows" src="https://img.shields.io/badge/Download%20for%20Windows-Installer-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+  <a href="https://agentdeck-preview.pages.dev"><img alt="Website" src="https://img.shields.io/badge/Website-agentdeck--preview.pages.dev-F38020?style=for-the-badge&logo=cloudflare&logoColor=white"></a>
+</p>
+
+**Website:** https://agentdeck-preview.pages.dev
+
+**Easy install:** click **Download for Windows** and run `AgentDeck-Setup.exe`. It installs for your Windows account (no admin), adds Start menu and desktop shortcuts, and opens AgentDeck when it finishes. Right-click either shortcut to pin it to the taskbar. If Windows SmartScreen says it protected your PC, click **More info**, then **Run anyway**. Run the installer again to update. Install Codex, Claude Code, Ollama, and Git separately for the providers you want.
+
+To build the installer from a checkout (needs the .NET 8 SDK and Inno Setup 6), run `./scripts/Build-Installer.ps1`.
+
+## Smart routing, devices and routines
+
+Preview 0.7 combines Tyler's browser tabs, folder sync and mesh handoff with [isolated Hermes execution and native agent email/phone connections](docs/HERMES_AND_COMMUNICATIONS.md). Connectors includes managed Hermes installation, a real read-only model/tool check, and account verification, identity selection and approved communication tests.
+
+Preview 0.6 adds [GitHub accounts and repository sync](docs/GITHUB_SYNC.md), Auto choices for agent thinkers/workers, conversational agent setup, Markdown import/drop, baseline skills, and cancellable Hugging Face downloads that select the installed model after checking Ollama's capabilities. [Model and agent setup notes](docs/MODELS_AND_AGENTS.md) describe fit estimates, researched model families and remaining runtime limitations.
+
+The router works from the task's required capabilities, not a particular business niche. Research, writing, coding, file analysis, connected-app actions, generated images and routines share the same workspace. Mixed research/code requests retain both requirements. Full mode uses ordinary chat for requests that do not edit code, even when the chat has a project folder.
+
+Eligible models must support the requested images, tools and context. Selection uses model size, loaded state and measured device latency as cost estimates; this is a heuristic, not a quality benchmark. Provider pauses, subscription limits, credits restrictions, manual assignments and Quality-first remain binding. Custom Ollama templates containing only `{{ .Prompt }}` are excluded from tool work even if their metadata advertises tools. An unexecuted local-model action claim is corrected once, then rejected. Automatic fallback is limited to attempts that have not executed any tool.
+
+**Overview → Routines** shows saved schedules across projects. Create a routine in chat or with **Add a routine**, choose Smart routing or a saved agent, and set an interval or local time, time zone and weekdays. Open a routine to edit it, pause/resume, run once or review its history. Each routine belongs to its original project. Scheduled runs preserve the current chat draft. AgentDeck must remain open; overdue schedules execute once, without replaying every missed interval. Native desktop control and a scheduler that runs after AgentDeck exits are not included in this preview.
+
+Older routines without a stored project pause during upgrade. Edit the routine, choose its project, save, then enable it. AgentDeck does not infer ownership from the chat that happens to be open.
+
+**Settings → Devices and tools → Manage devices and image generation** pairs consenting computers with HTTPS URLs and encrypted pairing keys. The owner explicitly enables sharing, chooses models and can revoke the key. The loopback host uses port 47822; configure private Tailscale Serve on port 8443 to expose it to your tailnet. Phone access on port 443 remains separate. Remote inventory reports model capabilities, context, available RAM, loaded state and availability. Remote memory checks are conservative estimates. Inference runs a complete model on one selected computer; RAM is not pooled across devices.
+
+Inference sharing and browser sharing are separate grants. Tools stay on this computer unless the task explicitly requests the paired remote browser. The remote owner reviews each browser action. **My Chrome** uses the existing browser access setting and Chrome's own connection approval. The embedded browser, files and terminal are tied to an expiring task/project session, with activity visible in the right panel. Codex can surface approval questions in AgentDeck; headless checks keep approvals disabled. A live Codex routine-creation check was rejected by automatic approval review under that noninteractive policy, so the interactive approval path still needs a manual check.
+
+Image generation is off until you configure and enable an OpenAI-compatible image provider. It must return PNG base64 output from `images/generations`. Generated images are saved and previewed as real attachments. Provider charges may apply. Verification uses a local fixture and makes no paid image request.
+
+The device protocol has been verified over loopback, including authentication, revocation, model allowlists and limits. Actual home/work pairing still requires setup and a live check on both computers. See [the implementation ledger](docs/plans/capability-compute-routing.md).
 
 Open [the preview release site](site/index.html) locally for the illustrated workflow and version-specific downloads. The static site includes its font, 3D film, and poster and needs no build step.
 
@@ -16,6 +47,10 @@ To republish from a checkout with the .NET 8 SDK, run:
 
 ## Run a task
 
+Dropped images and pasted screenshots show thumbnails before sending and in saved messages. Click a thumbnail for a larger preview. Video attachments show a frame and open a local player on click; they are labeled preview only because video content is not sent to the model. Video frame extraction uses an installed FFmpeg; native playback uses Windows codecs.
+
+Open **Changes** to filter modified files and review a colored, line-numbered diff. **Expand** opens the full review workspace. Choose working changes or compare the branch and working changes with its configured upstream. The Overview Changes card opens the same expanded review.
+
 1. Choose a project, or add one with **+ Add project**. Set or change its directory in **Project tools**.
 2. Open **Settings** to choose a routing mode or Ollama model. **Automatic balanced** uses a rolling seven-day frontier workload estimate and a 50/50 target. **Favor GPT** and **Favor Claude** shift that target to 75/25. Pause switches remove providers from routing. The monitor shows assignments and reported token counts separately.
 3. Attach a PNG or JPEG for model input. Other supported image types can be previewed. Paste screenshots from Windows Snipping Tool with Ctrl+V. A text attachment can add bounded context. **Attach project file** checks the chosen path against the project root and screens common credential files.
@@ -25,6 +60,18 @@ To republish from a checkout with the .NET 8 SDK, run:
 For a multi-step text objective, choose **Orchestrate**. AgentDeck plans a dependency graph, routes independent work to eligible providers, and requests independent review of the result when another provider is available. Follow task and provider status in **Execution**. Use **Cancel** to stop and **Resume objective** to continue a saved run. See [Getting started](audit/GETTING_STARTED.md) for setup and verification.
 
 **Project tools** shows Git status and diffs and lets you configure a validation command. **Build** asks for approval before local workers edit an isolated worktree and presents the diff for review. An eligible tool-capable Ollama model can plan and execute the edit when cloud providers are paused. **Full** can keep changes on the worktree branch after the configured validation passes. Use an approved validation command for trusted projects because it can execute project code.
+
+## Browser tabs and shared project jobs
+
+Use **+** and the close buttons in the Browser tool to manage separate tabs. Your browser permission and task settings also apply to these tabs.
+
+**Project file sync** lets you select a working folder provided by Drive for desktop, Dropbox, another sync client, or an existing Windows share. You can use it as the team folder too. For repository accounts and commits, use the existing **GitHub** panel.
+
+The **Mesh job queue** in Overview (or `/workers`) exchanges asynchronous jobs through the team folder. It works alongside the Compute settings for direct paired inference. To participate, both people open their team projects using the same synced folder, and the worker chooses **Offer this PC**. Leave the worker ID blank for automatic assignment to an available peer.
+
+- **Text answer** uses the chosen on-device Ollama model. Incoming prompts require approval.
+- **Git coding job** requires separate local Git checkouts on the same commit and a tool-capable local model. The worker proposes changes in an isolated worktree and may run their locally configured validation. The requester can open the result in a review worktree, commit it, and explicitly fast-forward a clean checkout at the original base.
+- **Cloud review** is optional. A worker with Codex or Claude enabled can offer review capacity and approves the exact review prompt before it is sent. Browser, terminal, and connector tools are disabled for that review.
 
 ## Use AgentDeck from Claude Code or Codex
 
@@ -44,7 +91,7 @@ codex mcp add agentdeck -- "$PWD\artifacts\mcp\AgentDeck.Mcp.exe"
 
 - **Codex** uses the installed app-server over stdio. Sign in with `codex login` using ChatGPT. The app checks reported subscription windows before a turn and keeps work read-only. Official percentages are shown when available.
 - **Ollama** uses the loopback HTTP service and discovers completion, vision, and other metadata through the installed model inventory. Start Ollama if the service is unavailable. Cloud model entries are excluded.
-- **Claude Code** uses the unmodified installed CLI. When ready, sign in via `claude auth login`, verify in Claude Code that usage credits are off, then unpause Claude in AgentDeck and confirm the corresponding Settings checkbox. The preview adapter streams text with tool access disabled. Live Claude execution still needs verification with an active login.
+- **Claude Code** uses the unmodified installed CLI. When ready, sign in via `claude auth login`, verify in Claude Code that usage credits are off, then unpause Claude in AgentDeck and confirm the corresponding Settings checkbox. Built-in CLI tools are disabled; the adapter explicitly allows configured AgentDeck MCP tools and eligible connectors. Live Claude execution still needs verification with an active login.
 
 Provider references are [Codex app-server](https://learn.chatgpt.com/docs/app-server), [Claude Code CLI automation](https://code.claude.com/docs/en/headless), [Anthropic authentication and usage policy](https://code.claude.com/docs/en/legal-and-compliance), [Ollama chat API](https://docs.ollama.com/api/chat), and the [Agent Skills specification](https://agentskills.io/specification).
 

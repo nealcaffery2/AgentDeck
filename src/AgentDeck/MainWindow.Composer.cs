@@ -55,7 +55,7 @@ public partial class MainWindow
     private FrameworkElement Chip(string text)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal };
-        row.Children.Add(new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = text, FontSize = 12, MaxWidth = 140, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = text, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L3.5,3.5 L7,0"), Stroke = (Brush)FindResource("Muted"), StrokeThickness = 1.2, Margin = new Thickness(7, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Center, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
         return row;

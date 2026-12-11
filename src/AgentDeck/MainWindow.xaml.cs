@@ -11,6 +11,7 @@ namespace AgentDeck;
 
 public partial class MainWindow : Window
 {
+    private const double ProjectsMinimumWidth = 200;
     private readonly DeckStore store;
     private readonly string data;
     private readonly List<Project> projects;
@@ -27,11 +28,16 @@ public partial class MainWindow : Window
         BrowserTool.Enabled = settings.BrowserAccess;
         BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
         BrowserDriver.Open = OpenBrowserForAgentAsync;
+        BrowserDriver.ListTabs = ListBrowserTabs;
+        BrowserDriver.SwitchTab = SwitchBrowserTab;
         BrowserTool.VaultEntries = Vault.Load(store).Count;
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
+        VersionText.Text = BuildLabel;
+        ProjectsColumn.MinWidth = ProjectsMinimumWidth;
         InitWorkspace();
+        InitCompute();
         LoadConnectors();
         InitChat();
         StartTeam();
@@ -61,8 +67,14 @@ public partial class MainWindow : Window
 
     private void ProjectChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (ProjectsList.SelectedItem is not Project selected)
+        if (keepingSelection || ProjectsList.SelectedItem is not Project selected)
             return;
+        if (offeredWorker is { } previous && (previous.ProjectId != selected.Id || previous.Folder != selected.Team))
+        {
+            offeredWorker = null;
+            try { TeamWorkers.Withdraw(previous.Folder, machine); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(ShortError(ex)); }
+        }
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
         if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)
@@ -70,6 +82,7 @@ public partial class MainWindow : Window
         ObjectiveTasks.Text = "";
         ProjectTitle.Text = selected.Name;
         RefreshChips();
+        RefreshModeHint();
         ProjectDetail.Text = selected.Root is null ? selected.Profile : $"{selected.Profile}  ·  {selected.Root}";
         store.Save("selected-project", selected.Id);
         entries = store.Load<List<Entry>>($"entries:{selected.Id}", []);
@@ -89,7 +102,7 @@ public partial class MainWindow : Window
     private void AddProject(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose a development project" };
-        if (activeRun is not null || dialog.ShowDialog(this) != true)
+        if (preparing || activeRun is not null || dialog.ShowDialog(this) != true)
             return;
         var root = dialog.FolderName;
         var added = projects.FirstOrDefault(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
@@ -117,8 +130,17 @@ public partial class MainWindow : Window
         MaxGlyph.Text = max ? "" : "";
     }
 
-    private void ToggleProjects(object sender, RoutedEventArgs e) => TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
-    internal void ToggleMonitor(object sender, RoutedEventArgs e) => TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+    private void ToggleProjects(object sender, RoutedEventArgs e)
+    {
+        ProjectsColumn.MinWidth = ProjectsPanel.Visibility == Visibility.Visible ? 0 : ProjectsMinimumWidth;
+        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
+    }
+    internal void ToggleMonitor(object sender, RoutedEventArgs e)
+    {
+        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+        FitWorkspace(((FrameworkElement)Content).ActualWidth);
+    }
 
     private static void TogglePanel(ColumnDefinition column, UIElement panel, UIElement splitter, double width)
     {
@@ -127,6 +149,22 @@ public partial class MainWindow : Window
         if (visible)
             panel.SetValue(FrameworkElement.TagProperty, column.Width.Value);
         column.Width = new GridLength(visible ? 0 : ((FrameworkElement)panel).Tag as double? ?? width);
+    }
+
+    private void ToggleToolbarPanel(object sender, RoutedEventArgs e)
+    {
+        var title = (string)((Button)sender).Content;
+        if (SettingsPanel.Visibility == Visibility.Visible && SettingsTitle.Text == title)
+        {
+            CloseSettings(sender, e);
+            return;
+        }
+        switch (title)
+        {
+            case "Connectors": ShowConnectors(sender, e); break;
+            case "GitHub": ShowGitHub(sender, e); break;
+            case "Settings": ShowSettings(sender, e); break;
+        }
     }
 
     private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings(false);
@@ -161,11 +199,14 @@ public partial class MainWindow : Window
             new TextBlock { Text = "My message color" }, userBubble, new TextBlock { Text = "Agent message color" }, agentBubble,
             new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         Section(body, "Notifications", NotifySettingsUi(out var readNotify));
+        var devices = new Button { Content = "Manage devices and image generation…", Style = (Style)FindResource("QuietButton") };
+        devices.Click += (_, _) => EditCompute();
+        Section(body, "Devices and tools", devices);
         ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
         var mode = Pick(Coordinator.Modes, settings.Mode);
         var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
-        var model = Pick(roster.Models.Select(x => x.Name).Prepend("Automatic").ToArray(), settings.LocalModel ?? "Automatic");
+        var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var library = new TextBox { Text = settings.LibraryPath ?? "", Margin = new Thickness(0, 4, 0, 6), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
         var browse = new Button { Content = "Choose folder…", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
@@ -299,7 +340,7 @@ public partial class MainWindow : Window
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
-                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : name : settings.LocalModel,
+                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
             settings = applyLlm(settings);
             this.notify = readNotify();
@@ -308,7 +349,7 @@ public partial class MainWindow : Window
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             ApplyAppearance();
-            RenderAll();
+            if (activeRun is null) RenderAll(); // re-rendering mid-run would detach the reply that is still streaming
             CheckForUpdate(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
@@ -355,7 +396,7 @@ public partial class MainWindow : Window
     {
         if (!e.Data.GetDataPresent(DataFormats.FileDrop))
             return;
-        DropOverlay.Visibility = Visibility.Visible;
+        DropOverlay.Visibility = agentMarkdownTarget?.IsDescendantOf(SettingsBody) == true && SettingsPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
     }
@@ -372,7 +413,7 @@ public partial class MainWindow : Window
         DropOverlay.Visibility = Visibility.Collapsed;
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] paths)
             return;
-        ImportFiles(paths);
+        if (!ImportAgentDrop(paths)) ImportFiles(paths);
         e.Handled = true;
     }
 
@@ -440,19 +481,44 @@ public partial class MainWindow : Window
 
     private Button AttachmentButton(Attachment attachment)
     {
-        var label = new StackPanel { Orientation = Orientation.Horizontal };
-        label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = attachment.IsImage ? "IMG" : "FILE", FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+        var media = attachment.IsImage || attachment.IsVideo;
+        var label = new StackPanel { Orientation = media ? Orientation.Vertical : Orientation.Horizontal };
+        var image = new Image { Stretch = Stretch.Uniform };
+        var placeholder = new TextBlock { Text = "Loading preview…", Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        if (media)
+        {
+            var preview = new Grid { Height = 128, Background = (Brush)FindResource("Canvas"), Margin = new Thickness(0, 0, 0, 8) };
+            preview.Children.Add(image); preview.Children.Add(placeholder);
+            if (attachment.IsVideo)
+                preview.Children.Add(new Border { Background = (Brush)FindResource("Panel"), CornerRadius = new CornerRadius(22), Width = 44, Height = 44, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                    Child = new System.Windows.Shapes.Path { Data = Geometry.Parse("M0,0 L0,16 L13,8 Z"), Fill = (Brush)FindResource("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0) } });
+            label.Children.Add(preview);
+        }
+        else label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
+            Child = new TextBlock { Text = "FILE", FontSize = 9, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 });
-        name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0) });
+        name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         label.Children.Add(name);
-        var button = new Button { Content = label, ToolTip = attachment.Path, MaxWidth = 300, Padding = new Thickness(10, 8, 14, 8), Margin = new Thickness(0, 8, 8, 0),
-            HorizontalContentAlignment = HorizontalAlignment.Left };
+        var button = new Button { Content = label, Tag = attachment, ToolTip = attachment.Name, MaxWidth = Math.Min(280, BubbleText), Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 8, 8, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch };
         System.Windows.Automation.AutomationProperties.SetName(button, attachment.Name);
+        if (media)
+        {
+            var started = false;
+            button.Loaded += async (_, _) =>
+            {
+                if (started) return;
+                started = true;
+                image.Source = await Media.ThumbnailAsync(attachment);
+                placeholder.Text = "Preview unavailable";
+                placeholder.Visibility = image.Source is null ? Visibility.Visible : Visibility.Collapsed;
+            };
+        }
         if (attachment.IsImage)
             button.Click += (_, _) => ShowImages([attachment]);
+        else if (attachment.IsVideo)
+            button.Click += (_, _) => Media.PreviewVideo(this, attachment);
         else
             button.Click += (_, _) =>
             {
@@ -513,6 +579,8 @@ public partial class MainWindow : Window
     // The answer stays readable; thinking, code, sources and images go into collapsible sections under it.
     private void ShowAnswer(TextBox content, string raw)
     {
+        var plan = ReadPlan(raw);
+        if (plan is not null) raw = "";
         var code = new List<(string Language, string Body)>();
         var images = new List<(string Alt, Uri Source)>();
         var sources = new List<(string Title, Uri Url)>();
@@ -583,6 +651,8 @@ public partial class MainWindow : Window
         }
 
         var card = (Panel)content.Parent;
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "work-plan").ToArray()) card.Children.Remove(old);
+        if (plan is not null) card.Children.Add(WorkPlanCard(plan));
         var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
             .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
@@ -614,11 +684,16 @@ public partial class MainWindow : Window
             foreach (var (alt, source) in images)
             {
                 var picture = new BitmapImage();
-                picture.BeginInit();
-                picture.UriSource = source;
-                picture.DecodePixelWidth = 480;
-                picture.CacheOption = BitmapCacheOption.OnLoad;
-                picture.EndInit();
+                try
+                {
+                    picture.BeginInit();
+                    picture.UriSource = source;
+                    picture.DecodePixelWidth = 480;
+                    picture.CacheOption = BitmapCacheOption.OnLoad;
+                    picture.EndInit();
+                }
+                // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
+                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
                 var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
                 System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
                 strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
@@ -824,7 +899,7 @@ public partial class MainWindow : Window
     }
 
     // A reply bubble stays hidden until it has answer text; the thinking indicator covers the wait.
-    private static void ShowWhenText(TextBox content)
+    private void ShowWhenText(TextBox content)
     {
         var card = (Panel)content.Parent;
         var empty = content.Text.Length == 0 && card.Children.Count == 3 && ((Panel)card.Children[2]).Children.Count == 0;
@@ -834,32 +909,36 @@ public partial class MainWindow : Window
         else Hug(content);
     }
 
-    private static void HugRich(RichTextBox rich)
+    private void HugRich(RichTextBox rich)
     {
         // Only plain paragraphs shrink; lists, tables and code keep the full width they need.
         if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph)) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
         var plain = new System.Windows.Documents.TextRange(rich.Document.ContentStart, rich.Document.ContentEnd).Text.Trim();
         if (plain.Length == 0) return;
-        var text = new FormattedText(plain, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(rich.FontFamily, rich.FontStyle, FontWeights.SemiBold, rich.FontStretch), rich.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
+        var text = Measured(plain, rich, FontWeights.SemiBold);
         rich.Document.PageWidth = double.NaN;
         rich.Document.PagePadding = new Thickness(0);
-        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
+        rich.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 12);
         rich.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
     // A short message gets a short bubble: the text box is sized to its wrapped text instead of stretching to the maximum width.
-    private static void Hug(TextBox content)
+    private void Hug(TextBox content)
     {
         if (content.Text.Length == 0) return;
-        var text = new FormattedText(content.Text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(content.FontFamily, content.FontStyle, content.FontWeight, content.FontStretch), content.FontSize, Brushes.Black, 1.0) { MaxTextWidth = BubbleText };
-        content.Width = Math.Min(BubbleText, Math.Ceiling(text.Width) + 6);
+        content.Width = Math.Min(BubbleText, Math.Ceiling(Measured(content.Text, content, content.FontWeight).Width) + 12);
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
+    // Measures the way the screen draws: the app uses Display text formatting, whose pixel-snapped glyphs are wider than the default
+    // Ideal mode, so an Ideal measurement came up short and "hello" wrapped as "hell" + "o".
+    private FormattedText Measured(string text, Control box, FontWeight weight) => new(text, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+        new Typeface(box.FontFamily, box.FontStyle, weight, box.FontStretch), box.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(box),
+        VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = BubbleText };
+
     internal const double ChatSize = 13;   // one size and one font for every message
-    private const double BubbleMax = 520, BubbleText = BubbleMax - 32;
+    private double bubbleMax = 520;
+    private double BubbleText => Math.Max(40, bubbleMax - 34);
 
     private TextBox RenderEntry(Entry entry)
     {
@@ -871,7 +950,7 @@ public partial class MainWindow : Window
             row.Children.Add(new TextBlock { Text = Header(entry with { Sender = entry.Sender ?? settings.UserName }), Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 14, 6),
                 HorizontalAlignment = row.HorizontalAlignment });
         else
-            row.Children.Add(new TextBlock { Text = entry.Author, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(14, 0, 0, 6) });
+            row.Children.Add(new TextBlock { Text = DisplayAuthor(entry.Author), Foreground = (Brush)FindResource("Muted"), FontSize = 12, MaxWidth = bubbleMax, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(14, 0, 0, 6) });
         var card = new StackPanel();
         var content = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = ChatSize,
             BorderThickness = new Thickness(0), Background = Brushes.Transparent, Padding = new Thickness(0) };
@@ -889,7 +968,7 @@ public partial class MainWindow : Window
         foreach (var attachment in entry.Attachments)
             files.Children.Add(AttachmentButton(attachment));
         card.Children.Add(files);
-        var bubbleBox = new Border { Child = card, MaxWidth = BubbleMax, Padding = new Thickness(16, 12, 16, 12),
+        var bubbleBox = new Border { Child = card, Tag = content, MaxWidth = bubbleMax, Padding = new Thickness(16, 12, 16, 12),
             Background = bubble, BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(mine || Appearance.Parse(settings.AgentBubble) is not null ? 0 : 1),
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.

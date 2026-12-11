@@ -21,14 +21,15 @@ internal static class BrowserProxy
 
     public static async Task<int> RunAsync()
     {
-        Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
+        // Raw streams, not Console encodings: the desktop exe has no console, and setting an encoding on one throws.
+        var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         var child = Process.Start(new ProcessStartInfo("cmd", $"/c npx -y {Package} " + Connect)
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false)
         }) ?? throw new InvalidOperationException("Could not start chrome-devtools-mcp.");
         var childIn = child.StandardInput;
-        var stdout = Console.Out;
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
         var writeLock = new object();
         void ToChild(string line) { lock (childIn) { childIn.WriteLine(line); childIn.Flush(); } }
         void ToClient(string line) { lock (writeLock) { stdout.WriteLine(line); stdout.Flush(); } }
@@ -45,7 +46,7 @@ internal static class BrowserProxy
             }
         });
 
-        while (Console.ReadLine() is string input)
+        while (stdin.ReadLine() is string input)
         {
             if (string.IsNullOrWhiteSpace(input)) continue;
             JsonNode? request = null;
@@ -53,6 +54,9 @@ internal static class BrowserProxy
             if (request?["method"]?.GetValue<string>() != "tools/call" || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
             try
             {
+                // A script or navigation tool could hand the real value straight back (or to another site), so only typing tools get one.
+                var tool = request["params"]?["name"]?.GetValue<string>() ?? "";
+                if (!FillTool(tool)) throw new InvalidOperationException($"Saved logins can only be typed into a page (fill, fill_form or type_text), not passed to '{tool}'.");
                 var host = await SelectedHostAsync(ToChild);
                 using var store = OpenStore();
                 var entries = Vault.Load(store);
@@ -74,6 +78,8 @@ internal static class BrowserProxy
         await Task.WhenAny(pump, Task.Delay(1000));
         return 0;
     }
+
+    internal static bool FillTool(string name) => name is "fill" or "fill_form" || name.StartsWith("type", StringComparison.Ordinal);
 
     static DeckStore OpenStore()
     {
@@ -100,7 +106,8 @@ internal static class BrowserProxy
     // ponytail: assumes list_pages marks the active page with "selected" on its line. If that format changes this returns null and every fill is refused (fails closed).
     internal static string? SelectedHost(string listPages)
     {
-        var line = listPages.Split('\n').FirstOrDefault(l => l.Contains("selected", StringComparison.OrdinalIgnoreCase));
+        // The marker must be outside the URL: a background tab at https://site/?selectedTab=1 is not the selected page.
+        var line = listPages.Split('\n').FirstOrDefault(l => Regex.Replace(l, @"https?://[^\s\]\)]+", "").Contains("selected", StringComparison.OrdinalIgnoreCase));
         var url = line is null ? null : Regex.Match(line, @"https?://[^\s\]\)]+").Value;
         return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
     }

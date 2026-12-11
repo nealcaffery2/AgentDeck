@@ -29,8 +29,10 @@ internal static class TeamChat
         {
             try
             {
+                // Each PC writes only its own file, so an entry claiming another origin (ours included) is forged or corrupt.
+                var owner = Path.GetFileNameWithoutExtension(file)["chat-".Length..];
                 foreach (var line in File.ReadLines(file))
-                    if (JsonSerializer.Deserialize<Entry>(line) is { Id: not null } entry) result.Add(entry);
+                    if (JsonSerializer.Deserialize<Entry>(line) is { Id: not null } entry && string.Equals(entry.Origin, owner, StringComparison.OrdinalIgnoreCase)) result.Add(entry);
             }
             catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { /* half-synced file: try again next poll */ }
         }

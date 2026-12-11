@@ -7,13 +7,15 @@ using System.Text.Json.Serialization;
 
 namespace AgentDeck;
 
-internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null)
+internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null, string Source = "local", string Device = "This computer", long Bytes = 0, double Parameters = 0, int ContextTokens = 0, bool Loaded = false, double LatencyMs = 0)
 {
+    public string Id => Source == "local" ? Name : Source + "::" + Name;
+    public string Label => Source == "local" ? Name : Name + " @ " + Device;
     public bool Vision => Capabilities.Contains("vision");
     public bool Completion => Capabilities.Contains("completion");
     // Imported Gemma 4 GGUFs can accept think=false without advertising thinking.
     public bool CanDisableThinking => Capabilities.Contains("thinking") || Family == "gemma4";
-    public override string ToString() => $"{Name}  Â·  {string.Join(", ", Capabilities)}";
+    public override string ToString() => $"{Name}  ·  {string.Join(", ", Capabilities)}";
 }
 
 internal static class OllamaClient
@@ -24,32 +26,62 @@ internal static class OllamaClient
     };
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
-    private static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
+    internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
         Directory.CreateDirectory(folder);
         return await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
     }
 
-    public static async Task<string> ResidentStatusAsync(CancellationToken ct)
+    internal static async Task PullAsync(string model, Action<string> report, CancellationToken ct, HttpClient? client = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };
+        using var response = await (client ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Ollama download returned {(int)response.StatusCode}. Start Ollama, check the model's access requirements, and retry.");
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.Trim().Length == 0) continue;
+            using var json = JsonDocument.Parse(line); var item = json.RootElement;
+            if (item.Str("error") is { } error) throw new InvalidOperationException(TextSafety.Clean(error));
+            var status = item.Str("status") ?? "Downloading…";
+            var total = item.Get("total"); var completed = item.Get("completed");
+            if (total.ValueKind == JsonValueKind.Number && total.TryGetInt64(out var bytes) && bytes > 0 && completed.ValueKind == JsonValueKind.Number && completed.TryGetInt64(out var done)) status += $" · {Math.Clamp(done * 100d / bytes, 0, 100):0}% · {done / 1073741824d:0.0}/{bytes / 1073741824d:0.0} GiB";
+            report(status);
+            if (item.Str("status") == "success") return;
+        }
+        throw new InvalidOperationException("Ollama's download stream ended without confirming success. Retry to resume cached layers.");
+    }
+    internal static async Task<string> PrepareHermesModelAsync(string model, CancellationToken ct)
+    {
+        using var response = await Http.PostAsJsonAsync("api/show", new { model }, ct); response.EnsureSuccessStatusCode();
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        var context = data.Get("model_info").ValueKind == JsonValueKind.Object ? data.Get("model_info").EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.ValueKind == JsonValueKind.Number && p.Value.TryGetInt32(out var n) ? n : 0).DefaultIfEmpty().Max() : 0;
+        if (context < 64000) throw new InvalidOperationException("This model does not advertise Hermes' required 64K context capacity. Choose a compatible model.");
+        var alias = "agentdeck-hermes-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(model))).ToLowerInvariant()[..16] + ":64k";
+        using var created = await Http.PostAsJsonAsync("api/create", new { model = alias, from = model, parameters = new { num_ctx = 64000 }, stream = false }, ct);
+        created.EnsureSuccessStatusCode();
+        var result = await created.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (result.Str("status") != "success") throw new InvalidOperationException("Ollama did not confirm the isolated Hermes model configuration: " + TextSafety.Clean(result.Str("error") ?? "unknown result"));
+        return alias;
+    }
+    internal static async Task VerifyHermesContextAsync(string model, CancellationToken ct)
     {
         var state = await Http.GetFromJsonAsync<JsonElement>("api/ps", ct);
-        var loaded = state.Get("models").Items().Take(4).Select(model =>
-        {
-            var vram = model.Get("size_vram");
-            var memory = vram.ValueKind == JsonValueKind.Number && vram.TryGetInt64(out var bytes) ? $" / {bytes / 1073741824.0:0.0} GiB VRAM" : "";
-            return $"{model.Str("name") ?? "Unnamed model"}{memory}";
-        }).ToArray();
-        return loaded.Length == 0 ? "No model loaded" : "Loaded: " + string.Join(", ", loaded);
+        var served = state.Get("models").Items().FirstOrDefault(m => m.Str("name") == model || m.Str("model") == model).Int("context_length");
+        if (served is null or < 64000) throw new InvalidOperationException("Ollama did not report the required live 64K Hermes context. The response was not accepted as verified execution.");
     }
 
     public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
     {
         var list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
+        var loaded = new HashSet<string>();
+        try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded.Add(n); }
+        catch (HttpRequestException) { }
         var result = new List<LocalModel>();
         foreach (var model in list.Get("models").Items())
         {
-            if (model.Str("name") is not string name || name.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) ||
+            if (model.Str("name") is not string name || name.StartsWith("agentdeck-hermes-", StringComparison.Ordinal) || name.EndsWith("-cloud", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith(":cloud", StringComparison.OrdinalIgnoreCase) || model.Str("remote_model") is { Length: > 0 })
                 continue;
             using var response = await Http.PostAsJsonAsync("api/show", new { model = name }, ct);
@@ -58,34 +90,61 @@ internal static class OllamaClient
             var metadata = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
             if (metadata.Str("remote_model") is { Length: > 0 } || metadata.Str("remote_host") is { Length: > 0 })
                 continue;
-            var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>().ToArray();
-            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family")));
+            var capabilities = Capabilities(metadata);
+            var info = metadata.Get("model_info");
+            var context = info.ValueKind == JsonValueKind.Object ? info.EnumerateObject().Where(p => p.Name.EndsWith(".context_length", StringComparison.Ordinal)).Select(p => p.Value.TryGetInt32(out var size) ? size : 0).DefaultIfEmpty(0).Max() : 0;
+            var number = System.Text.RegularExpressions.Regex.Match(metadata.Get("details").Str("parameter_size") ?? "", @"([\d.]+)\s*([BM])", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var parameters = number.Success && double.TryParse(number.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count / (number.Groups[2].Value.Equals("M", StringComparison.OrdinalIgnoreCase) ? 1000 : 1) : 0;
+            result.Add(new LocalModel(name, capabilities, metadata.Get("details").Str("family"), Bytes: model.Get("size") is { ValueKind: JsonValueKind.Number } value && value.TryGetInt64(out var bytes) ? bytes : 0, Parameters: parameters, ContextTokens: context, Loaded: loaded.Contains(name)));
         }
         return result.ToArray();
+    }
+
+    internal static string[] Capabilities(JsonElement metadata)
+    {
+        var capabilities = metadata.Get("capabilities").Items().Select(x => x.GetString()).OfType<string>();
+        // Raw custom templates omit tool definitions and tool-call framing even when GGUF metadata advertises tools.
+        if (System.Text.RegularExpressions.Regex.IsMatch(metadata.Str("template") ?? "", @"^\s*\{\{\s*\.Prompt\s*\}\}\s*$")) capabilities = capabilities.Where(c => c != "tools");
+        return capabilities.ToArray();
     }
 
     /// <summary>One non-streaming chat turn with tool definitions. Returns the assistant message.</summary>
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
     {
-        using var slot = await AcquireInferenceSlotAsync(ct);
-        using var response = await Http.PostAsJsonAsync("api/chat", new
+        var content = messages.ToArray();
+        using var remote = ComputeDevices.Client(model);
+        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
-            model = model.Name, stream = false, think = model.CanDisableThinking ? (bool?)false : null, messages, tools,
-            options = new { temperature = 0.1, num_ctx = 16384, num_predict = 4096 }
+            model = model.Name, stream = false, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
+            options = new { temperature = 0.1, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
+        response.EnsureSuccessStatusCode();
         var body = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
         if (body.Str("error") is not null || !response.IsSuccessStatusCode)
             throw new InvalidOperationException($"Ollama: {TextSafety.Clean(body.Str("error") ?? response.StatusCode.ToString())}");
+        // A step cut off at the output cap may have lost its tool call (a half-written file). Never pass that on as a finished answer.
+        if (body.Str("done_reason") == "length")
+            throw new InvalidOperationException("The local model reached its output limit before finishing this step. Ask for a smaller change, or split the task.");
         return (body.Get("message").Clone(), body.Int("prompt_eval_count"), body.Int("eval_count"));
     }
 
+    internal static int EstimateTokens(IEnumerable<object> messages, object[] tools)
+    {
+        // Conservative text estimate plus an image allowance. Base64 bytes are not text-context tokens.
+        var serialized = JsonSerializer.SerializeToElement(messages);
+        return JsonSerializer.Serialize(tools).Length / 4 + serialized.EnumerateArray().Sum(m =>
+            ((m.Str("content")?.Length ?? 0) + (m.Get("tool_calls").ValueKind == JsonValueKind.Array ? m.Get("tool_calls").GetRawText().Length : 0)) / 4
+            + m.Get("images").Items().Count() * 2048 + 16);
+    }
+
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
-        Action<string> delta, CancellationToken ct, object? schema = null)
+        Action<string> delta, CancellationToken ct, object? schema = null, bool includeLocalSkills = true)
     {
         if (!model.Completion || (images.Length > 0 && !model.Vision))
             throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        prompt = LocalSkills.Augment(prompt);
+        if (includeLocalSkills) prompt = LocalSkills.Augment(prompt);
         var encoded = new List<string>();
         foreach (var image in images)
             encoded.Add(Convert.ToBase64String(await File.ReadAllBytesAsync(image.Path, ct)));
@@ -94,11 +153,12 @@ internal static class OllamaClient
             Content = JsonContent.Create(new
             {
                 model = model.Name, stream = true, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
-                options = new { temperature = 0.2, num_ctx = 8192, num_predict = 1536 }
+                options = new { temperature = 0.2, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
-        using var slot = await AcquireInferenceSlotAsync(ct);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        using var remote = ComputeDevices.Client(model);
+        using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
+        using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         var text = new StringBuilder();
@@ -118,6 +178,13 @@ internal static class OllamaClient
             {
                 if (string.IsNullOrWhiteSpace(text.ToString()))
                     throw new InvalidOperationException($"Ollama returned no answer ({message.Str("done_reason") ?? "no reason reported"}). Try a different local model.");
+                if (message.Str("done_reason") == "length")
+                {
+                    if (schema is not null) throw new InvalidOperationException("The local model reached its output limit before finishing its structured reply. Try a smaller request or a different local model.");
+                    const string cut = "\n\n[The local model reached its length limit, so this answer stops early. Ask it to continue.]";
+                    text.Append(cut);
+                    delta(cut);
+                }
                 return new AgentResult(TextSafety.Clean(text.ToString()), message.Int("prompt_eval_count"), message.Int("eval_count"));
             }
         }

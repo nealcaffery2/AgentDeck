@@ -1,0 +1,234 @@
+using AgentDeck;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows.Controls;
+
+internal static class GeneralWorkspaceChecks
+{
+    private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static void Check(bool ok, string text) { if (!ok) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
+    public static async Task RunAsync()
+    {
+        var definitions = DeckTools.Definitions().OfType<JsonObject>().ToArray();
+        Check(definitions.Single(t => t["name"]!.GetValue<string>() == "routine_list")["annotations"]!["readOnlyHint"]!.GetValue<bool>() &&
+            !definitions.Single(t => t["name"]!.GetValue<string>() == "routine_create")["annotations"]!["readOnlyHint"]!.GetValue<bool>(), "MCP metadata distinguishes reading schedules from creating scheduled work");
+        using var approval = JsonDocument.Parse("""{"mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call"}}""");
+        Check(!await CodexClient.ReviewMcpAsync(approval.RootElement, CancellationToken.None), "Headless MCP approval requests are declined by default");
+        CodexClient.McpApproval.Value = (_, _) => Task.FromResult(true);
+        Check(await CodexClient.ReviewMcpAsync(approval.RootElement, CancellationToken.None), "An explicit approval decision is returned for the installed MCP elicitation protocol");
+        using var unrelated = JsonDocument.Parse("""{"mode":"form","_meta":{"codex_approval_kind":"unrelated"}}""");
+        Check(!await CodexClient.ReviewMcpAsync(unrelated.RootElement, CancellationToken.None), "A tool approval handler cannot approve unrelated form or credential requests");
+        CodexClient.McpApproval.Value = null;
+        var now = new DateTimeOffset(2026, 12, 9, 15, 0, 0, TimeSpan.Zero);
+        var daily = new Routine("daily", "smart", "Daily report", "Analyze market data", 0, false, true, TimeZone: "America/Chicago", Time: "09:30");
+        Check(daily.Next(now) == now.AddMinutes(30), "Daily routines use the saved time zone and exact local time");
+        var weekly = daily with { Days = [DayOfWeek.Monday] };
+        Check(weekly.Next(now).DayOfWeek == DayOfWeek.Monday, "Weekly routines honor selected weekdays");
+        var gap = daily with { Time = "02:30" };
+        var spring = gap.Next(new DateTimeOffset(2027, 3, 14, 6, 0, 0, TimeSpan.Zero));
+        Check(TimeZoneInfo.ConvertTime(spring, TimeZoneInfo.FindSystemTimeZoneById("America/Chicago")).Hour == 3, "A routine in the daylight-saving gap moves to the next valid minute");
+        var interval = daily with { Time = null, EveryMinutes = 60, NextRun = now.AddHours(-10) };
+        Check(interval.Due(now) && !(interval with { NextRun = interval.Next(now) }).Due(now), "Overdue work is claimed once instead of replaying every missed interval");
+        Check((interval with { On = false, RunOnce = true }).Due(now) && !(interval with { On = false, RunOnce = false }).Due(now), "Run once can execute a paused routine without resuming its recurring schedule");
+
+        var calls = new List<string>();
+        var needs = TaskNeeds.Analyze("Inspect the project files and run tests", null, false);
+        using var session = new WorkspaceSession { Needs = needs, Root = "C:/fixture", Invoke = (name, _, _) => { calls.Add(name); return Task.FromResult("ACTUAL_FILE_RESULT"); } };
+        WorkspaceSession.Current.Value = session;
+        var step = 0;
+        var result = await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Inspect files", [], _ => { }, CancellationToken.None,
+            (_, messages, tools, _) =>
+            {
+                Check(tools.Any(t => JsonSerializer.Serialize(t).Contains("file_read")), "A general file task receives actual file tools");
+                if (step++ == 0) return Task.FromResult((JsonDocument.Parse("""{"content":"","tool_calls":[{"function":{"name":"file_read","arguments":{"path":"notes.md"}}}]}""").RootElement.Clone(), (int?)4, (int?)2));
+                Check(JsonSerializer.Serialize(messages).Contains("ACTUAL_FILE_RESULT"), "The model receives executed tool results before its next decision");
+                return Task.FromResult((JsonDocument.Parse("""{"content":"The project file was inspected."}""").RootElement.Clone(), (int?)4, (int?)2));
+            });
+        Check(calls.SequenceEqual(["file_read"]) && result.Text.Contains("inspected"), "Tool execution works for general file tasks without a domain-specific workflow");
+        try { await session.CallAsync("image_generate", [], CancellationToken.None); Check(false, "scope"); } catch (UnauthorizedAccessException) { Check(true, "A task cannot silently acquire unrelated generation capabilities"); }
+        session.Dispose();
+        try { await session.CallAsync("file_read", [], CancellationToken.None); Check(false, "stale"); } catch (InvalidOperationException) { Check(true, "Expired model sessions cannot execute later tool calls"); }
+        using (var unexecuted = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine every hour", null, false), Invoke = (_, _, _) => Task.FromResult("not reached") })
+        {
+            WorkspaceSession.Current.Value = unexecuted;
+            try
+            {
+                await LocalWorkspace.RunAsync(new LocalModel("fixture", ["completion", "tools"]), "Create a routine", [], _ => { }, CancellationToken.None,
+                    (_, _, _, _) => Task.FromResult((JsonDocument.Parse("""{"content":"I saved the routine successfully."}""").RootElement.Clone(), (int?)1, (int?)1)));
+                Check(false, "false action claim");
+            }
+            catch (UnexecutedToolTaskException) { Check(unexecuted.Calls == 0, "Repeated action claims without tool calls are rejected instead of displayed as success"); }
+        }
+
+        var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-generated-fixture", Guid.NewGuid().ToString("N"));
+        using var handler = new ImageFixture();
+        var image = await ImageGeneration.GenerateAsync(new ImageProvider(true, "http://127.0.0.1:51234/v1/", "fixture"), "A diagram", folder, CancellationToken.None, handler);
+        Check(File.Exists(image) && handler.Path == "/v1/images/generations", "Image requests call the configured provider and save a real PNG artifact");
+    }
+
+    public static async Task UiAsync(string folder)
+    {
+        using (var legacyStore = new DeckStore(Path.Combine(folder, "legacy-routines.db")))
+        {
+            legacyStore.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true));
+            legacyStore.Save("routines", new List<Routine> { new("legacy", "smart", "Old routine", "Inspect project files", 60, false, true) });
+            var legacyWindow = new MainWindow(legacyStore, folder);
+            Check(legacyWindow.routines.Single() is { On: false, ProjectId: null }, "Legacy schedules without project ownership pause instead of silently using the currently open project");
+            legacyWindow.Close();
+        }
+        using var store = new DeckStore(Path.Combine(folder, "general-workspace.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, LocalPaused: true, AutoSkills: false));
+        var window = new MainWindow(store, folder);
+        try
+        {
+            var invoke = typeof(MainWindow).GetMethod("RoutineTool", Flags)!;
+            var saved = (string)invoke.Invoke(window, ["routine_create", JsonNode.Parse("""{"title":"Check inventory","prompt":"Review project inventory","every_minutes":60}""")!.AsObject()])!;
+            Check(window.routines.Count == 1 && window.routines[0].AgentId == "smart" && window.routines[0].ProjectId == "general" && saved.Contains("NextRun"), "Chat tool creates a project-bound routine without requiring a saved agent");
+            var id = window.routines[0].Id;
+            invoke.Invoke(window, ["routine_update", new JsonObject { ["id"] = id, ["action"] = "edit", ["every_minutes"] = 120 }]);
+            Check(window.routines.Count == 1 && window.routines[0].EveryMinutes == 120, "Chat edits a routine in place without creating a duplicate");
+            invoke.Invoke(window, ["routine_update", new JsonObject { ["id"] = id, ["action"] = "pause" }]);
+            Check(!window.routines[0].On, "Chat tool pauses a saved routine");
+            invoke.Invoke(window, ["routine_update", new JsonObject { ["id"] = id, ["action"] = "resume" }]);
+            var prompt = (TextBox)window.FindName("Prompt"); prompt.Text = "KEEP MY DRAFT";
+            await (Task)typeof(MainWindow).GetMethod("RunRoutineAsync", Flags)!.Invoke(window, [window.routines[0]])!;
+            Check(prompt.Text == "KEEP MY DRAFT" && window.routines[0].LastStatus!.StartsWith("Not started"), "A routine's routing failure preserves the user's draft and records an honest failure");
+            Check(store.Load<List<string>>("routine-history:" + id, []).Count == 1, "Routine run history persists even when no model is available");
+            var fixture = Path.Combine(folder, "pipe-readable.md"); await File.WriteAllTextAsync(fixture, "PIPE_READ_OK");
+            using (var scope = new WorkspaceSession { ToolPipe = (string)typeof(MainWindow).GetField("taskToolPipe", Flags)!.GetValue(window)!, Needs = TaskNeeds.Analyze("Read project files", null, false), Root = folder, ProjectId = "general", Invoke = (_, _, ct) => File.ReadAllTextAsync(fixture, ct) })
+            {
+                typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, scope); WorkspaceSession.Current.Value = scope;
+                try
+                {
+                    var read = await ReadMcpAsync(folder, false);
+                    var readText = read.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
+                    Check(readText == "PIPE_READ_OK", "A real MCP child reaches the correct desktop instance and executes an authorized read" + (readText == "PIPE_READ_OK" ? "" : ": " + readText));
+                    var denied = await ReadMcpAsync(folder, true);
+                    Check(denied.GetProperty("result").GetProperty("isError").GetBoolean() && scope.Calls == 1, "A different task token cannot execute through the native MCP pipe");
+                }
+                finally { typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, null); }
+            }
+            await HermesChecks.LiveAsync(window, folder);
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_WORKSPACE") is { Length: > 0 } modelName)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                var model = (await OllamaClient.DiscoverAsync(timeout.Token)).First(m => m.Name == modelName);
+                using var session = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine", null, false), ProjectId = "general", Goal = "Create a daily greeting in this temporary test database only.", Stop = timeout.Token,
+                    Invoke = (name, args, _) => Task.FromResult((string)invoke.Invoke(window, [name, args])!) };
+                WorkspaceSession.Current.Value = session;
+                var liveResult = await LocalWorkspace.RunAsync(model, "Create a real routine using routine_create. Title: Daily fixture greeting. Prompt: Translate hello into Spanish. Interval: 1440 minutes. Agent: Smart routing. You must call the tool and then confirm its saved schedule. This is a test database, not the user's real schedules.", [], _ => { }, timeout.Token);
+                Console.WriteLine("Live fixture: calls=" + session.Calls + " answer=" + liveResult.Text);
+                Check(window.routines.Any(r => r.Title == "Daily fixture greeting" && r.EveryMinutes == 1440 && r.AgentId == "smart"), "A real local model creates an actual Smart-routed routine through the tool bridge");
+            }
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CODEX_WORKSPACE") is not null)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CODEX_APPROVAL") == "1" ? 10 : 3));
+                using var session = new WorkspaceSession { Needs = TaskNeeds.Analyze("Create a routine", null, false), ProjectId = "general", Goal = "Create a daily greeting in this temporary test database only.", Stop = timeout.Token,
+                    Invoke = (name, args, _) => Task.FromResult((string)invoke.Invoke(window, [name, args])!) };
+                typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, session);
+                WorkspaceSession.Current.Value = session;
+                var interactive = Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CODEX_APPROVAL") == "1";
+                if (interactive)
+                {
+                    window.Title = "AgentDeck approval test (temporary database)"; window.Show();
+                    CodexClient.UserInput.Value = (question, ct) => window.Dispatcher.InvokeAsync(() => (JsonElement)typeof(MainWindow).GetMethod("CodexUserInput", Flags)!.Invoke(window, [question, ct])!).Task;
+                    CodexClient.McpApproval.Value = (request, ct) => window.Dispatcher.InvokeAsync(() => (bool)typeof(MainWindow).GetMethod("CodexMcpApproval", Flags)!.Invoke(window, [request, ct])!).Task;
+                }
+                try
+                {
+                    using var codex = new CodexClient(Path.Combine(folder, "codex-routine-fixture"))
+                    {
+                        Observe = message =>
+                        {
+                            var method = message.TryGetProperty("method", out var m) ? m.GetString() : null;
+                            if (method?.Contains("request", StringComparison.OrdinalIgnoreCase) == true || method == "item/completed" && message.GetProperty("params").GetProperty("item").GetProperty("type").GetString() == "mcpToolCall")
+                                Console.WriteLine("Codex fixture protocol: " + message.GetRawText());
+                        }
+                    };
+                    await codex.InitializeAsync(timeout.Token);
+                    var cloudResult = await codex.RunAsync("Use AgentDeck's routine_create tool to save a real routine. Title: Codex fixture greeting. Prompt: Translate hello into Spanish. Interval: 1440 minutes. Agent: Smart routing. This is a disposable fixture database. Do not browse or write files; call the routine tool and confirm its saved schedule.", [], null, _ => { }, timeout.Token);
+                    Console.WriteLine("Codex fixture: calls=" + session.Calls + " answer=" + cloudResult.Text);
+                    Check(window.routines.Any(r => r.Title == "Codex fixture greeting" && r.AgentId == "smart") && session.SuccessfulCalls > 0, "A live Codex app-server invokes the authenticated MCP bridge and saves a real router routine");
+                }
+                finally { CodexClient.UserInput.Value = null; CodexClient.McpApproval.Value = null; if (interactive) window.Hide(); typeof(MainWindow).GetField("workspaceSession", Flags)!.SetValue(window, null); }
+            }
+            typeof(MainWindow).GetMethod("EditCompute", Flags)!.Invoke(window, []);
+            Check(((StackPanel)window.FindName("SettingsBody")).Children.Count > 4, "Device and generation settings render in the existing native settings panel");
+            Capture(window, "devices-960", 960);
+            var scroll = Descendants((System.Windows.DependencyObject)window.FindName("SettingsPanel")).OfType<ScrollViewer>().First();
+            scroll.ScrollToBottom();
+            Capture(window, "generation-960", 960);
+            typeof(MainWindow).GetMethod("AddRoutine", Flags)!.Invoke(window, [null, window.routines[0]]);
+            scroll.ScrollToTop();
+            Capture(window, "routine-editor-1320", 1320);
+            ((System.Windows.FrameworkElement)window.FindName("SettingsPanel")).Visibility = System.Windows.Visibility.Collapsed;
+            window.RefreshOverview();
+            Capture(window, "routines-1320", 1320);
+        }
+        finally { window.Close(); }
+    }
+
+    private static async Task<JsonElement> ReadMcpAsync(string folder, bool wrongToken)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var config = JsonDocument.Parse("{" + DeckTools.ClaudeServers + "}");
+        var server = config.RootElement.GetProperty("agentdeck");
+        var start = new System.Diagnostics.ProcessStartInfo(server.GetProperty("command").GetString()!) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("--mcp");
+        foreach (var env in server.GetProperty("env").EnumerateObject()) start.Environment[env.Name] = env.Value.GetString();
+        if (wrongToken) start.Environment["AGENTDECK_TOOL_SESSION"] = "wrong-task";
+        using var process = System.Diagnostics.Process.Start(start)!;
+        try
+        {
+            await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":1,"method":"tools/list"}""");
+            await process.StandardInput.FlushAsync();
+            using var list = JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!);
+            Check(list.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().All(t => t.GetProperty("name").GetString() is "files_list" or "file_read"), "MCP discovery exposes only the active task's allowed tools");
+            await process.StandardInput.WriteLineAsync("""{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"file_read","arguments":{"path":"pipe-readable.md"}}}""");
+            await process.StandardInput.FlushAsync();
+            return JsonDocument.Parse((await process.StandardOutput.ReadLineAsync(timeout.Token))!).RootElement.Clone();
+        }
+        finally { process.StandardInput.Close(); if (!process.HasExited) process.Kill(entireProcessTree: true); }
+    }
+
+    private static IEnumerable<System.Windows.DependencyObject> Descendants(System.Windows.DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i); yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
+        }
+    }
+    private static void Capture(MainWindow window, string name, int width)
+    {
+        var root = (System.Windows.FrameworkElement)window.Content;
+        root.Measure(new System.Windows.Size(width, 900)); root.Arrange(new System.Windows.Rect(0, 0, width, 900)); root.UpdateLayout();
+        var panel = (System.Windows.FrameworkElement)window.FindName("SettingsPanel");
+        if (panel.Visibility == System.Windows.Visibility.Visible)
+            Check(panel.TranslatePoint(new System.Windows.Point(panel.ActualWidth, 0), root).X <= width + 1, "Settings panel stays inside the window at " + width + " DIP");
+        if (Environment.GetEnvironmentVariable("AGENTDECK_AUDIT_IMAGES") is not { Length: > 0 } folder) return;
+        Directory.CreateDirectory(folder);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, 900, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        var background = new System.Windows.Media.DrawingVisual();
+        using (var drawing = background.RenderOpen()) drawing.DrawRectangle((System.Windows.Media.Brush)System.Windows.Application.Current.FindResource("Canvas"), null, new System.Windows.Rect(0, 0, width, 900));
+        bitmap.Render(background);
+        bitmap.Render(root);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var file = File.Create(Path.Combine(folder, name + ".png")); encoder.Save(file);
+    }
+
+    private sealed class ImageFixture : HttpMessageHandler
+    {
+        public string? Path;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Path = request.RequestUri!.AbsolutePath;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT1sAAAAASUVORK5CYII="}]}""", Encoding.UTF8, "application/json") });
+        }
+    }
+}

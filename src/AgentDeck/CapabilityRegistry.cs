@@ -76,7 +76,7 @@ internal static partial class CapabilityRegistry
         }
     }
 
-    private static Capability? ReadSkill(string file, string ecosystem)
+    internal static Capability? ReadSkill(string file, string ecosystem)
     {
         var text = ReadSmall(file, 45000);
         if (text is null) return null;

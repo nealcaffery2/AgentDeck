@@ -1,6 +1,6 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null)
 {
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
@@ -11,7 +11,8 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
 internal sealed record Attachment(string Name, string Path, long Bytes, int Width, int Height)
 {
     public bool IsImage => Width > 0 && Height > 0;
-    public string Detail => IsImage ? $"{Width} × {Height} px" : $"{Bytes:N0} bytes";
+    public bool IsVideo => Media.VideoType(System.IO.Path.GetExtension(Path));
+    public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · preview only" : $"{Bytes:N0} bytes";
 }
 internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null);
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",

@@ -9,8 +9,8 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-internal sealed record Hardware(double RamGb, double VramGb, string Gpu);
-internal sealed record Quant(string Tag, long Bytes);
+internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1);
+internal sealed record Quant(string Tag, long Bytes, string? File = null);
 internal sealed record ModelPick(string Repo, long Downloads, int Likes, Quant? Quant, string Fit);
 
 // Hugging Face model search: find GGUF models, size them against this PC, and pull the chosen quant through Ollama.
@@ -29,25 +29,27 @@ public partial class MainWindow
 
     internal static Hardware DetectHardware()
     {
-        var ram = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0;
+        var memory = ComputeHost.Memory();
+        var ram = memory.Total > 0 ? memory.Total : GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1073741824.0;
         try
         {
-            using var smi = Process.Start(new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total --format=csv,noheader,nounits")
+            using var smi = Process.Start(new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits")
                 { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
+            if (!smi.WaitForExit(3000)) { smi.Kill(true); return new Hardware(ram, 0, "GPU detection timed out", memory.Available); }
             var line = smi.StandardOutput.ReadLine();
-            smi.WaitForExit(5000);
-            if (line?.Split(',') is [var name, var mb] && double.TryParse(mb, out var vram))
-                return new Hardware(ram, vram / 1024, name.Trim());
+            if (line?.Split(',') is [var name, var mb, var free] && double.TryParse(mb, out var vram) && double.TryParse(free, out var available))
+                return new Hardware(ram, vram / 1024, name.Trim(), memory.Available, available / 1024);
         }
         catch (System.ComponentModel.Win32Exception) { } // no NVIDIA driver: CPU and shared memory only
-        return new Hardware(ram, 0, "No NVIDIA GPU found");
+        return new Hardware(ram, 0, "Dedicated GPU capacity unavailable", memory.Available);
     }
 
     // ponytail: 1.5 GB covers context and runtime for ~8k tokens; long contexts need more.
     internal static string Fit(long bytes, Hardware pc)
     {
         var gb = bytes / 1073741824.0 + 1.5;
-        return gb <= pc.VramGb ? "Runs on your GPU" : gb <= pc.RamGb * 0.7 ? "Fits in RAM (slower, CPU)" : "Too big for this PC";
+        if (bytes <= 0) return "Size unavailable";
+        return gb <= (pc.AvailableVram >= 0 ? Math.Min(pc.AvailableVram, pc.VramGb) : pc.VramGb) ? "Runs on your GPU" : gb <= (pc.AvailableRam >= 0 ? Math.Min(pc.AvailableRam, pc.RamGb * 0.7) : pc.RamGb * 0.7) ? "Fits in RAM (slower, CPU)" : "Too big for this PC";
     }
 
     internal static Quant? BestQuant(IEnumerable<Quant> quants, Hardware pc)
@@ -59,15 +61,25 @@ public partial class MainWindow
             ?? ranked.LastOrDefault();
     }
 
-    internal static Quant[] Quants(JsonElement tree) => tree.EnumerateArray()
-        .Select(f => (Path: f.GetProperty("path").GetString() ?? "", Size: f.TryGetProperty("size", out var s) ? s.GetInt64() : 0))
-        .Where(f => f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !f.Path.Contains("mmproj", StringComparison.OrdinalIgnoreCase))
-        .Select(f => (Tag: QuantTag().Match(System.IO.Path.GetFileName(f.Path)).Value, f.Size, Split: Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")))
-        .Where(f => f.Tag.Length > 0)
-        .GroupBy(f => f.Tag.ToUpperInvariant())
-        // Some repos ship a quant both whole and split (00001-of-00003): prefer the whole file, else add the parts up.
-        .Select(g => new Quant(g.Key, g.Any(f => !f.Split) ? g.Where(f => !f.Split).Min(f => f.Size) : g.Sum(f => f.Size)))
-        .ToArray();
+    internal static Quant[] Quants(JsonElement tree)
+    {
+        var files = tree.Items().Select(f => (Path: f.Str("path") ?? "", Size: f.Get("size").ValueKind == JsonValueKind.Number ? f.Get("size").GetInt64() : 0))
+            .Where(f => f.Size > 0 && f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase) && !f.Path.Contains("mmproj", StringComparison.OrdinalIgnoreCase)).ToArray();
+        var candidates = new List<Quant>();
+        foreach (var file in files.Where(f => !Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")))
+        {
+            var tag = QuantTag().Match(System.IO.Path.GetFileName(file.Path)).Value;
+            if (tag.Length > 0) candidates.Add(new(tag.ToUpperInvariant(), file.Size, System.IO.Path.GetFileName(file.Path)));
+        }
+        foreach (var group in files.Where(f => Regex.IsMatch(f.Path, @"-\d{5}-of-\d{5}")).GroupBy(f => Regex.Replace(f.Path, @"-\d{5}-of-\d{5}", "")))
+        {
+            var total = int.Parse(Regex.Match(group.First().Path, @"-\d{5}-of-(\d{5})").Groups[1].Value);
+            var parts = group.Select(f => int.Parse(Regex.Match(f.Path, @"-(\d{5})-of-\d{5}").Groups[1].Value)).Distinct().Order().ToArray();
+            var tag = QuantTag().Match(System.IO.Path.GetFileName(group.Key)).Value;
+            if (tag.Length > 0 && total <= 1000 && parts.SequenceEqual(Enumerable.Range(1, total))) candidates.Add(new(tag.ToUpperInvariant(), group.Sum(f => f.Size)));
+        }
+        return candidates.GroupBy(q => q.Tag).Select(g => g.OrderBy(q => q.File is null).ThenBy(q => q.Bytes).First()).ToArray();
+    }
 
     internal static async Task<ModelPick[]> SearchModels(string query, Hardware pc, CancellationToken ct)
     {
@@ -102,6 +114,9 @@ public partial class MainWindow
         var pc = hardware;
         body.Children.Add(new TextBlock { Text = $"This PC: {pc.Gpu}{(pc.VramGb > 0 ? $" · {pc.VramGb:0} GB VRAM" : "")} · {pc.RamGb:0} GB RAM", Foreground = (Brush)FindResource("Muted"),
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 0, 12) });
+        body.Children.Add(new TextBlock { Text = $"Available RAM: {pc.AvailableRam:0.0} GiB. Fit is a memory estimate with a 1.5 GiB runtime allowance, not a speed or quality benchmark. Longer contexts need more memory. Gated/private HF models require access on your Hugging Face account and Ollama's SSH key setup.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(4, 0, 0, 12) });
+        var access = new Button { Content = "Hugging Face access and Ollama setup…", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
+        access.Click += (_, _) => Process.Start(new ProcessStartInfo("https://huggingface.co/docs/hub/en/ollama") { UseShellExecute = true }); body.Children.Add(access);
         var search = new TextBox { Text = query ?? "", MinHeight = 34, VerticalContentAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(search, "Search Hugging Face models");
         var goals = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
@@ -129,8 +144,9 @@ public partial class MainWindow
                     Motion.Enter(card, 6);
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { if (!ct.IsCancellationRequested) status.Text = "Hugging Face took too long to answer. Try again."; } // a timeout, not a newer search
             catch (HttpRequestException ex) { status.Text = "Hugging Face did not answer: " + ex.Message; }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException) { status.Text = "Hugging Face sent an answer AgentDeck could not read. Check the connection and try again."; }
         }
         search.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Run(); } };
         foreach (var (label, text) in Goals)
@@ -168,20 +184,36 @@ public partial class MainWindow
         var progress = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 11.5, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
         if (pick.Quant is { } quant)
         {
-            var tag = $"hf.co/{pick.Repo}:{quant.Tag}";
-            var get = new Button { Content = "Download", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right,
+            var tag = $"hf.co/{pick.Repo}:{quant.File ?? quant.Tag}";
+            var get = new Button { Content = "Download and use", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right,
                 BorderBrush = (Brush)FindResource("Line"), ToolTip = $"ollama pull {tag}" };
+            var cancel = new Button { Content = "Cancel download", Visibility = Visibility.Collapsed, Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
             get.Click += async (_, _) =>
             {
                 if (pick.Fit == "Too big for this PC" && MessageBox.Show(this, $"{pick.Repo} {quant.Tag} needs about {quant.Bytes / 1073741824.0 + 1.5:0} GB and will likely not run here. Download anyway?",
                     "Model too big", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
                 get.IsEnabled = false;
                 progress.Text = "Starting download…";
-                var ok = await PullModel(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line));
-                progress.Text = ok ? $"Ready in Ollama as {tag}. Pick it as an agent's worker or the Ollama model in Settings." : progress.Text;
-                get.IsEnabled = !ok;
-                if (ok) RefreshHealth(this, new RoutedEventArgs());
+                using var timeout = new CancellationTokenSource(TimeSpan.FromHours(3));
+                cancel.Visibility = Visibility.Visible; cancel.Tag = timeout;
+                try
+                {
+                    await OllamaClient.PullAsync(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line), timeout.Token);
+                    var models = await OllamaClient.DiscoverAsync(timeout.Token);
+                    var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
+                    if (!installed.Completion) throw new InvalidOperationException("The model downloaded but is not available for chat in this Ollama version.");
+                    settings = settings with { LocalModel = installed.Id, LocalPaused = false }; store.Save("settings", settings);
+                    roster = roster with { Models = models.Concat(ComputeDevices.Models(computeProbes)).ToArray() };
+                    RefreshLocalModels();
+                    RenderUsage();
+                    RefreshAgents("Ollama · " + installed.Label);
+                    progress.Text = $"Ready and selected: {installed.Name}. Detected capabilities: {string.Join(", ", installed.Capabilities)}. Set worker/orchestrator choices in Edit agent.";
+                }
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException)
+                { progress.Text = ex is OperationCanceledException ? "Download canceled. Retry to resume cached layers." : ShortError(ex); }
+                finally { get.IsEnabled = true; cancel.Tag = null; cancel.Visibility = Visibility.Collapsed; }
             };
+            cancel.Click += (_, _) => (cancel.Tag as CancellationTokenSource)?.Cancel(); stack.Children.Add(cancel);
             DockPanel.SetDock(get, Dock.Right);
             actions.Children.Add(get);
         }
@@ -192,27 +224,4 @@ public partial class MainWindow
             CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 12, 14, 12), Margin = new Thickness(0, 0, 0, 8) };
     }
 
-    private static async Task<bool> PullModel(string tag, Action<string> report)
-    {
-        var start = new ProcessStartInfo("ollama") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, ArgumentList = { "pull", tag } };
-        try
-        {
-            using var pull = Process.Start(start)!;
-            // Ollama redraws its progress bar with carriage returns; report the latest state.
-            async Task Pump(System.IO.StreamReader reader)
-            {
-                var buffer = new char[512];
-                int read;
-                while ((read = await reader.ReadAsync(buffer)) > 0)
-                {
-                    var text = Regex.Replace(new string(buffer, 0, read), @"\x1B\[[0-9;?]*[A-Za-z]", "");
-                    var last = text.Split('\r', '\n').LastOrDefault(x => x.Trim().Length > 0);
-                    if (last is not null) report(last.Trim());
-                }
-            }
-            await Task.WhenAll(Pump(pull.StandardOutput), Pump(pull.StandardError), pull.WaitForExitAsync());
-            return pull.ExitCode == 0;
-        }
-        catch (System.ComponentModel.Win32Exception) { report("Ollama is not installed or not on PATH."); return false; }
-    }
 }

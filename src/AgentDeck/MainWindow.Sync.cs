@@ -75,7 +75,11 @@ public partial class MainWindow
     {
         machine = store.Load("machine-id", "");
         if (machine.Length == 0) store.Save("machine-id", machine = Guid.NewGuid().ToString("N")[..8]);
-        teamTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, (_, _) => PollTeam(), Dispatcher);
+        teamTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, async (_, _) =>
+        {
+            PollTeam();
+            await PollMeshAsync();
+        }, Dispatcher);
     }
 
     internal bool IsTeam => project?.Team is { Length: > 0 };
@@ -168,6 +172,7 @@ public partial class MainWindow
             project = updated;
             ProjectTitle.Text = updated.Name;
             ProjectsList.Items.Refresh();
+            KeepProjectSelected();
             ApplyAppearance();
             if (shared is not null)
             {

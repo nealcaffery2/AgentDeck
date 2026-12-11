@@ -1,34 +1,43 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using AgentDeck;
 
 internal static class WorkspaceUiChecks
 {
-    public static void Run()
+    public static void Run(bool liveBrowser = false, bool sidebarOnly = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            try { CheckWorkspace(); }
+            try { CheckWorkspace(liveBrowser, sidebarOnly); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
-        if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure.Message}", failure);
+        if (failure is not null) throw new InvalidOperationException($"Workspace UI checks failed: {failure}", failure);
     }
 
-    private static void CheckWorkspace()
+    private static void CheckWorkspace(bool liveBrowser, bool sidebarOnly)
     {
-        var app = new App();
+        var app = new App { IsTestHost = true, ShutdownMode = ShutdownMode.OnExplicitShutdown };
         app.InitializeComponent();
         var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-ui-smoke", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
+        if (!sidebarOnly) FeatureChecks.Run(folder);
         using var store = new DeckStore(Path.Combine(folder, "test.db"));
         store.Save("settings", new Settings(SetupComplete: true));
+        CheckSidebarAndToolbar(store, folder);
+        if (sidebarOnly)
+        {
+            app.Shutdown();
+            return;
+        }
         var window = new MainWindow(store, folder);
         var expected = new Dictionary<string, string>
         {
@@ -38,6 +47,10 @@ internal static class WorkspaceUiChecks
         foreach (var (key, color) in expected)
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
+        var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
+        _ = new ContextMenu { Items = { submenu } };
+        submenu.ApplyTemplate();
+        Require(submenu.Template.FindName("PART_Popup", submenu) is System.Windows.Controls.Primitives.Popup, "Menu items with children have a submenu to open");
         var root = (FrameworkElement)window.Content;
         foreach (var width in new[] { 960d, 1320d })
         {
@@ -65,7 +78,280 @@ internal static class WorkspaceUiChecks
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
+        CheckBugSweep(store, folder);
+        CheckGoalAndChat(folder);
+        if (liveBrowser) CheckLiveBrowser(folder);
         app.Shutdown();
+    }
+
+    private static void CheckSidebarAndToolbar(DeckStore store, string folder)
+    {
+        var window = new MainWindow(store, folder);
+        var root = (DockPanel)window.Content;
+        var toolbar = (StackPanel)((DockPanel)((Border)root.Children[0]).Child).Children[0];
+        void Click(string title) => toolbar.Children.OfType<Button>()
+            .Single(button => Equals(button.Content, title)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Layout()
+        {
+            root.Measure(new Size(1320, 760));
+            root.Arrange(new Rect(0, 0, 1320, 760));
+            root.UpdateLayout();
+        }
+
+        var column = (ColumnDefinition)window.FindName("ProjectsColumn");
+        var splitter = (GridSplitter)window.FindName("ProjectsSplitter");
+        void Drag(double distance)
+        {
+            splitter.RaiseEvent(new DragStartedEventArgs(0, 0));
+            splitter.RaiseEvent(new DragDeltaEventArgs(distance, 0));
+            splitter.RaiseEvent(new DragCompletedEventArgs(distance, 0, false));
+            Layout();
+        }
+        Layout();
+        Drag(-1000);
+        Require(column.ActualWidth == 200, "Dragging the sidebar stops at 200 DIP");
+        Drag(45);
+        Require(column.ActualWidth == 245, "The sidebar can be widened again from its minimum");
+        Click("Projects");
+        Layout();
+        Require(column.ActualWidth == 0 && splitter.Visibility == Visibility.Collapsed, "Projects still hides the sidebar deliberately");
+        Click("Projects");
+        Layout();
+        Require(column.ActualWidth == 245 && splitter.Visibility == Visibility.Visible, "Projects restores the dragged width");
+
+        var drawer = (FrameworkElement)window.FindName("SettingsPanel");
+        var heading = (TextBlock)window.FindName("SettingsTitle");
+        Click("Connectors");
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "Connectors", "Connectors opens its drawer");
+        Click("GitHub");
+        Require(drawer.Visibility == Visibility.Visible && heading.Text == "GitHub", "GitHub switches the open drawer");
+        Click("GitHub");
+        Require(drawer.Visibility == Visibility.Collapsed, "Clicking GitHub again closes its drawer");
+        foreach (var title in new[] { "Settings", "Connectors" })
+        {
+            Click(title);
+            Require(drawer.Visibility == Visibility.Visible && heading.Text == title, $"{title} opens its drawer");
+            Click(title);
+            Require(drawer.Visibility == Visibility.Collapsed, $"Clicking {title} again closes its drawer");
+        }
+
+        typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(window, new Roster(false, false, [new("gemma:latest", ["completion"]), new("qwen:9b", ["completion"], Loaded: true)]));
+        window.RefreshLocalModels();
+        var models = ((ItemsControl)window.FindName("LocalModelsList")).Items.Cast<MainWindow.LocalModelRow>();
+        Require(models.Select(model => model.Label).SequenceEqual(["qwen:9b · Loaded", "gemma:latest"]), "The sidebar lists model names with loaded models first");
+        var fallback = LocalModelArtwork.IconFor("unrecognized-model");
+        var modelIcons = LocalModelArtwork.ModelNames.Select(LocalModelArtwork.IconFor).ToArray();
+        Require(modelIcons.Length == 27 && modelIcons.Distinct().Count() == 27 && !modelIcons.Contains(fallback),
+            "Every installed model has a distinct icon and newly discovered models have a fallback");
+        window.Close();
+    }
+
+    private static void CheckLiveBrowser(string folder)
+    {
+        var data = Path.Combine(folder, "browser-live");
+        Directory.CreateDirectory(data);
+        using var store = new DeckStore(Path.Combine(data, "test.db"));
+        store.Save("settings", new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false));
+        var window = new MainWindow(store, data)
+        {
+            ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -15000, Top = -15000,
+        };
+        var frame = new DispatcherFrame();
+        Exception? failure = null;
+        async Task ExerciseTabs()
+        {
+            window.Show();
+            window.ShowTool("Browser", false);
+            var first = await BrowserDriver.Open!().WaitAsync(TimeSpan.FromSeconds(15));
+            await ShowPage(first, "First page");
+            window.NewBrowserTab();
+            var second = await BrowserDriver.Open!().WaitAsync(TimeSpan.FromSeconds(15));
+            await ShowPage(second, "Second page");
+            Require(!ReferenceEquals(first, second) && first.CoreWebView2.DocumentTitle == "First page" &&
+                second.CoreWebView2.DocumentTitle == "Second page", "Live WebView2 tabs navigate independently");
+            window.ShowTool("Files", false);
+            window.ShowTool("Browser", false);
+            Require(window.SwitchBrowserTab(0) && ReferenceEquals(await BrowserDriver.Open!(), first) &&
+                first.CoreWebView2.DocumentTitle == "First page", "Live browser tab survives switching workspace tools");
+            window.CloseBrowserTab(0);
+            Require(ReferenceEquals(await BrowserDriver.Open!(), second) && second.CoreWebView2.DocumentTitle == "Second page",
+                "Closing a live browser tab preserves its neighbor");
+        }
+
+        static async Task ShowPage(Microsoft.Web.WebView2.Wpf.WebView2 web, string title)
+        {
+            var core = web.CoreWebView2;
+            var complete = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Loaded(object? sender, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs args) =>
+                complete.TrySetResult(args.IsSuccess);
+            core.NavigationCompleted += Loaded;
+            try
+            {
+                core.NavigateToString($"<!doctype html><title>{title}</title><p>AgentDeck tab fixture</p>");
+                Require(await complete.Task.WaitAsync(TimeSpan.FromSeconds(10)), $"Live browser loads {title}");
+            }
+            finally { core.NavigationCompleted -= Loaded; }
+        }
+
+        window.Dispatcher.BeginInvoke(new Action(async () =>
+        {
+            try { await ExerciseTabs(); }
+            catch (Exception ex) { failure = ex; }
+            finally { frame.Continue = false; }
+        }));
+        Dispatcher.PushFrame(frame);
+        window.Close();
+        if (failure is not null) throw new InvalidOperationException("Live browser checks failed.", failure);
+    }
+
+    private static void CheckBugSweep(DeckStore store, string folder)
+    {
+        var window = new MainWindow(store, folder);
+        var root = (FrameworkElement)window.Content;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        if (Motion.On)
+        {
+            var stream = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("Ollama", "", [])])!;
+            typeof(MainWindow).GetMethod("Type", flags)!.Invoke(window, [stream, "First streamed word"]);
+            typeof(MainWindow).GetField("lastTick", flags)!.SetValue(window, System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency);
+            typeof(MainWindow).GetMethod("TypeTick", flags)!.Invoke(window, [null, EventArgs.Empty]);
+            Require(true, "A stream frame before the first character does not index before the answer");
+        }
+        void Layout(double width)
+        {
+            window.FitWorkspace(width);
+            root.Measure(new Size(width, 760));
+            root.Arrange(new Rect(0, 0, width, 760));
+            root.UpdateLayout();
+        }
+        void Capture(string name, double width)
+        {
+            if (Environment.GetEnvironmentVariable("AGENTDECK_AUDIT_IMAGES") is not { Length: > 0 } output) return;
+            Directory.CreateDirectory(output);
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)width, 760, 96, 96, PixelFormats.Pbgra32);
+            var backdrop = new DrawingVisual();
+            using (var dc = backdrop.RenderOpen()) dc.DrawRectangle((Brush)Application.Current.FindResource("Canvas"), null, new Rect(0, 0, width, 760));
+            bitmap.Render(backdrop);
+            bitmap.Render(root);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(output, name + ".png"));
+            encoder.Save(file);
+        }
+        ((StackPanel)window.FindName("Conversation")).Children.Clear();
+        var sample = "Review the strongest real estate videos for investors and wholesalers. Compare the opening hook, the questions viewers ask, and the evidence behind each claim. Build a useful shortlist with clear sources and a concrete angle for the next video.";
+        var human = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", sample, [])])!;
+        var answer = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("Ollama", sample + "\n\n" + sample, [])])!;
+        foreach (var word in new[] { "hello", "please?", "ok", "Why is this not working" })
+        {
+            var shortBox = (TextBox)typeof(MainWindow).GetMethod("RenderEntry", flags)!.Invoke(window, [new Entry("You", word, [])])!;
+            Layout(1320);
+            var shown = shortBox.Tag is RichTextBox { Visibility: Visibility.Visible } richBox ? (FrameworkElement)richBox : shortBox;
+            Require(shown.ActualHeight > 0 && shown.ActualHeight < MainWindow.ChatSize * 2.4, $"A short message stays on one line (\"{word}\", {shown.ActualWidth:0}x{shown.ActualHeight:0})");
+        }
+        var answerBubble = (Border)((FrameworkElement)answer.Parent).Parent;
+        double smallBubble = 0, smallScale = 0;
+        foreach (var width in new[] { 960d, 1100d, 1320d, 1920d, 2560d, 3440d, 960d })
+        {
+            Layout(width);
+            window.ShowTool("Files", false);
+            Layout(width);
+            var monitor = (FrameworkElement)window.FindName("MonitorPanel");
+            Require(monitor.TranslatePoint(new Point(monitor.ActualWidth, 0), root).X <= width + 1, $"Opening Files keeps the workspace inside {width} DIP");
+            foreach (var name in new[] { "RunButton", "ModeChip", "FolderChip", "MoreChip" })
+            {
+                var control = (FrameworkElement)window.FindName(name);
+                Require(control.TranslatePoint(new Point(control.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,
+                    $"{name} stays in the chat column at {width} DIP");
+            }
+            var scale = (ScaleTransform)((FrameworkElement)window.FindName("ConversationContent")).LayoutTransform;
+            if (smallBubble == 0) { smallBubble = answerBubble.MaxWidth; smallScale = scale.ScaleX; }
+            if (width == 3440) Require(answerBubble.MaxWidth > smallBubble && scale.ScaleX > smallScale && ((TextBox)window.FindName("Prompt")).FontSize > MainWindow.ChatSize,
+                "Maximizing grows both message widths and chat text, including existing replies");
+            Require(answerBubble.TranslatePoint(new Point(answerBubble.ActualWidth, 0), root).X <= monitor.TranslatePoint(new Point(), root).X,
+                $"Message bubbles reflow inside the chat at {width} DIP");
+            Capture($"workspace-{width}", width);
+        }
+        Layout(960);
+        Require(((FrameworkElement)window.FindName("CompactMenu")).Visibility == Visibility.Visible, "Narrow title bar keeps menus in one compact control");
+        window.SaveConnectorLogin("composio", "https://connect.composio.dev/mcp", "Codex");
+        var saved = store.Load<List<ConnectorState>>("connectors", []).Single(c => c.Id == "composio");
+        Require(saved.On && saved.SignedIn && saved.OAuthProviders!.SequenceEqual(["Codex"]) && Connectors.CodexServers.Contains("composio") && !Connectors.ClaudeServers.Contains("composio"),
+            "One successful OAuth login is persisted immediately and only reaches its authenticated provider");
+        window.SaveConnectorLogin("composio", "https://connect.composio.dev/mcp", "Claude");
+        Require(Connectors.ClaudeServers.Contains("composio") && store.Load<List<ConnectorState>>("connectors", []).Single(c => c.Id == "composio").OAuthProviders!.Length == 2,
+            "Signing in the second provider preserves the first login");
+        typeof(MainWindow).GetMethod("ShowConnectors", flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+        Layout(960);
+        var panel = (FrameworkElement)window.FindName("SettingsPanel");
+        Require(panel.TranslatePoint(new Point(panel.ActualWidth, 0), root).X <= 961, "Connectors panel fits at minimum window width");
+        var password = Descendants(panel).OfType<PasswordBox>().First();
+        password.ApplyTemplate();
+        Require(password.Background == Application.Current.FindResource("Control") && password.Template.FindName("PART_ContentHost", password) is ScrollViewer,
+            "Connector keys use the dark theme and retain the native password content host");
+        Capture("connectors-960", 960);
+        store.Save("connectors", new List<ConnectorState>());
+        Connectors.Apply([]);
+        window.Close();
+    }
+
+    private static void CheckGoalAndChat(string folder)
+    {
+        using var store = new DeckStore(Path.Combine(folder, "goal-chat.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, Mode: "Local-first", PermissionMode: "Full", AutoSkills: false));
+        store.Save("notify", new NotifySettings(Sounds: false, Flash: false));
+        var window = new MainWindow(store, folder);
+        var root = (FrameworkElement)window.Content;
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var oneOff = Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<Button>().Single(b => b.Content as string == "One-off task");
+        oneOff.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        root.Measure(new Size(960, 680)); root.Arrange(new Rect(0, 0, 960, 680)); root.UpdateLayout();
+        var goal = Descendants((DependencyObject)window.FindName("WelcomeGoal")).OfType<TextBox>().Single();
+        goal.Text = "Find top real estate YouTube videos for content creation of my own";
+        Require(goal.AcceptsReturn && goal.TextWrapping == TextWrapping.Wrap && ((ScrollViewer)window.FindName("WelcomeScroll")).ScrollableHeight >= 0, "End goal wraps long text inside a scrollable welcome area");
+        using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
+            goal.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        Require(window.Goal?.EndGoal == goal.Text && ((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Collapsed && ((StackPanel)window.FindName("WelcomeGoal")).Children.Count == 0,
+            "Enter saves the end goal and dismisses the setup card and welcome overlay");
+        typeof(MainWindow).GetMethod("RenderAll", flags)!.Invoke(window, null);
+        Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Collapsed && store.Load<List<Entry>>("entries:general", []).Any(e => e.Text.Contains(goal.Text)), "Saved goal stays in the conversation after rendering and reopening");
+        Require(MainWindow.ChatMode("Full", null) == "Ask" && MainWindow.ChatMode("Full", folder) == "Full" && MainWindow.ChatMode("Build", folder) == "Build", "A folderless Full-mode chat can answer; coding modes keep worktree behavior with a folder");
+
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_CHAT") is { Length: > 0 } model)
+        {
+            var previousContext = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+            typeof(MainWindow).GetField("roster", flags)!.SetValue(window, new Roster(false, false, [new LocalModel(model, ["completion", "tools"])]));
+            var prompt = (TextBox)window.FindName("Prompt");
+            var run = (Button)window.FindName("RunButton");
+            prompt.Text = "Reply with exactly CHAT_STARTED. This is a chat input smoke check.";
+            using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters()))
+                prompt.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, Key.Enter) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            // A second click during asynchronous preparation must be ignored.
+            run.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var start = DateTime.UtcNow;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            timer.Tick += (_, _) => { if (run.IsEnabled || DateTime.UtcNow - start > TimeSpan.FromSeconds(55)) frame.Continue = false; };
+            timer.Start(); System.Windows.Threading.Dispatcher.PushFrame(frame); timer.Stop();
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+            var entries = store.Load<List<Entry>>("entries:general", []);
+            Require(run.IsEnabled && entries.Count(e => e.Author == "You") == 1 && entries.Any(e => e.Author.StartsWith("Ollama") && e.Text.Contains("CHAT_STARTED")),
+                "LIVE: folderless Full-mode Send starts one local chat and displays its response");
+        }
+        window.Close();
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            yield return child;
+            foreach (var descendant in Descendants(child)) yield return descendant;
+        }
     }
 
     // Chat bubbles align by author; Settings opens as an in-window panel and Escape closes it.
@@ -104,7 +390,7 @@ internal static class WorkspaceUiChecks
         typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .SetValue(window, new Roster(true, true, [new LocalModel("qwen3.5:9b", ["completion", "tools"])]));
         var rows = ((StackPanel)window.FindName("AgentProfiles")).Children.OfType<Button>().ToArray();
-        Require(rows.Length == 1 && window.ActiveAgent == felix && ((ComboBox)window.FindName("AgentPick")).Items.Cast<string>().Take(3).SequenceEqual(new[] { MainWindow.SmartRouting, "Felix", "Claude Opus" }),
+        Require(rows.Length == 1 && window.ActiveAgent?.Id == felix.Id && window.ActiveAgent.Thinker == felix.Thinker && ((ComboBox)window.FindName("AgentPick")).Items.Cast<string>().Take(3).SequenceEqual(new[] { MainWindow.SmartRouting, "Felix", "Auto" }),
             "Agents list shows Felix with an avatar row, and the composer picker offers smart routing or Felix");
         var delegated = false;
         var route = window.AgentRoute(felix, false, ref delegated);
@@ -145,12 +431,18 @@ internal static class WorkspaceUiChecks
         Require(window.SwarmThread("swarm-test").Count == 2 && window.SwarmContext("swarm-test", "Nova").Contains("[result] Felix: Call it Deck"),
             "Swarm chat keeps a per-project thread that the next agent reads");
         File.Delete(window.SwarmFile("swarm-test"));
+        Require(window.NoAgentReason().StartsWith("No agent") && window.NoAgentReason().Contains("Settings"), "With no agent available the composer says which providers are out and why");
+        Require(((System.Windows.Controls.TextBlock)window.FindName("VersionText")).Text.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · "), "The header shows the installed version and build");
         window.StartRemote();
         using (var http = new System.Net.Http.HttpClient())
         {
             var blocked = http.GetAsync($"http://127.0.0.1:{MainWindow.RemotePort}/thread").GetAwaiter().GetResult().StatusCode;
             using var asked = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
             asked.Headers.Add("Tailscale-User-Login", "you@example.com");
+            using var forged = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, $"http://127.0.0.1:{MainWindow.RemotePort}/");
+            forged.Headers.Add("Tailscale-User-Login", "you@example.com");
+            Require(http.Send(forged).StatusCode == System.Net.HttpStatusCode.Forbidden, "Phone access refuses a local program that types the Tailscale header itself");
+            window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service, which the test cannot be
             var page = http.Send(asked);
             Require(blocked == System.Net.HttpStatusCode.Forbidden && page.IsSuccessStatusCode && page.Content.ReadAsStringAsync().GetAwaiter().GetResult().Contains("AgentDeck"),
                 "Phone access page answers only requests that come through Tailscale serve");
@@ -189,8 +481,8 @@ internal static class WorkspaceUiChecks
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
-        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 6,
-            "Agent editor has profile, models, soul, memory, skills and library sections");
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 9,
+            "Agent editor includes Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());
         store.Save("active-agent", MainWindow.SmartRouting);
@@ -277,7 +569,7 @@ internal static class WorkspaceUiChecks
         // Title bar: File, Edit, View and Help sit in the right-hand cluster with Alt access keys; only the logo and name stay left.
         var heads = (StackPanel)window.FindName("MenuHeads");
         var cluster = (StackPanel)heads.Parent;
-        Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
+        Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Where(b => b.Name != "CompactMenu").Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
             && heads.Children.OfType<Button>().Select(b => (string)b.Content).SequenceEqual(["_File", "_Edit", "_View", "_Help"]),
             "File, Edit, View and Help live in the right cluster next to Projects and Monitor, with Alt keys");
         // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
@@ -322,7 +614,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 8, "Settings opens as a panel with eight sections (agents, you and appearance, notifications, library, routing, updates, saved logins, API keys)");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 9, "Settings includes device and generation controls alongside the existing eight sections");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

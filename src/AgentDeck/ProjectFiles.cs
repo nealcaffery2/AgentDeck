@@ -45,11 +45,29 @@ internal static partial class GitWorkspace
         await VerifyRoot(project, ct);
         if (!(await BranchesAsync(project, ct)).Contains(branch, StringComparer.Ordinal))
             throw new InvalidOperationException("Select an existing local branch.");
+        var reference = (await RunAsync(project, ["rev-parse", "--verify", "refs/heads/" + branch + "^{commit}"], ct)).Trim();
+        return await CreateResolvedAsync(project, reference, storage, ct);
+    }
+
+    internal static async Task<string> HeadCommitAsync(string project, CancellationToken ct)
+    {
+        await VerifyRoot(project, ct);
+        return (await RunAsync(project, ["rev-parse", "--verify", "HEAD^{commit}"], ct)).Trim();
+    }
+
+    internal static async Task<string> CreateAtHeadAsync(string project, string expected, string storage, CancellationToken ct)
+    {
+        if (!ObjectId().IsMatch(expected) || await HeadCommitAsync(project, ct) != expected)
+            throw new InvalidOperationException("Sync and check out the job's Git base before running or importing it.");
+        return await CreateResolvedAsync(project, expected, storage, ct);
+    }
+
+    private static async Task<string> CreateResolvedAsync(string project, string reference, string storage, CancellationToken ct)
+    {
+        if (!ObjectId().IsMatch(reference))
+            throw new InvalidOperationException("Git did not resolve a valid commit.");
         var id = Guid.NewGuid().ToString("N");
         var worktree = Path.Combine(storage, id);
-        var reference = (await RunAsync(project, ["rev-parse", "--verify", "refs/heads/" + branch + "^{commit}"], ct)).Trim();
-        if (!ObjectId().IsMatch(reference))
-            throw new InvalidOperationException("Git did not resolve the selected branch.");
         Directory.CreateDirectory(storage);
         if (!CapabilityRegistry.SafePath(storage))
             throw new UnauthorizedAccessException("The worktree storage directory must use a direct path.");
@@ -125,12 +143,54 @@ internal static partial class GitWorkspace
         return (await RunAsync(worktree, ["log", "-1", "--format=%h %s"], ct)).Trim();
     }
 
+    internal static async Task<string> MergeReviewedMeshAsync(string root, string branch, string worktree, string storage,
+        string baseCommit, string reviewedCommit, CancellationToken ct)
+    {
+        var hooks = await Managed(worktree, storage, ct);
+        using var lease = await LocalLease.AcquireAsync(Path.Combine(storage, "git-worktree.lock"), ct);
+        if (!ObjectId().IsMatch(baseCommit) || !ObjectId().IsMatch(reviewedCommit) ||
+            await HeadCommitAsync(worktree, ct) != reviewedCommit)
+            throw new InvalidOperationException("The review worktree has changed. Reopen it to review the current commit.");
+        if (await CurrentBranchAsync(root, ct) != branch || await HeadCommitAsync(root, ct) != baseCommit)
+            throw new InvalidOperationException("The target branch no longer points at the job's Git base.");
+        var rootGit = (await RunAsync(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct)).Trim();
+        var worktreeGit = (await RunAsync(worktree, ["rev-parse", "--path-format=absolute", "--git-common-dir"], ct)).Trim();
+        if (!string.Equals(rootGit, worktreeGit, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The review worktree belongs to a different Git project.");
+        var parent = (await RunAsync(worktree, ["show", "-s", "--format=%P", reviewedCommit], ct)).Trim();
+        if (parent != baseCommit)
+            throw new InvalidOperationException("The reviewed commit must be a direct child of the job's Git base.");
+        if (!string.IsNullOrWhiteSpace(await RunAsync(root, ["status", "--porcelain"], ct)))
+            throw new InvalidOperationException("Commit or stash your working changes before merging.");
+        if (await CurrentBranchAsync(root, ct) != branch || await HeadCommitAsync(root, ct) != baseCommit)
+            throw new InvalidOperationException("The target checkout changed. Review the branch and retry.");
+        await RunAsync(root, ["-c", "core.hooksPath=" + hooks, "merge", "--ff-only", "--no-edit", reviewedCommit], ct);
+        return reviewedCommit;
+    }
+
     /// <summary>Drops uncommitted worker changes. Only valid inside app-managed worktree storage.</summary>
     public static async Task DiscardAsync(string worktree, string storage, CancellationToken ct)
     {
         await Managed(worktree, storage, ct);
         await RunAsync(worktree, ["reset", "--hard", "--quiet", "HEAD"], ct);
         await RunAsync(worktree, ["clean", "-fd", "--quiet"], ct);
+    }
+
+    /// <summary>Deletes an app-managed worktree and its agentdeck branch. Only for trees whose work was exported, discarded or never kept.</summary>
+    internal static async Task RemoveAsync(string project, string worktree, string storage, CancellationToken ct)
+    {
+        await Managed(worktree, storage, ct);
+        var id = Path.GetFileName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktree)));
+        using var lease = await LocalLease.AcquireAsync(Path.Combine(storage, "git-worktree.lock"), ct);
+        await RunAsync(project, ["worktree", "remove", "--force", worktree], ct);
+        await RunAsync(project, ["branch", "-D", "--quiet", $"agentdeck/{id}"], ct);
+    }
+
+    /// <summary>Best-effort cleanup on a failure path: the original error matters more than a leftover folder.</summary>
+    internal static async Task TryRemoveAsync(string project, string worktree, string storage)
+    {
+        try { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30)); await RemoveAsync(project, worktree, storage, timeout.Token); }
+        catch (Exception ex) when (ex is InvalidOperationException or UnauthorizedAccessException or IOException or OperationCanceledException) { }
     }
 
     private static async Task<string> Managed(string worktree, string storage, CancellationToken ct)

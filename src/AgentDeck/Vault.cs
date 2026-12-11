@@ -83,7 +83,7 @@ internal static partial class Vault
     public static string Scrub(string text, IReadOnlyList<string> secrets)
     {
         foreach (var secret in secrets)
-            if (secret.Length >= 6) text = text.Replace(secret, "[vault secret]");
+            if (secret.Length >= 4) text = text.Replace(secret, "[vault secret]");
         return text;
     }
 
