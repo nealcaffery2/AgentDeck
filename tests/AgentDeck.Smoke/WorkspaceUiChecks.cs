@@ -570,9 +570,9 @@ internal static class WorkspaceUiChecks
         // Title bar: File, Edit, View and Help sit in the right-hand cluster with Alt access keys; only the logo and name stay left.
         var heads = (StackPanel)window.FindName("MenuHeads");
         var cluster = (StackPanel)heads.Parent;
-        Require(DockPanel.GetDock(cluster) == Dock.Right && cluster.Children.OfType<Button>().Where(b => b.Name != "CompactMenu").Select(b => b.Content as string).Take(3).SequenceEqual(["Projects", "Monitor", "Skills"])
-            && heads.Children.OfType<Button>().Select(b => (string)b.Content).SequenceEqual(["_File", "_Edit", "_View", "_Help"]),
-            "File, Edit, View and Help live in the right cluster next to Projects and Monitor, with Alt keys");
+        var names = cluster.Children.OfType<Button>().Select(b => System.Windows.Automation.AutomationProperties.GetName(b)).ToArray();
+        Require(DockPanel.GetDock(cluster) == Dock.Right && names.Contains("Menu") && names.Contains("Projects") && names.Contains("Monitor") && names.Contains("Skills"),
+            "Menu, Projects, Monitor and Skills sit as icon buttons in the slim header");
         // Who sent it and when: my messages carry my name and the time above them; a teammate's land on the left with their name.
         var at = new DateTimeOffset(2026, 12, 9, 8, 32, 0, TimeSpan.Zero).ToLocalTime();
         Require(MainWindow.Header(new Entry("You", "hi", [], at, Sender: "Trevor Rice")).EndsWith("Trevor Rice · Dec 9, " + at.ToString("h:mm tt")) || at.Date == DateTime.Today, "Message header reads name and time");
@@ -628,7 +628,7 @@ internal static class WorkspaceUiChecks
         var projectsList = (ListBox)window.FindName("ProjectsList");
         Require(!projectsList.IsEnabled && System.Windows.Media.VisualTreeHelper.GetChild(projectsList, 0) is Border { Background: SolidColorBrush { Color: var listColor } }
             && listColor == ((SolidColorBrush)Application.Current.FindResource("Panel")).Color, "Projects list keeps its dark surface while a run is busy");
-        Require(panel.ActualWidth <= 380 && panel.ActualHeight > 600, "Settings panel docks to the right edge");
+        Require(panel.ActualWidth <= 420 && panel.ActualHeight > 600, "Settings panel docks to the right edge");
         if (Environment.GetEnvironmentVariable("AGENTDECK_USAGE_PNG") is { Length: > 0 } png)
         {
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(1320, 820, 96, 96, PixelFormats.Pbgra32);

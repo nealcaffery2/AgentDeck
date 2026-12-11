@@ -25,6 +25,11 @@ internal static class UpdateCheck
         foreach (var root in new[] { Path.Combine(folder, "artifacts", "desktop"), Path.Combine(folder, "src", "AgentDeck", "bin") })
             if (Directory.Exists(root))
                 candidates.AddRange(Directory.EnumerateFiles(root, "AgentDeck.exe", SearchOption.AllDirectories));
+        // Other worktrees of the same project (A:\AgentDeck-x next to A:\AgentDeck-y) publish builds to their own artifacts folder.
+        if (Path.GetDirectoryName(folder) is { } parent)
+            foreach (var sibling in Directory.EnumerateDirectories(parent, Path.GetFileName(folder).Split('-')[0] + "*"))
+                if (!string.Equals(sibling, folder, StringComparison.OrdinalIgnoreCase) && Path.Combine(sibling, "artifacts", "desktop") is { } other && Directory.Exists(other))
+                    candidates.AddRange(Directory.EnumerateFiles(other, "AgentDeck.exe", SearchOption.AllDirectories));
         return candidates.Where(c => !string.Equals(Path.GetFullPath(c), Path.GetFullPath(running), StringComparison.OrdinalIgnoreCase)
                 && File.GetLastWriteTimeUtc(c) > runningTime.AddSeconds(15))
             .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();

@@ -112,7 +112,7 @@ public partial class MainWindow
         return button;
     }
 
-    private Border Card(UIElement child) => new() { Child = child, Background = (Brush)FindResource("Control"), CornerRadius = new CornerRadius(14), Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 4) };
+    private Border Card(UIElement child) => new() { Child = child, Background = (Brush)FindResource("GlassCard"), BorderBrush = (Brush)FindResource("GlassRim"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 4) };
 
     internal void RefreshOverview()
     {
@@ -126,11 +126,11 @@ public partial class MainWindow
         if (agent is not null)
         {
             header.Children.Add(new ContentControl { Content = Avatar(agent, 64), HorizontalAlignment = HorizontalAlignment.Center });
-            header.Children.Add(new TextBlock { Text = agent.Name, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) });
+            header.Children.Add(new TextBlock { Text = agent.Name, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) });
             header.Children.Add(new TextBlock { Text = Stack(agent), Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
         }
         else
-            header.Children.Add(new TextBlock { Text = AgentPick.SelectedItem as string ?? SmartRouting, FontSize = 17, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
+            header.Children.Add(new TextBlock { Text = AgentPick.SelectedItem as string ?? SmartRouting, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
         body.Children.Add(header);
         if (routeLine.Length > 0) body.Children.Add(new TextBlock { Text = routeLine, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8, 8, 8, 4) });
 

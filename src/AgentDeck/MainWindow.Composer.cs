@@ -30,6 +30,10 @@ public partial class MainWindow
         RefreshChips();
         BrandSidebarModels();
         StartGlobalDictation();
+        Glass.Attach(this);
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(SettingsTitle,
+            (_, _) => { if (SettingsTitle.Text != settingsSaveTitle) SettingsSave.Visibility = Visibility.Collapsed; });
+        var who = Environment.UserName; FooterName.Text = who.Length > 0 ? char.ToUpper(who[0]) + who[1..] : "You"; FooterInitials.Text = FooterName.Text[..1];
     }
 
     // The three provider rows under Models are written in XAML with initials; give them their real logos.

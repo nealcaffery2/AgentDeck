@@ -778,10 +778,17 @@ public partial class MainWindow
         RefreshUsage();
     }
 
+    private void ToggleUsageText(object sender, RoutedEventArgs e)
+    {
+        var open = UsageText.Visibility != Visibility.Visible;
+        UsageText.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        UsageToggle.Content = open ? "7-day usage  ⌄" : "7-day usage  ›";
+    }
+
     private void RefreshUsage()
     {
         var cutoff = DateTimeOffset.Now.AddDays(-7);
-        UsageText.Text = "7-day usage · input / output tokens\n" + string.Join("\n", Enum.GetValues<Agent>().Select(agent =>
+        UsageText.Text = "Input / output tokens\n" + string.Join("\n", Enum.GetValues<Agent>().Select(agent =>
         {
             var recent = usage.Where(x => x.Agent == agent && x.At >= cutoff).ToArray();
             var counted = recent.Where(x => x.Input.HasValue && x.Output.HasValue).ToArray();

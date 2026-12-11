@@ -38,8 +38,7 @@ public partial class MainWindow
         tabs.Children.Add(new ScrollViewer { Content = browserTabStrip, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
 
-        browserAddress = new TextBox { VerticalContentAlignment = VerticalAlignment.Center,
-            MinHeight = 32, Margin = new Thickness(6, 0, 6, 0) };
+        browserAddress = new TextBox { Style = (Style)FindResource("PillBox"), Margin = new Thickness(6, 0, 6, 0) };
         AutomationProperties.SetName(browserAddress, "Browser address");
         browserAddress.KeyDown += async (_, e) =>
         {
@@ -81,7 +80,7 @@ public partial class MainWindow
         bar.Children.Add(done);
         bar.Children.Add(browserAddress);
 
-        browserPages = new Grid();
+        browserPages = new Grid { Background = (Brush)FindResource("Canvas") };
         browserNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12),
             Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center };
         browserPages.Children.Add(browserNotice);
@@ -176,8 +175,9 @@ public partial class MainWindow
             select.Click += (_, _) => SelectBrowserTab(tab);
             var close = BrowserButton("", $"Close browser tab {index + 1}: {tab.Title}", () => CloseBrowserTab(browserTabs.IndexOf(tab)), 24);
             var header = new StackPanel { Orientation = Orientation.Horizontal, Children = { select, close } };
-            browserTabStrip.Children.Add(new Border { Child = header, CornerRadius = new CornerRadius(8),
-                Background = (Brush)FindResource(tab == selectedBrowserTab ? "Control" : "Panel"), Margin = new Thickness(0, 0, 4, 0) });
+            browserTabStrip.Children.Add(new Border { Child = header, CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(1),
+                BorderBrush = (Brush)FindResource(tab == selectedBrowserTab ? "GlassRim" : "Line") is var rim && tab == selectedBrowserTab ? rim : Brushes.Transparent,
+                Background = (Brush)FindResource(tab == selectedBrowserTab ? "Control" : "GlassCard"), Margin = new Thickness(0, 0, 6, 0) });
         }
     }
 

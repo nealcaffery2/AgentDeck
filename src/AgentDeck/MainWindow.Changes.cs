@@ -39,10 +39,10 @@ public partial class MainWindow
         panes.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         panes.ColumnDefinitions.Add(new() { Width = new GridLength(280) });
         var files = new DockPanel { Margin = new Thickness(12, 0, 0, 0) };
-        changeFilter = new TextBox { MinHeight = 34, Margin = new Thickness(0, 0, 0, 8), ToolTip = "Filter changed files" };
+        changeFilter = new TextBox { Style = (Style)FindResource("PillBox"), Margin = new Thickness(0, 0, 0, 8), ToolTip = "Filter changed files" };
         System.Windows.Automation.AutomationProperties.SetName(changeFilter, "Filter changed files");
         var filterBox = new Grid();
-        var hint = new TextBlock { Text = "Filter files…", Foreground = (Brush)FindResource("Muted"), IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 8) };
+        var hint = new TextBlock { Text = "Filter files…", Foreground = (Brush)FindResource("Muted"), IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 8), Opacity = 0.8 };
         changeFilter.TextChanged += (_, _) => { hint.Visibility = changeFilter.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; FilterChanges(); };
         filterBox.Children.Add(changeFilter); filterBox.Children.Add(hint);
         DockPanel.SetDock(filterBox, Dock.Top); files.Children.Add(filterBox);
@@ -52,9 +52,9 @@ public partial class MainWindow
         files.Children.Add(changeList);
         var diff = new DockPanel();
         changeTitle = Caption("Select a changed file."); DockPanel.SetDock(changeTitle, Dock.Top); diff.Children.Add(changeTitle);
-        changeView = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = false, Background = (Brush)FindResource("Canvas"), Foreground = (Brush)FindResource("Text"), BorderThickness = new Thickness(0),
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(8), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        diff.Children.Add(changeView); panes.Children.Add(diff); panes.Children.Add(files); view.Children.Add(panes);
+        changeView = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = false, Background = Brushes.Transparent, Foreground = (Brush)FindResource("Text"), BorderThickness = new Thickness(0),
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(8), HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        diff.Children.Add(changeView); panes.Children.Add(Card(diff, new Thickness(4)));  panes.Children.Add(files); view.Children.Add(panes);
         changeView.SizeChanged += (_, e) => changeView.Document.PageWidth = Math.Max(diffNaturalWidth, e.NewSize.Width - 32);
         panes.SizeChanged += (_, e) =>
         {
@@ -155,7 +155,7 @@ public partial class MainWindow
 
     internal FlowDocument RenderDiff(string text)
     {
-        var doc = new FlowDocument { PagePadding = new Thickness(8), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, ColumnWidth = double.PositiveInfinity };
+        var doc = new FlowDocument { PagePadding = new Thickness(8), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, ColumnWidth = double.PositiveInfinity };
         var lines = text.Replace("\r", "").Split('\n');
         var oldLine = 0; var newLine = 0;
         foreach (var line in lines.Take(3000))

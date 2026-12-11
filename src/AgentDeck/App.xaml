@@ -9,11 +9,20 @@
     <SolidColorBrush x:Key="Muted" Color="#A6B5B1"/>
     <SolidColorBrush x:Key="Mint" Color="#91E6BC"/>
     <SolidColorBrush x:Key="Blue" Color="#4F8DFF"/>
+    <SolidColorBrush x:Key="GlassCanvas" Color="#B4141719"/>
+    <SolidColorBrush x:Key="GlassPanel" Color="#9C1B2022"/>
+    <SolidColorBrush x:Key="GlassCard" Color="#8C272E31"/>
+    <LinearGradientBrush x:Key="GlassRim" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#55FFFFFF" Offset="0"/><GradientStop Color="#14FFFFFF" Offset="0.5"/><GradientStop Color="#30FFFFFF" Offset="1"/></LinearGradientBrush>
     <Style TargetType="Window">
       <Setter Property="Background" Value="{DynamicResource Canvas}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-      <Setter Property="FontFamily" Value="Segoe UI"/>
-      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI"/>
+      <Setter Property="UseLayoutRounding" Value="True"/>
+      <Setter Property="SnapsToDevicePixels" Value="True"/>
+      <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
+      <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
+      <Setter Property="RenderOptions.BitmapScalingMode" Value="HighQuality"/>
+      <Setter Property="FontSize" Value="13"/>
       <Setter Property="UseLayoutRounding" Value="True"/>
       <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
     </Style>
@@ -209,6 +218,49 @@
           <Setter Property="MinHeight" Value="34"/><Setter Property="VerticalContentAlignment" Value="Center"/></MultiTrigger>
       </Style.Triggers>
     </Style>
+    <Style x:Key="PillBox" TargetType="TextBox">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="CaretBrush" Value="{DynamicResource Mint}"/>
+      <Setter Property="Padding" Value="14,0"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Box" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" CornerRadius="18">
+            <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" VerticalAlignment="Center" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
+    <Style TargetType="TreeViewItem">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="Padding" Value="2"/>
+      <Setter Property="Template"><Setter.Value>
+        <ControlTemplate TargetType="TreeViewItem">
+          <StackPanel>
+            <Border x:Name="Row" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}" Margin="0,1">
+              <DockPanel>
+                <ToggleButton x:Name="Chevron" DockPanel.Dock="Left" Width="22" Height="22" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}" ClickMode="Press" Focusable="False" Cursor="Hand">
+                  <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"><Path x:Name="Arrow" Data="M 0,0 L 4,4 L 0,8" Stroke="{DynamicResource Muted}" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"></Path></Border>
+                    <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter ContentSource="Header" VerticalAlignment="Center" Margin="2,2,6,2"/>
+              </DockPanel>
+            </Border>
+            <ItemsPresenter x:Name="Kids" Margin="16,0,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+          <ControlTemplate.Triggers>
+            <Trigger Property="HasItems" Value="False"><Setter TargetName="Chevron" Property="Visibility" Value="Hidden"/></Trigger>
+            <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Kids" Property="Visibility" Value="Visible"/></Trigger>
+            <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource GlassCard}"/></Trigger>
+            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Control}"/><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource GlassRim}"/><Setter TargetName="Row" Property="BorderThickness" Value="1"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value></Setter>
+    </Style>
     <Style TargetType="ListBox">
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
       <Setter Property="Background" Value="{DynamicResource Panel}"/>
@@ -252,7 +304,7 @@
             <Border x:Name="CheckSurface" Width="15" Height="15" Background="{DynamicResource Control}" BorderBrush="{DynamicResource Muted}" BorderThickness="1" CornerRadius="3" VerticalAlignment="Center">
               <Path x:Name="Check" Visibility="Collapsed" Data="M 2,6 L 5,9 11,2" Stroke="{DynamicResource Mint}" StrokeThickness="1.5" Margin="1" VerticalAlignment="Center"/>
             </Border>
-            <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"><ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style></ContentPresenter.Resources></ContentPresenter>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True"><Setter TargetName="Check" Property="Visibility" Value="Visible"/><Setter TargetName="CheckSurface" Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger>

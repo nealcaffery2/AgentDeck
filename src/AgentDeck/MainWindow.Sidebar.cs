@@ -22,9 +22,32 @@ public partial class MainWindow
     // Chats keep room for up to six rows; with fewer chats the agents and models below get the space.
     private void SizeSidebar() => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 112 - Math.Clamp(ProjectsList.Items.Count * 48, 64, 288));
 
+    private static readonly System.Text.RegularExpressions.Regex DatedName = new(@"^Chat [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M$");
+
+    /// <summary>A short title from the first message, the way Codex and Claude name a session.</summary>
+    internal static string AutoTitle(string text)
+    {
+        var line = TextSafety.Answer(text).Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? "";
+        line = System.Text.RegularExpressions.Regex.Replace(line, @"^(please|pls|can you|could you|hey|hi|hello)[ ,]+", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim(' ', '.', '?', '!');
+        if (line.Length == 0) return "";
+        line = char.ToUpper(line[0]) + line[1..];
+        return line.Length <= 42 ? line : line[..42].TrimEnd(' ', ',', ';', ':') + "…";
+    }
+
     internal void RefreshSidebar()
     {
         Dispatcher.BeginInvoke(SizeSidebar, System.Windows.Threading.DispatcherPriority.Loaded);
+        var renamed = false;
+        foreach (var named in projects.Where(p => DatedName.IsMatch(p.Name)).ToList())
+        {
+            var first = (named.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{named.Id}", [])).FirstOrDefault(e => e.Author == "You" && e.Text.Trim().Length > 0);
+            if (first is null || AutoTitle(first.Text) is not { Length: > 0 } title) continue;
+            var next = named with { Name = title };
+            projects[projects.IndexOf(named)] = next;
+            if (project?.Id == named.Id) project = next;
+            renamed = true;
+        }
+        if (renamed) store.Save("projects", projects);
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
@@ -77,6 +100,9 @@ public partial class MainWindow
         RefreshSidebar();
         ProjectsList.SelectedItem = chat;
     }
+
+    private void ToggleSidebarExtras(object sender, RoutedEventArgs e) =>
+        SidebarBottom.Visibility = SidebarBottom.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
 
     private void SidebarSearchToggle(object sender, RoutedEventArgs e)
     {

@@ -133,12 +133,12 @@ public partial class MainWindow : Window
     private void ToggleProjects(object sender, RoutedEventArgs e)
     {
         ProjectsColumn.MinWidth = ProjectsPanel.Visibility == Visibility.Visible ? 0 : ProjectsMinimumWidth;
-        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
+        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 264);
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
     }
     internal void ToggleMonitor(object sender, RoutedEventArgs e)
     {
-        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 340);
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
     }
 
@@ -191,11 +191,36 @@ public partial class MainWindow : Window
         body.Children.Add(tour);
         Section(body, "Agents", [codex, claude, credits, local, browser, control, .. llm]);
         var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 12), ToolTip = "Shown above every message you send, in personal and team projects." };
-        var theme = new ComboBox { ItemsSource = Appearance.Themes, SelectedItem = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck",
-            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var chosenTheme = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck";
+        var themeGrid = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
+        void PaintThemes()
+        {
+            foreach (Border chip in themeGrid.Children) chip.BorderBrush = (string)chip.Tag == chosenTheme ? (Brush)FindResource("Mint") : (Brush)FindResource("Line");
+        }
+        foreach (var name in Appearance.Themes)
+        {
+            var colors = Appearance.Palette(name).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
+            var chip = new Border { Tag = name, Width = 104, Height = 56, Margin = new Thickness(0, 0, 8, 8), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(2), Cursor = Cursors.Hand,
+                Background = new SolidColorBrush(colors[0]), ToolTip = name, SnapsToDevicePixels = true,
+                Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 8, 0), Children = {
+                    new TextBlock { Text = name, Foreground = new SolidColorBrush(colors[4]), FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                    new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0), Children = {
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[6]), Margin = new Thickness(0, 0, 4, 0) },
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[2]), BorderBrush = new SolidColorBrush(colors[3]), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 4, 0) },
+                        new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Background = new SolidColorBrush(colors[1]), BorderBrush = new SolidColorBrush(colors[3]), BorderThickness = new Thickness(1) } } } } } };
+            chip.MouseLeftButtonUp += (_, _) =>
+            {
+                // The drawer keeps its current look while the rest of the window previews, so its text stays readable.
+                if (SettingsPanel.Background is not null && SettingsPanel.ReadLocalValue(Border.BackgroundProperty) is not Brush)
+                { SettingsPanel.Background = (Brush)FindResource("Panel"); System.Windows.Documents.TextElement.SetForeground(SettingsPanel, (Brush)FindResource("Text")); SettingsClose.Foreground = (Brush)FindResource("Text"); }
+                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background);
+            }; // live preview; Save keeps it, Close restores the saved theme
+            themeGrid.Children.Add(chip);
+        }
+        PaintThemes();
         var userBubble = new ColorChoice(settings.UserBubble, Appearance.DefaultUserBubble, "Default blue");
         var agentBubble = new ColorChoice(settings.AgentBubble, "#2A2A2C", "Follow theme");
-        Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (AgentDeck, Codex, Claude)" }, theme,
+        Section(body, "You and appearance", new TextBlock { Text = "Your name" }, userName, new TextBlock { Text = "Color theme (click to preview, Save to keep)" }, themeGrid,
             new TextBlock { Text = "My message color" }, userBubble, new TextBlock { Text = "Agent message color" }, agentBubble,
             new TextBlock { Text = "Set a background picture per project: Project settings in the left panel.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
         Section(body, "Notifications", NotifySettingsUi(out var readNotify));
@@ -337,7 +362,7 @@ public partial class MainWindow : Window
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
-                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = theme.SelectedItem as string ?? "AgentDeck",
+                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
@@ -354,7 +379,19 @@ public partial class MainWindow : Window
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         };
-        body.Children.Add(save);
+        settingsSave = () => save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        SettingsSave.Content = setup ? "Finish setup" : "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
+        // Sections in a sensible order: you and the look first, then agents and routing, then everything that connects or stores.
+        string[] order = ["You and appearance", "Agents", "Routing", "Notifications", "Devices and tools", "Library", "Updates", "Saved logins", "API keys"];
+        var pairs = new List<(string Title, UIElement Head, UIElement Card)>();
+        for (var i = body.Children.Count - 1; i >= 1; i -= 2)
+            if (body.Children[i - 1] is TextBlock head && body.Children[i] is Border card) pairs.Add((head.Text, head, card));
+        if (pairs.Count == (body.Children.Count - 1) / 2)
+        {
+            var sorted = pairs.OrderBy(p => Array.IndexOf(order, p.Title) is var at and >= 0 ? at : 99).ToList();
+            while (body.Children.Count > 1) body.Children.RemoveAt(1);
+            foreach (var p in sorted) { body.Children.Add(p.Head); body.Children.Add(p.Card); }
+        }
         SettingsPanel.Visibility = Visibility.Visible;
         Motion.SlideIn(SettingsPanel);
         codex.Focus();
@@ -370,7 +407,18 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 16, 8) });
     }
 
-    private void CloseSettings(object sender, RoutedEventArgs e) => SettingsPanel.Visibility = Visibility.Collapsed;
+    private Action? settingsSave;
+    private string? settingsSaveTitle;
+    private void SaveSettingsClick(object sender, RoutedEventArgs e) => settingsSave?.Invoke();
+
+    private void CloseSettings(object sender, RoutedEventArgs e)
+    {
+        SettingsPanel.Visibility = Visibility.Collapsed;
+        SettingsSave.Visibility = Visibility.Collapsed;
+        SettingsPanel.SetResourceReference(Border.BackgroundProperty, "Panel");
+        SettingsPanel.ClearValue(System.Windows.Documents.TextElement.ForegroundProperty); SettingsClose.ClearValue(Control.ForegroundProperty);
+        ApplyAppearance(); // drops an unsaved theme preview
+    }
 
     private void SettingsKeyDown(object sender, KeyEventArgs e)
     {
@@ -495,7 +543,7 @@ public partial class MainWindow : Window
             label.Children.Add(preview);
         }
         else label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = "FILE", FontSize = 9, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+            Child = new TextBlock { Text = "FILE", FontSize = 11, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -667,7 +715,7 @@ public partial class MainWindow : Window
         {
             var (language, body) = code[i];
             AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
-                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
                     Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         }
@@ -741,7 +789,7 @@ public partial class MainWindow : Window
             icon.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(icon, Dock.Left);
             line.Children.Add(icon);
-            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13,
                 Foreground = (Brush)FindResource(done || !active ? "Muted" : "Text"), TextDecorations = done ? TextDecorations.Strikethrough : null });
             System.Windows.Automation.AutomationProperties.SetName(line, $"{(done ? "Done" : active ? "In progress" : "Pending")}: {text}");
             list.Children.Add(line);
@@ -758,7 +806,7 @@ public partial class MainWindow : Window
         head.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 7,0 L 14,3 14,8 C 14,12 11,15 7,16 C 3,15 0,12 0,8 L 0,3 Z"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.4, Width = 14, Height = 16, Margin = new Thickness(0, 0, 10, 0) });
         head.Children.Add(new TextBlock { Text = "Administrator command", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(head);
-        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
             Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         body.Children.Add(new TextBlock { Text = "Runs in an elevated PowerShell only after you approve the Windows prompt. Read it first.", Foreground = (Brush)FindResource("Muted"),
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) });
@@ -863,7 +911,7 @@ public partial class MainWindow : Window
     private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)
     {
         var holder = new Border { Child = body, Tag = key, Margin = new Thickness(22, 4, 0, 8), Visibility = open.Contains(key) ? Visibility.Visible : Visibility.Collapsed };
-        var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 14 };
+        var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 13 };
         var header = new StackPanel { Orientation = Orientation.Horizontal };
         header.Children.Add(chevron);
         header.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = (Brush)FindResource("Text") });
@@ -936,7 +984,7 @@ public partial class MainWindow : Window
         new Typeface(box.FontFamily, box.FontStyle, weight, box.FontStretch), box.FontSize, Brushes.Black, null, TextOptions.GetTextFormattingMode(box),
         VisualTreeHelper.GetDpi(this).PixelsPerDip) { MaxTextWidth = BubbleText };
 
-    internal const double ChatSize = 13;   // one size and one font for every message
+    internal const double ChatSize = 15;   // one size and one font for every message
     private double bubbleMax = 520;
     private double BubbleText => Math.Max(40, bubbleMax - 34);
 
