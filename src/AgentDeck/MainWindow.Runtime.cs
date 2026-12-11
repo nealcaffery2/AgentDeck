@@ -65,7 +65,7 @@ public partial class MainWindow
             if (!snapshot.LocalPaused)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
-                models = await OllamaClient.DiscoverAsync(timeout.Token);
+                models = await LocalInference.DiscoverAsync(timeout.Token);
             }
         }
         catch (Exception) { /* Health display reports unavailability. */ }
@@ -365,11 +365,11 @@ public partial class MainWindow
             }
             else
             {
-                string? answer = null;
+                string? answer = null, partial = null;
                 try
                 {
                     context = ChatContext(context, route.Agent, prompt);
-                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Final && e.Output is not null) answer = e.Output; }, RecordAssignment, cancellation.Token);
+                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token);
                     // A cloud provider that declines hands the same request to a local model, which follows only its own rules.
                     if (route.Agent != Agent.Ollama && settings.Mode != "Manual assignment" && Coordinator.LooksLikeRefusal(answer) && RefusalFallback() is { } open)
                     {
@@ -380,18 +380,41 @@ public partial class MainWindow
                         await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token);
                     }
                 }
+                // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
+                catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
+                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent) is { } backup)
+                {
+                    routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
+                    route = backup;
+                    await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
                     (ex is UnexecutedToolTaskException || ex is System.Net.Http.HttpRequestException))
                 {
-                    var failed = route.Model;
-                    var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => m.Id != failed.Id && (ex is not System.Net.Http.HttpRequestException || failed.Source == "local" || m.Source != failed.Source)).ToArray() };
-                    if (ex is UnexecutedToolTaskException && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
-                    var fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now);
-                    route = fallback.Choice;
-                    routeLine = "Fallback: " + fallback.Describe() + " · prior adapter did not execute any tool";
-                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
-                    if (streaming is not null) { ShowAnswer(streaming, "The previous adapter could not execute this task. Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
-                    await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    // Small local models often say they did something without calling a tool. Try up to three other models
+                    // (Codex or Claude first when they are on), then say plainly what would work instead of a dead end.
+                    var tried = new HashSet<string> { route.Model.Id };
+                    var error = ex;
+                    for (var attempt = 0; ; attempt++)
+                    {
+                        var failed = route.Model;
+                        var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
+                        if (error is UnexecutedToolTaskException && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        CapabilityRoute? fallback;
+                        try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
+                        catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
+                        if (fallback is null || attempt >= 3)
+                            throw new InvalidOperationException("None of your local models could do this with real tools (they answered without acting). " +
+                                "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
+                        route = fallback.Choice;
+                        if (route.Model is { } next) tried.Add(next.Id);
+                        routeLine = "Fallback: " + fallback.Describe() + " · prior model did not run any tool";
+                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
+                        if (streaming is not null) { ShowAnswer(streaming, "That model answered without acting. Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
+                        try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        catch (Exception again) when (route.Model is not null && (again is UnexecutedToolTaskException || again is System.Net.Http.HttpRequestException)) { error = again; }
+                    }
                 }
             }
         }

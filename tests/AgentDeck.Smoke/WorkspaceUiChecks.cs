@@ -47,6 +47,7 @@ internal static class WorkspaceUiChecks
         foreach (var (key, color) in expected)
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
         Require(OllamaClient.Resolve(null).ToString() == "http://127.0.0.1:11434/" && OllamaClient.Resolve("0.0.0.0:11500").ToString() == "http://127.0.0.1:11500/" && OllamaClient.Resolve("http://box.local").ToString() == "http://box.local:11434/", "Ollama address follows OLLAMA_HOST, with 0.0.0.0 meaning this PC");
+        Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is not null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, model art and GGUF models are wired in");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
         var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
         _ = new ContextMenu { Items = { submenu } };

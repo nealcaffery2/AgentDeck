@@ -199,7 +199,7 @@ public partial class MainWindow
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
         var local = roster.Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
-        var thinkers = Thinkers.Concat(ExtraThinkers).Concat(local.Select(m => "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
+        var thinkers = Thinkers.Concat(ExtraThinkers).Concat(local.Select(m => m.StartsWith("GGUF · ", StringComparison.Ordinal) ? m : "Ollama · " + m)).Append(draftAgent.Thinker).Distinct().ToArray();
         var workers = local.Prepend(AgentKit.Auto).Prepend("None").Append(draftAgent.Worker ?? "None").Distinct().ToArray();
         var thinker = Pick(thinkers, draftAgent.Thinker);
         var worker = Pick(workers, draftAgent.Worker ?? "None");
@@ -315,11 +315,12 @@ public partial class MainWindow
             return worktree ? Coordinator.RouteWorktree(settings, roster, usage, false, DateTimeOffset.Now) : Coordinator.Route(settings, roster, usage, false, false, false, DateTimeOffset.Now);
         }
         var worker = agent.Worker == AgentKit.Auto ? roster.Models.Where(LocalWorker.Supports).OrderBy(m => m.Bytes == 0 ? long.MaxValue : m.Bytes).FirstOrDefault() : agent.Worker is null ? null : Local(agent.Worker);
-        if (agent.Thinker.StartsWith("Ollama · "))
+        if (agent.Thinker.StartsWith("Ollama · ") || agent.Thinker.StartsWith("GGUF · "))
         {
-            if (settings.LocalPaused) throw new InvalidOperationException("Ollama is paused in Settings.");
+            if (settings.LocalPaused) throw new InvalidOperationException("Local models are paused in Settings.");
             delegated = false;
-            return (Agent.Ollama, worktree ? worker ?? Local(agent.Thinker[9..]) : Local(agent.Thinker[9..]));
+            var name = agent.Thinker.StartsWith("GGUF · ") ? agent.Thinker : agent.Thinker[9..];
+            return (Agent.Ollama, worktree ? worker ?? Local(name) : Local(name));
         }
         if (agent.Thinker is "Factory droid" or "Hermes")
         {

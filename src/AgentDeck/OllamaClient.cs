@@ -10,6 +10,8 @@ namespace AgentDeck;
 internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null, string Source = "local", string Device = "This computer", long Bytes = 0, double Parameters = 0, int ContextTokens = 0, bool Loaded = false, double LatencyMs = 0)
 {
     public string Id => Source == "local" ? Name : Source + "::" + Name;
+    /// <summary>Set for a .gguf file run by AgentDeck's own llama.cpp runtime, with no Ollama involved.</summary>
+    public string? GgufPath { get; init; }
     public string Label => Source == "local" ? Name : Name + " @ " + Device;
     public bool Vision => Capabilities.Contains("vision");
     public bool Completion => Capabilities.Contains("completion");

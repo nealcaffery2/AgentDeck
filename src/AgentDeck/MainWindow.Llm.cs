@@ -37,6 +37,14 @@ public partial class MainWindow
     }
 
     /// <summary>The local model that answers when Codex or Claude declines: an uncensored one if installed, else the chosen local model.</summary>
+    private (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed)
+    {
+        var settings = Effective(); var available = EffectiveRoster();
+        if (failed == Agent.Codex && available.Claude && !settings.ClaudePaused) return (Agent.Claude, null);
+        if (failed == Agent.Claude && available.Codex && !settings.CodexPaused) return (Agent.Codex, null);
+        return RefusalFallback() is { } local ? (Agent.Ollama, local) : null;
+    }
+
     internal LocalModel? RefusalFallback()
     {
         if (settings.LocalPaused) return null;
@@ -81,7 +89,7 @@ public partial class MainWindow
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => "Ollama · " + m.Label)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.GgufPath is not null ? m.Label : "Ollama · " + m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {

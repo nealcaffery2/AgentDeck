@@ -70,7 +70,10 @@ internal static class CapabilityRouter
             && (needs.Target != ToolTarget.PersonalBrowser) && (!settings.LocalPaused)
             && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
-        var candidate = qualified.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)).FirstOrDefault();
+        // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
+        var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters is 0 or >= 7).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
+        if (capable.Length == 0) capable = qualified;
+        var candidate = capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)).FirstOrDefault();
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {

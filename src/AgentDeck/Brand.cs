@@ -42,6 +42,13 @@ internal static partial class Brand
         var tile = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.28), VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true };
         System.Windows.Automation.AutomationProperties.SetName(tile, name + " logo");
         var lower = name.ToLowerInvariant();
+        // Per-model art (Opus, Sonnet, Haiku, Astra, Sol, Hermes, Droid, Cline...) when the name matches one.
+        if (ModelBadges.Find(name) is { } art)
+        {
+            tile.Child = new Image { Source = art, Stretch = Stretch.Uniform };
+            tile.ClipToBounds = true;
+            return tile;
+        }
         if (lower.Contains("codex") || lower.Contains("gpt") || lower.Contains("openai"))
         {
             // Codex's own mark (white on transparent, from the installed app) on a dark tile.
