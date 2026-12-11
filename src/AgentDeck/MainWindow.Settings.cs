@@ -1,0 +1,402 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace AgentDeck;
+
+// Settings drawer: a short list of categories, each opening its own page in the same panel. Every page is built once
+// and only shown or hidden, so edits on one page survive a visit to another until Save. First-run setup stays one page.
+public partial class MainWindow
+{
+    private static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+
+    private void ShowSettings(object sender, RoutedEventArgs e) => EditSettings(false);
+
+    private void EditSettings(bool setup)
+    {
+        SettingsTitle.Text = setup ? "Set up AgentDeck" : "Settings";
+        var body = SettingsBody;
+        body.Children.Clear();
+        var muted = (Brush)FindResource("Muted");
+        var quiet = (Style)FindResource("QuietButton");
+        TextBlock Note(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = muted, FontSize = 12, LineHeight = 18, Margin = new Thickness(0, 0, 0, 8) };
+        TextBlock Wrapped(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+        static string OnOff(CheckBox box) => box.IsChecked == true ? "on" : "off";
+
+        // Agents and models
+        var codex = new CheckBox { Content = "Pause Codex", IsChecked = settings.CodexPaused };
+        var claude = new CheckBox { Content = "Pause Claude Code", IsChecked = settings.ClaudePaused };
+        var local = new CheckBox { Content = "Pause Ollama", IsChecked = settings.LocalPaused };
+        var credits = new CheckBox { Content = Wrapped("I confirmed usage credits are off in Claude Code"), IsChecked = settings.ClaudeCreditsOff,
+            ToolTip = "Check /usage in the Claude Code CLI before enabling AgentDeck runs." };
+        var llm = LlmSettings(out var applyLlm);
+        var intro = Note("Provider credentials stay with their installed CLI. Claude starts paused. Projects and conversations are stored on this PC.");
+        var tour = new Button { Content = "Take the tour", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 0) };
+        tour.Click += (_, _) => ShowTour();
+
+        // Devices and tools
+        var browser = new CheckBox { Content = Wrapped("Let agents use my Chrome (Chrome asks before each connection)"),
+            IsChecked = settings.BrowserAccess, ToolTip = "Turn on remote debugging once at chrome://inspect/#remote-debugging. Needs Node.js for npx." };
+        var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
+            IsChecked = settings.BrowserControl, ToolTip = "Separate from the Chrome toggle. Local models drive the Browser tab directly; Codex and Claude Code reach it on a local debugging port (restart AgentDeck after changing this)." };
+        var devices = new Button { Content = "Manage devices and image generation…", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 4) };
+        devices.Click += (_, _) => EditCompute();
+
+        // Appearance: the current theme by name, one row of swatches, and the rest behind "Show all".
+        var userName = new TextBox { Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
+        var chosenTheme = Appearance.Themes.Contains(settings.Theme) ? settings.Theme : "AgentDeck";
+        var themeLabel = new TextBlock { FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
+        var themeGrid = new WrapPanel();
+        var allThemes = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 0, 4) };
+        var showAllThemes = false;
+        const int themeRow = 8; // swatches that fit one row of the 420 DIP drawer
+        void PaintThemes()
+        {
+            themeLabel.Text = "Theme: " + chosenTheme;
+            var chosenInRow = Array.IndexOf(Appearance.Themes, chosenTheme) < themeRow;
+            for (var i = 0; i < themeGrid.Children.Count; i++)
+            {
+                var swatch = (Button)themeGrid.Children[i];
+                var current = (string)swatch.Tag == chosenTheme;
+                swatch.BorderBrush = (Brush)FindResource(current ? "Mint" : "Line");
+                // Collapsed, the row is the first few themes; a pick from further down takes the last place so it stays in view.
+                swatch.Visibility = showAllThemes || current || i < (chosenInRow ? themeRow : themeRow - 1) ? Visibility.Visible : Visibility.Collapsed;
+            }
+            allThemes.Content = showAllThemes ? "Show fewer themes" : $"Show all {themeGrid.Children.Count} themes";
+        }
+        foreach (var name in Appearance.Themes)
+        {
+            var colors = Appearance.Palette(name).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
+            var swatch = new Button { Tag = name, Width = 34, Height = 34, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(0, 0, 6, 6), BorderThickness = new Thickness(2),
+                Background = new SolidColorBrush(colors[0]), ToolTip = name, Cursor = Cursors.Hand, HorizontalContentAlignment = HorizontalAlignment.Center,
+                Content = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), Background = new SolidColorBrush(colors[6]) } };
+            AutomationProperties.SetName(swatch, name + " theme");
+            swatch.Click += (_, _) =>
+            {
+                // The drawer keeps its current look while the rest of the window previews, so its text stays readable.
+                if (SettingsPanel.Background is not null && SettingsPanel.ReadLocalValue(Border.BackgroundProperty) is not Brush)
+                { SettingsPanel.Background = (Brush)FindResource("Panel"); System.Windows.Documents.TextElement.SetForeground(SettingsPanel, (Brush)FindResource("Text")); SettingsClose.Foreground = (Brush)FindResource("Text"); }
+                chosenTheme = name; PaintThemes(); Appearance.Apply(this, name, project?.Background);
+            }; // live preview; Save keeps it, Close restores the saved theme
+            themeGrid.Children.Add(swatch);
+        }
+        allThemes.Click += (_, _) => { showAllThemes = !showAllThemes; PaintThemes(); };
+        PaintThemes();
+        var themeHint = Note("Click a theme to preview it. Save keeps it.");
+        var userBubble = new ColorChoice(settings.UserBubble, Appearance.DefaultUserBubble, "Default blue");
+        var agentBubble = new ColorChoice(settings.AgentBubble, "#2A2A2C", "Follow theme");
+
+        var notifyUi = NotifySettingsUi(out var readNotify);
+
+        // Routing
+        ComboBox Pick(object items, object? selected) => new() { ItemsSource = (System.Collections.IEnumerable)items, SelectedItem = selected,
+            Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
+        var mode = Pick(Coordinator.Modes, settings.Mode);
+        var manual = Pick(new[] { Agent.Codex, Agent.Claude, Agent.Ollama }, settings.ManualAgent);
+        var model = Pick(roster.Models.Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
+        var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
+        var style = Pick(Smart.OutputStyles, settings.OutputStyle);
+        var jev = new CheckBox { Content = Wrapped(Smart.JevReady ? "Let Jev judge task difficulty (sends the first 4,000 characters of each prompt to TypeSafe)"
+            : "Let Jev judge task difficulty (save a TYPESAFE_API_KEY under API keys first)"), IsChecked = settings.JevRouting,
+            ToolTip = "Used by Smart (Jev) and Token-max modes. Without it, built-in rules judge difficulty on this PC." };
+        var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
+            IsChecked = settings.AutoSkills, ToolTip = "Adds up to two portable skills whose description fits the task (one in Token-max). Skills that need their own tools or scripts stay manual." };
+
+        // Library
+        var library = new TextBox { Text = settings.LibraryPath ?? "", Margin = new Thickness(0, 4, 0, 6), MinHeight = 32, VerticalContentAlignment = VerticalAlignment.Center };
+        var browse = new Button { Content = "Choose folder…", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
+        browse.Click += (_, _) =>
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Library folder (an Obsidian vault works)" };
+            if (dialog.ShowDialog(this) == true) library.Text = dialog.FolderName;
+        };
+
+        // Updates
+        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
+        var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify, Margin = new Thickness(0, 0, 0, 8) };
+        var updateFolder = new TextBox { Text = settings.UpdateFolder, Margin = new Thickness(0, 4, 0, 8), ToolTip = "The AgentDeck source folder to look in. Empty finds it automatically from this app's own folder." };
+        var updateStatus = Note($"Running AgentDeck {version}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
+        var checkNow = new Button { Content = "Check now", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
+        var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        checkNow.Click += (_, _) =>
+        {
+            settings = settings with { UpdateFolder = updateFolder.Text.Trim() };
+            updateStatus.Text = CheckForUpdate(true) is { } newer ? $"Newer build found: {newer}" : "You are on the newest build this PC has.";
+        };
+        restartNow.Click += (_, _) => Relaunch(pendingUpdate ?? RunningExe);
+
+        void Save()
+        {
+            settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
+                LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, BrowserControl = control.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
+                ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
+                OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
+                UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
+                UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
+                UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
+                AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
+                LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
+                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
+            settings = applyLlm(settings);
+            this.notify = readNotify();
+            store.Save("notify", this.notify);
+            store.Save("settings", settings);
+            BrowserTool.Enabled = settings.BrowserAccess;
+            BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
+            ApplyAppearance();
+            if (activeRun is null) RenderAll(); // re-rendering mid-run would detach the reply that is still streaming
+            CheckForUpdate(false);
+            CloseSettings(this, new RoutedEventArgs());
+            UpdateHealth();
+        }
+        settingsSave = Save;
+        SettingsSave.Content = setup ? "Finish setup" : "Save"; SettingsSave.Visibility = Visibility.Visible; settingsSaveTitle = SettingsTitle.Text;
+        SettingsPanel.Visibility = Visibility.Visible;
+        Motion.SlideIn(SettingsPanel);
+
+        if (setup)
+        {
+            // First run: only what a new user needs. Everything else keeps its default until they open Settings.
+            body.Children.Add(intro);
+            Section(body, "Agents", codex, claude, credits, local);
+            Section(body, "You", new TextBlock { Text = "Your name" }, userName, themeLabel, themeGrid, allThemes, themeHint);
+            body.Children.Add(tour);
+            codex.Focus();
+            return;
+        }
+
+        // Saved logins: encrypted for this Windows user; agents get placeholders, never the password.
+        var vaultList = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var vaultLabel = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Name the agent uses, e.g. github" };
+        var vaultSite = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Site the login is for, e.g. github.com. Passwords are only filled on this site." };
+        var vaultUser = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
+        var vaultPass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var vaultNote = Note("");
+        void RefreshVault()
+        {
+            vaultList.Children.Clear();
+            var entries = Vault.Load(store);
+            BrowserTool.VaultEntries = entries.Count;
+            foreach (var entry in entries)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var remove = new Button { Content = "Remove", Margin = new Thickness(8, 0, 0, 0) };
+                DockPanel.SetDock(remove, Dock.Right);
+                remove.Click += (_, _) => { Vault.Remove(store, entry.Label); RefreshVault(); };
+                row.Children.Add(remove);
+                row.Children.Add(new TextBlock { Text = $"{entry.Label} · {entry.Site} · {entry.Username}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                vaultList.Children.Add(row);
+            }
+            if (entries.Count == 0) vaultList.Children.Add(new TextBlock { Text = "No saved logins.", Foreground = muted, Margin = new Thickness(0, 0, 0, 4) });
+        }
+        var vaultAdd = new Button { Content = "Save login", HorizontalAlignment = HorizontalAlignment.Left };
+        vaultAdd.Click += (_, _) =>
+        {
+            try
+            {
+                Vault.Add(store, vaultLabel.Text, vaultSite.Text, vaultUser.Text, vaultPass.Password);
+                vaultLabel.Clear(); vaultSite.Clear(); vaultUser.Clear(); vaultPass.Clear();
+                vaultNote.Text = "Saved. Agents sign in with placeholders and never see the password.";
+                RefreshVault();
+            }
+            catch (InvalidOperationException ex) { vaultNote.Text = ex.Message; }
+        };
+        RefreshVault();
+
+        // API keys: one row per key, click to edit. Encrypted for this Windows user; a stored value is never shown.
+        var keyList = new StackPanel();
+        var keyNote = Note("");
+        void RefreshKeys()
+        {
+            keyList.Children.Clear();
+            var saved = Vault.LoadKeys(store).Select(k => k.Name).ToList();
+            const string jevKey = "TYPESAFE_API_KEY"; // the one key AgentDeck reads by name, so it is listed even before it is set
+            foreach (var name in saved.Contains(jevKey, StringComparer.OrdinalIgnoreCase) ? saved : [jevKey, .. saved])
+            {
+                var stored = saved.Contains(name, StringComparer.OrdinalIgnoreCase);
+                var value = new PasswordBox { Margin = new Thickness(0, 0, 0, 8) };
+                AutomationProperties.SetName(value, "New value for " + name);
+                var set = new Button { Content = stored ? "Replace key" : "Save key" };
+                set.Click += (_, _) =>
+                {
+                    try { Vault.SaveKey(store, name, value.Password); keyNote.Text = name + " saved."; RefreshKeys(); }
+                    catch (InvalidOperationException ex) { keyNote.Text = ex.Message; }
+                };
+                var remove = new Button { Content = "Remove", Style = quiet, Visibility = stored ? Visibility.Visible : Visibility.Collapsed };
+                remove.Click += (_, _) => { Vault.RemoveKey(store, name); keyNote.Text = name + " removed."; RefreshKeys(); };
+                keyList.Children.Add(Fold(name, name.Equals(jevKey, StringComparison.OrdinalIgnoreCase) ? "Jev task difficulty routing" : "Custom key", Vault.Key(name) is null ? "Not set" : "Set",
+                    Note(stored ? "Enter a new value to replace the stored one." : Vault.Key(name) is null ? "Paste the key value." : "Set by an environment variable. Save a value here to use that instead."),
+                    value, new StackPanel { Orientation = Orientation.Horizontal, Children = { set, remove } }));
+            }
+        }
+        var keyName = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "For example OPENAI_API_KEY" };
+        var keyValue = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var keyBulk = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 90, MaxHeight = 160, Margin = new Thickness(0, 0, 0, 8),
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12,
+            ToolTip = "Paste lines like NAME=value, export NAME=value, or a JSON object. Existing names are replaced." };
+        AutomationProperties.SetName(keyBulk, "Pasted keys");
+        var keyAdd = new Button { Content = "Save key", HorizontalAlignment = HorizontalAlignment.Left };
+        keyAdd.Click += (_, _) =>
+        {
+            try { Vault.SaveKey(store, keyName.Text, keyValue.Password); keyNote.Text = keyName.Text.Trim() + " saved."; keyName.Clear(); keyValue.Clear(); RefreshKeys(); }
+            catch (InvalidOperationException ex) { keyNote.Text = ex.Message; }
+        };
+        var keyImport = new Button { Content = "Import pasted keys", HorizontalAlignment = HorizontalAlignment.Left };
+        keyImport.Click += (_, _) =>
+        {
+            try
+            {
+                var (saved, skipped) = Vault.ImportEnv(store, keyBulk.Text);
+                keyBulk.Clear();
+                keyNote.Text = $"Imported {saved} key{(saved == 1 ? "" : "s")}{(skipped > 0 ? $", skipped {skipped} invalid" : "")}.";
+                RefreshKeys();
+            }
+            catch (System.Text.Json.JsonException) { keyNote.Text = "That is not valid JSON or .env text."; }
+        };
+        RefreshKeys();
+
+        // The category list, then one hidden page per category.
+        var list = new StackPanel();
+        body.Children.Add(list);
+        var summaries = new List<Action>();
+        Button? opened = null;
+        void Show(StackPanel? page)
+        {
+            foreach (FrameworkElement child in body.Children) child.Visibility = child == (page ?? list) ? Visibility.Visible : Visibility.Collapsed;
+            if (page is null) foreach (var refresh in summaries) refresh();
+            (body.Parent as ScrollViewer)?.ScrollToTop();
+            Motion.Enter(page ?? list);
+            (page is null ? opened ?? list.Children[0] : page.Children[0]).Focus();
+        }
+        StackPanel Page(string title, string icon, Func<string> summary)
+        {
+            var page = new StackPanel { Visibility = Visibility.Collapsed };
+            var back = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 6, 12, 6), Margin = new Thickness(-8, 0, 0, 0),
+                Content = new StackPanel { Orientation = Orientation.Horizontal, Children = {
+                    new TextBlock { Text = "", FontFamily = Icons, FontSize = 13, Foreground = muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 10, 0) },
+                    new TextBlock { Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold } } } };
+            AutomationProperties.SetName(back, "Back to settings");
+            back.Click += (_, _) => Show(null);
+            page.Children.Add(back);
+            body.Children.Add(page);
+
+            var state = new TextBlock { Foreground = muted, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+            var row = RowButton(icon, title, state, "");
+            AutomationProperties.SetName(row, title);
+            row.Click += (_, _) => { opened = row; Show(page); };
+            summaries.Add(() => { state.Text = summary(); AutomationProperties.SetHelpText(row, state.Text); });
+            list.Children.Add(row);
+            return page;
+        }
+
+        var agentsPage = Page("Agents and models", "", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, Ollama {(local.IsChecked == true ? "paused" : "on")}");
+        agentsPage.Children.Add(intro);
+        Section(agentsPage, "Providers", codex, claude, credits, local);
+        Section(agentsPage, "Limits and local models", llm);
+
+        Section(Page("Routing", "", () => $"{mode.SelectedItem} mode"), "How work is assigned", new TextBlock { Text = "Routing mode" }, mode, new TextBlock { Text = "Agent for manual assignment" }, manual,
+            new TextBlock { Text = "Ollama model" }, model, new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
+            new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, autoSkills);
+
+        var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
+        Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
+        Section(appearancePage, "Theme", themeLabel, themeGrid, allThemes, themeHint);
+        Section(appearancePage, "Message colors", new TextBlock { Text = "My messages" }, userBubble, new TextBlock { Text = "Agent messages" }, agentBubble,
+            Note("Set a background picture per project: Project settings in the left panel."));
+
+        Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
+
+        Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "Browser and devices", browser, control, devices);
+
+        Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
+            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse);
+
+        Section(Page("Updates", "", () => $"Version {version}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
+
+        var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");
+        loginsPage.Children.Add(Note("Agents using Chrome sign in with a placeholder. AgentDeck fills the password only on the saved site and removes it from anything the model reads."));
+        Section(loginsPage, "Saved", vaultList);
+        Section(loginsPage, "Add a login", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite, new TextBlock { Text = "Username or email" }, vaultUser,
+            new TextBlock { Text = "Password" }, vaultPass, vaultAdd, vaultNote);
+
+        var keysPage = Page("API keys", "", () => Vault.LoadKeys(store).Count is > 0 and var n ? $"{n} key{(n == 1 ? "" : "s")} saved" : Vault.Key("TYPESAFE_API_KEY") is null ? "No keys saved" : "1 key set by environment");
+        keysPage.Children.Add(Note("Stored encrypted for this Windows account. A saved value is never shown again. Environment variables of the same name still work if no key is saved."));
+        keysPage.Children.Add(keyList);
+        keysPage.Children.Add(Fold("Add a key", "Any name, like OPENAI_API_KEY", "", new TextBlock { Text = "Name" }, keyName, new TextBlock { Text = "Value" }, keyValue, keyAdd));
+        keysPage.Children.Add(Fold("Paste a .env file", "Import many keys at once", "", keyBulk, keyImport));
+        keysPage.Children.Add(keyNote);
+
+        list.Children.Add(tour);
+        Show(null);
+    }
+
+    // One list row: icon, title over a muted detail line, and a trailing mark. A real button, so Tab and Enter work.
+    private Button RowButton(string icon, string title, TextBlock detail, string mark)
+    {
+        var trailing = new TextBlock { Text = mark, FontFamily = Icons, FontSize = 11, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+        DockPanel.SetDock(trailing, Dock.Right);
+        var content = new DockPanel { Children = { trailing } };
+        if (icon.Length > 0)
+            content.Children.Add(new TextBlock { Text = icon, FontFamily = Icons, FontSize = 17, Width = 22, Foreground = (Brush)FindResource("Mint"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+        content.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = title, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis }, detail } });
+        return new Button { Content = content, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(14, 10, 12, 10), Margin = new Thickness(0, 0, 0, 6),
+            Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line") };
+    }
+
+    // A row that opens in place to show its editor, for the API keys list.
+    private StackPanel Fold(string title, string detail, string state, params UIElement[] editor)
+    {
+        var mark = new TextBlock { Text = detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+        var head = RowButton("", title, mark, "");
+        if (state.Length > 0)
+        {
+            var badge = new TextBlock { Text = state, FontSize = 12, Foreground = (Brush)FindResource(state == "Set" ? "Mint" : "Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            DockPanel.SetDock(badge, Dock.Right);
+            ((DockPanel)head.Content).Children.Insert(1, badge);
+        }
+        AutomationProperties.SetName(head, state.Length > 0 ? $"{title}, {state}" : title);
+        var inside = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(14, 4, 14, 10) };
+        foreach (var item in editor) inside.Children.Add(item);
+        head.Click += (_, _) =>
+        {
+            inside.Visibility = inside.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            if (inside.Visibility == Visibility.Visible) { Motion.Enter(inside, 4); inside.Children.OfType<Control>().FirstOrDefault(c => c is TextBox or PasswordBox)?.Focus(); }
+        };
+        return new StackPanel { Children = { head, inside } };
+    }
+
+    private void Section(Panel body, string title, params UIElement[] items)
+    {
+        body.Children.Add(new TextBlock { Text = title, Foreground = (Brush)FindResource("Muted"), FontSize = 13, Margin = new Thickness(4, 12, 0, 8) });
+        var stack = new StackPanel();
+        foreach (var item in items)
+            stack.Children.Add(item);
+        body.Children.Add(new Border { Child = stack, Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"),
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14), Padding = new Thickness(16, 12, 16, 8) });
+    }
+
+    private Action? settingsSave;
+    private string? settingsSaveTitle;
+    private void SaveSettingsClick(object sender, RoutedEventArgs e) => settingsSave?.Invoke();
+
+    private void CloseSettings(object sender, RoutedEventArgs e)
+    {
+        SettingsPanel.Visibility = Visibility.Collapsed;
+        SettingsSave.Visibility = Visibility.Collapsed;
+        SettingsPanel.SetResourceReference(Border.BackgroundProperty, "Panel");
+        SettingsPanel.ClearValue(System.Windows.Documents.TextElement.ForegroundProperty); SettingsClose.ClearValue(Control.ForegroundProperty);
+        ApplyAppearance(); // drops an unsaved theme preview
+    }
+
+    private void SettingsKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape)
+            return;
+        CloseSettings(sender, e);
+        e.Handled = true;
+    }
+}
