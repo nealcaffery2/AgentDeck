@@ -29,6 +29,9 @@ internal static class RenderAudit
         var window = new MainWindow(store, folder) { Width = 1320, Height = 820 };
         var root = (FrameworkElement)window.Content;
         void Call(string name, params object?[] args) => typeof(MainWindow).GetMethod(name, Flags)!.Invoke(window, args);
+        window.ModelSuggestCard(new ModelIdea("vision", "Want a local model that can read images?", "None of your local models can look at pictures, so image messages need Codex.", "vl"),
+            new ModelPick("Qwen/Qwen3-VL-8B-Instruct-GGUF", 120000, 800, new Quant("Q4_K_M", 5_400_000_000, "qwen3-vl-8b-q4_k_m.gguf"), "Runs on your GPU"), @"A:\Ollama\models");
+        Snap(root, 1320, 820, Path.Combine(output, "model-suggest.png"));
         foreach (var (w, h) in new[] { (1320, 820), (1000, 700) })
         {
             Snap(root, w, h, Path.Combine(output, $"main-{w}.png"));

@@ -305,7 +305,7 @@ public partial class MainWindow
         var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
         Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
         Section(appearancePage, "Theme", themeLabel, themeGrid, allThemes, themeHint);
-        Section(appearancePage, "Message colors", new TextBlock { Text = "My messages" }, userBubble, new TextBlock { Text = "Agent messages" }, agentBubble,
+        Section(appearancePage, "Message colors", Fold("My messages", "Color of your chat bubbles", "", userBubble), Fold("Agent messages", "Color of agent chat bubbles", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
 
         Section(Page("Notifications", "", () => readNotify() is { Sounds: true } n ? $"Sounds on, volume {n.Volume:P0}" : "Sounds off"), "Sounds and alerts", notifyUi);
