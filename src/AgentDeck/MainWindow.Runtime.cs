@@ -195,7 +195,8 @@ public partial class MainWindow
             {
                 // Match the task against skills from Claude, Codex and shared folders. Token-max takes at most one.
                 var room = Math.Min(settings.Mode == Smart.TokenMax ? 1 : 2, 3 - selectedSkills.Length);
-                var matched = AutoSkills.Pick(prompt, await AutoSkills.CatalogAsync(project.Root), selectedSkills, room);
+                var hiddenSkills = HiddenSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var matched = AutoSkills.Pick(prompt, (await AutoSkills.CatalogAsync(project.Root)).Where(s => !hiddenSkills.Contains(s.Path)), selectedSkills, room);
                 var used = new List<string>();
                 foreach (var skill in matched)
                     try

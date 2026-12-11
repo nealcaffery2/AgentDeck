@@ -15,6 +15,8 @@ public partial class MainWindow
     internal List<(string Label, int Chars)> contextParts = [];
     internal const int ContextLimit = 30000;
     private string environmentLine = "", changesLine = "";
+    private bool routinesExpanded;
+    internal const int RoutineCap = 5;
     private readonly DispatcherTimer routineClock = new() { Interval = TimeSpan.FromMinutes(1) };
 
     private void InitOverview()
@@ -127,7 +129,10 @@ public partial class MainWindow
         {
             header.Children.Add(new ContentControl { Content = Avatar(agent, 64), HorizontalAlignment = HorizontalAlignment.Center });
             header.Children.Add(new TextBlock { Text = agent.Name, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 10, 0, 0) });
-            header.Children.Add(new TextBlock { Text = Stack(agent), Foreground = (Brush)FindResource("Muted"), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
+            if (agent.Role.Length > 0)
+                header.Children.Add(new TextBlock { Text = agent.Role, ToolTip = agent.Role, Foreground = (Brush)FindResource("Muted"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis, MaxHeight = 52, Margin = new Thickness(12, 3, 12, 0) });
+            header.Children.Add(new TextBlock { Text = Stack(agent), Foreground = (Brush)FindResource("Muted"), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 3, 12, 0) });
         }
         else
             header.Children.Add(new TextBlock { Text = AgentPick.SelectedItem as string ?? SmartRouting, FontSize = 15, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
@@ -148,7 +153,7 @@ public partial class MainWindow
         body.Children.Add(Line("brand:GitHub", ChatRepository?.Repo ?? "Connect a repository", ChatRepository is { } github ? github.Account + " · " + github.Folder : "Link this chat to a personal or work repository", () => ShowGitHub(this, new RoutedEventArgs())));
         body.Children.Add(Head("Routines"));
         var routineList = new StackPanel();
-        foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title))
+        foreach (var routine in routines.OrderByDescending(r => r.On).ThenBy(r => r.Title).Take(routinesExpanded ? int.MaxValue : RoutineCap))
         {
             var toggle = new CheckBox { Style = (Style)FindResource("Toggle"), IsChecked = routine.On, VerticalAlignment = VerticalAlignment.Center, ToolTip = routine.On ? "Pause routine" : "Resume routine" };
             System.Windows.Automation.AutomationProperties.SetName(toggle, routine.Title);
@@ -157,6 +162,8 @@ public partial class MainWindow
             var detail = (projects.FirstOrDefault(p => p.Id == routine.ProjectId)?.Name ?? "Missing project") + " · " + runner + " · " + (routine.On ? "Next " + routine.NextRun?.ToLocalTime().ToString("g") : "Paused") + "\n" + (routine.LastStatus ?? "Ready");
             routineList.Children.Add(Line("", routine.Title, detail, () => ShowRoutine(routines.First(r => r.Id == routine.Id)), toggle));
         }
+        if (routines.Count > RoutineCap)
+            routineList.Children.Add(Line(routinesExpanded ? "\uE70E" : "\uE70D", routinesExpanded ? "Show less" : $"Show more ({routines.Count - RoutineCap})", null, () => { routinesExpanded = !routinesExpanded; RefreshOverview(); }));
         routineList.Children.Add(Line("", "Add a routine", "Smart routing or a saved agent", () => AddRoutine(agent)));
         routineList.Children.Add(new TextBlock { Text = "Runs while AgentDeck is open. Missed runs execute once when it reopens.", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(8) });
         body.Children.Add(Card(routineList));

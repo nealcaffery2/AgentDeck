@@ -2,10 +2,11 @@ namespace AgentDeck;
 
 // A stack is a ready-made kit for one kind of work: the skills it pulls in (matched by name), the connectors it wants,
 // and the role an agent built from it starts with. Skills are matched against what is installed on this PC.
-internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, string[] Connectors, string Role)
+// A stack the user saved lists its skill files in Paths instead of matching by keyword.
+internal sealed record SkillStack(string Name, string Blurb, string[] Keywords, string[] Connectors, string Role, string[]? Paths = null)
 {
     public Capability[] Match(IEnumerable<Capability> skills) => skills
-        .Where(s => s.Portable && Keywords.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase)))
+        .Where(s => s.Portable && (Paths is null ? Keywords.Any(k => s.Name.Contains(k, StringComparison.OrdinalIgnoreCase)) : Paths.Contains(s.Path, StringComparer.OrdinalIgnoreCase)))
         .DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
 
     public static readonly SkillStack[] All =

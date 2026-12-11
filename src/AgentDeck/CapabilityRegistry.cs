@@ -99,6 +99,37 @@ internal static partial class CapabilityRegistry
             dependencies.Length == 0 ? "None declared" : dependencies, tools.Length == 0 ? "None declared" : tools);
     }
 
+    // A skill whose description says nothing gets the first prose lines of its SKILL.md instead.
+    internal static string Summary(Capability skill)
+    {
+        var description = skill.Description.Trim();
+        var vague = description.Length < 12 || description.StartsWith("Missing or unsupported", StringComparison.Ordinal) ||
+                    description.Equals(skill.Name, StringComparison.OrdinalIgnoreCase);
+        if (skill.Kind != "Skill" || !vague || ReadSmall(skill.Path, 45000) is not { } text) return skill.Description;
+        return FirstLines(text) is { Length: > 0 } lines ? lines : skill.Description;
+    }
+
+    internal static string FirstLines(string markdown, int limit = 220)
+    {
+        var body = Split(markdown).Body;
+        if (body.Length == 0) body = markdown.Replace("\r\n", "\n");
+        var picked = new StringBuilder();
+        var fenced = false;
+        foreach (var raw in body.Split('\n'))
+        {
+            var line = raw.Trim().TrimStart('>', ' ');
+            if (line.StartsWith("```", StringComparison.Ordinal)) { fenced = !fenced; continue; }
+            // Headings, tables, HTML, images, rules and front matter keys are not a description.
+            if (fenced || line.Length == 0 || line[0] is '#' or '|' or '<' or '!' || line.StartsWith("---", StringComparison.Ordinal) || Regex.IsMatch(line, @"^[\w-]+:(\s|$)")) continue;
+            line = Regex.Replace(Regex.Replace(line, @"^([-*+]|\d+\.)\s+", ""), @"\[([^\]]+)\]\([^)]*\)", "$1").Replace("**", "").Replace("__", "").Replace("`", "");
+            if (!line.Any(char.IsLetter)) continue;
+            picked.Append(picked.Length > 0 ? " " : "").Append(line);
+            if (picked.Length >= limit) break;
+        }
+        var result = TextSafety.Clean(picked.ToString());
+        return result.Length > limit ? result[..limit].TrimEnd() + "…" : result;
+    }
+
     private static (string Header, string Body) Split(string text)
     {
         var normalized = text.TrimStart('\uFEFF').Replace("\r\n", "\n");

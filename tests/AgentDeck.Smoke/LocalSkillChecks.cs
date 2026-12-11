@@ -42,6 +42,19 @@ internal static class LocalSkillChecks
         Save();
         Require(LocalSkills.Select("review", root).Single().Name == "qwen-review", "Skill hashes use actual Windows file bytes before newline normalization");
 
+        // A skill with no usable description shows the first prose lines of its SKILL.md; hidden paths are one case-blind list.
+        var bare = Path.Combine(root, "bare", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(bare)!);
+        File.WriteAllText(bare, "---\r\nname: bare\r\n---\r\n\r\n# Bare skill\r\n\r\n```\r\ncode: here\r\n```\r\n- Cuts **raw footage** into [short clips](https://example.com).\r\nKeeps takes whole.\r\n");
+        var vague = CapabilityRegistry.ReadSkill(bare, "Test")!;
+        Require(CapabilityRegistry.Summary(vague) == "Cuts raw footage into short clips. Keeps takes whole.", "A skill without a description shows the first lines of its SKILL.md");
+        Require(CapabilityRegistry.Summary(vague with { Description = "Cut and caption videos." }) == "Cut and caption videos.", "A clear skill description is kept");
+        Require(CapabilityRegistry.Summary(vague with { Path = Path.Combine(root, "gone", "SKILL.md") }) == vague.Description, "A missing skill file keeps the original description");
+        var hiddenList = MainWindow.WithPath(MainWindow.WithPath([@"C:\a\SKILL.md"], @"c:\A\skill.md", true), @"C:\b\SKILL.md", true);
+        Require(hiddenList.Length == 2 && MainWindow.WithPath(hiddenList, @"C:\A\SKILL.md", false).Single() == @"C:\b\SKILL.md", "Hiding a skill twice keeps one entry and showing it again removes it");
+        var portable = vague with { Compatibility = "Portable" };
+        Require(new SkillStack("Mine", "", [], [], "", [bare.ToUpperInvariant()]).Match([portable, portable with { Name = "other", Path = "x" }]).Single().Name == "bare", "A saved stack matches its own skill files, not keywords");
+
         void Add(string name, string[] keywords, string body)
         {
             var folder = Path.Combine(root, name);
