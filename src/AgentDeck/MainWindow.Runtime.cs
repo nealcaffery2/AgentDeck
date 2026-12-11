@@ -667,8 +667,16 @@ public partial class MainWindow
     // A small local model treats the checklist and admin-command formats as orders: "hello" came back as a task list plus an
     // administrator command for a made-up folder. Short chat messages to a local model go without them.
     // ponytail: length cutoff, not intent detection; a short request that truly needs an admin command still gets a plain answer.
-    internal static string ChatContext(string context, Agent agent, string prompt) => agent != Agent.Ollama || prompt.Trim().Length > 120 ? context
-        : context.Replace(AdminFormat + Environment.NewLine, "").Replace(TasksFormat + Environment.NewLine, "");
+    internal const string ContextLead = "Use the supplied context. If a file operation is requested, explain what to change and return the proposed content.";
+
+    internal static string ChatContext(string context, Agent agent, string prompt)
+    {
+        if (agent != Agent.Ollama || prompt.Trim().Length > 120) return context;
+        foreach (var line in new[] { ContextLead, QuestionFormat, AdminFormat, TasksFormat, DeckToolsHint })
+            context = context.Replace(line + Environment.NewLine, "").Replace(line + "\n", "");
+        // Earlier replies in the chat that used those formats would be copied again, so they go too.
+        return System.Text.RegularExpressions.Regex.Replace(context, @"```(tasks|powershell-admin|question)[^\n]*\n[\s\S]*?```\s*", "");
+    }
 
     private bool freshContext;
 
@@ -686,7 +694,7 @@ public partial class MainWindow
 
     private string BuildContext(string prompt, List<Attachment> attachments)
     {
-        var context = new StringBuilder("Use the supplied context. If a file operation is requested, explain what to change and return the proposed content.\n");
+        var context = new StringBuilder(ContextLead + "\n");
         context.AppendLine(QuestionFormat);
         context.AppendLine(AdminFormat);
         context.AppendLine(TasksFormat);
