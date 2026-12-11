@@ -1,0 +1,11 @@
+{
+  "_comment": "Only the Settings fields this integration adds or relies on. The app keeps Settings as JSON under the key settings in agentdeck.db; change them in the Settings page. No keys or tokens belong here.",
+  "AutoEscalation": true,
+  "MaxFailedAttemptsPerAgent": 2,
+  "MaxTotalAttempts": 4,
+  "LocalServers": [
+    "http://127.0.0.1:1234/v1/",
+    "http://127.0.0.1:13305/v1/",
+    "http://127.0.0.1:8080/v1/"
+  ]
+}
