@@ -56,6 +56,7 @@ internal static class WorkspaceUiChecks
             var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
             Require(states.Count == 6 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
             Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "Hermes is the one required tour step and sets up in place");
+            Require(preflight.Children.OfType<DockPanel>().All(row => row.MinHeight == 36 && row.Children[0] is not Button { Margin.Bottom: > 0 } && (row.Children[0] is not TextBlock label || label.Foreground == ((System.Windows.Shapes.Ellipse)row.Children[1]).Fill)), "Tour engine rows stand the same height and every Ready label matches its dot");
             var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
             Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");
             var pick = themes.Children.OfType<Button>().First(chip => (string)chip.Tag != "AgentDeck");
