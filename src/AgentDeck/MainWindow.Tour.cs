@@ -47,13 +47,25 @@ public partial class MainWindow
             ("Grok Build", ToolPath.Find("grok") is not null, () => { }),
             ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
         ];
+        static TextBlock ReadyLabel() => new() { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (name, ready, get) in engines)
         {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            // MinHeight is the Button style's 36 (margin zeroed below): a row with a button and a row with the Ready label stand the same height.
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10), MinHeight = 36 };
+            var dot = new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             // A Button, not a TextBlock: the tour window starts DragMove on mouse down, which swallowed the TextBlock's click.
             FrameworkElement state = ready
-                ? new TextBlock { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center }
-                : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center };
+                ? ReadyLabel()
+                : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
+            // Set up during the tour: swap the button for the same label and dot an engine that was ready at the start gets.
+            void ShowReady()
+            {
+                var label = ReadyLabel();
+                DockPanel.SetDock(label, Dock.Right);
+                row.Children[row.Children.IndexOf(state)] = label;
+                state = label;
+                dot.Fill = TourAccent;
+            }
             if (state is Button button && name.StartsWith("Hermes"))
             {
                 button.Content = "Set up";
@@ -62,7 +74,7 @@ public partial class MainWindow
                 {
                     button.IsEnabled = false; progress.Visibility = Visibility.Visible;
                     using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
-                    try { var done = await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token); button.Content = "Ready"; progress.Text = "Hermes is on and uses " + done.Model + "."; }
+                    try { var done = await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token); ShowReady(); progress.Text = "Hermes is on and uses " + done.Model + "."; }
                     catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
                     tourGate?.Invoke();
                 };
@@ -89,13 +101,13 @@ public partial class MainWindow
                     var added = $"{machinePath};{userPath}".Split(';', StringSplitOptions.RemoveEmptyEntries).Where(f => !current.Split(';').Contains(f, StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase);
                     Environment.SetEnvironmentVariable("PATH", string.Join(";", new[] { current }.Concat(added)));
                     var ready = exit == 0 && ToolPath.Find(agent.Command) is not null; // installed and the sign-in window closed cleanly
-                    cli.Content = ready ? "Ready" : "Set up"; cli.IsEnabled = !ready;
+                    if (ready) ShowReady(); else { cli.Content = "Set up"; cli.IsEnabled = true; }
                 };
             }
             else if (state is Button other) other.Click += (_, _) => get();
             DockPanel.SetDock(state, Dock.Right);
             row.Children.Add(state);
-            row.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(dot);
             row.Children.Add(new TextBlock { Text = name, FontSize = 15, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
             if (!list.Children.Contains(row)) list.Children.Add(row);
         }
