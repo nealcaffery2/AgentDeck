@@ -612,7 +612,8 @@ public partial class MainWindow
 
         void ShowEvent(RunEvent item)
         {
-            var label = item.Agent == Agent.Ollama && route.Model is LocalModel model ? $"Ollama / {model.Name}" : item.Agent.ToString();
+            // Engine and the model actually used (Smart routing's size pick, the agent's own model, or the CLI default).
+            var label = ModelLabel(item.Agent, route.Model, agent, Smart.Current.Value, item.Agent == Agent.Hermes ? HermesSettings.Model : null) is { Length: > 0 } used ? $"{item.Agent} / {used}" : item.Agent.ToString();
             if (agent is { Id: not "model" } && agent.Name != label) label = $"{agent.Name} · {label}";
             if (item.Output is null)
             {

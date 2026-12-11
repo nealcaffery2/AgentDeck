@@ -350,6 +350,25 @@ public partial class MainWindow
         return (senior, worker);
     }
 
+    /// <summary>The model behind a reply, for the bubble header. Null when AgentDeck cannot know it (that CLI picks on its own).</summary>
+    internal static string? ModelLabel(Agent engine, LocalModel? local, AgentProfile? profile, SmartPlan? plan, string? hermesModel = null) => engine switch
+    {
+        Agent.Ollama => local?.Name,
+        Agent.Claude => (profile is not null ? ClaudeModel(profile) : null) ?? plan?.ClaudeModel ?? DefaultModel(System.IO.Path.Combine(".claude", "settings.json"), "\"model\"\\s*:\\s*\"([^\"]+)\""),
+        Agent.Codex => ((profile?.Thinker.StartsWith("Codex · ") == true ? profile.Thinker[8..] : null) ?? DefaultModel(System.IO.Path.Combine(".codex", "config.toml"), "^model\\s*=\\s*\"([^\"]+)\""))
+            is { } codex ? codex + (plan is null ? "" : " · " + plan.CodexEffort) : plan?.CodexEffort is { } effort ? effort + " effort" : null,
+        Agent.Hermes => hermesModel is { Length: > 0 } ? hermesModel : null,
+        _ => null,
+    };
+
+    // ponytail: first match in the CLI's own user config; a project-level override is not read.
+    private static string? DefaultModel(string relative, string pattern)
+    {
+        var file = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), relative);
+        try { return File.Exists(file) && System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file), pattern, System.Text.RegularExpressions.RegexOptions.Multiline) is { Success: true } m ? m.Groups[1].Value : null; }
+        catch (IOException) { return null; }
+    }
+
     internal static string? ClaudeModel(AgentProfile agent) => agent.Thinker switch { "Claude Opus" => "opus", "Claude Sonnet" => "sonnet", var t when t.StartsWith("Claude · ") => t[9..], _ => null };
     /// <summary>A specific cloud model picked in the composer's model picker.</summary>
     internal static bool PickedModel(string pick) => pick.StartsWith("Codex · ") || pick.StartsWith("Claude · ") || pick.StartsWith("Grok · ");

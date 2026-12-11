@@ -407,6 +407,15 @@ internal static class FeatureChecks
                 && SecondBrainServices.CollectionFor([("notes", "Path: C:\\elsewhere")], Path.Combine(fresh, "wiki")) is null
                 && SecondBrainServices.NodeMajor("v22.19.0\n") == 22 && SecondBrainServices.NodeMajor("") == 0,
             "qmd setup reuses a collection that already indexes the vault and reads the Node.js version");
+
+        // Bubble header names the model Smart routing chose, not just the engine.
+        var sized = new SmartPlan(Tier.Heavy, "rules", false, "opus", "high", "Auto");
+        Check(MainWindow.ModelLabel(Agent.Claude, null, null, sized) == "opus"
+                && MainWindow.ModelLabel(Agent.Claude, null, new AgentProfile("a", "A", "Claude Sonnet", null, ""), sized) == "sonnet"
+                && MainWindow.ModelLabel(Agent.Codex, null, new AgentProfile("b", "B", "Codex · gpt-x", null, ""), sized) == "gpt-x · high"
+                && MainWindow.ModelLabel(Agent.Hermes, null, null, null, "qwen3.5:9b") == "qwen3.5:9b"
+                && MainWindow.ModelLabel(Agent.Gemini, null, null, sized) is null,
+            "Reply headers name the model the router or agent picked (Claude size, Codex model and effort, Hermes model)");
     }
 
     // The template as committed in the repo, so the privacy scan checks what ships.
