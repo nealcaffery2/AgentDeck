@@ -22,8 +22,37 @@ internal static class OllamaClient
 {
     private static readonly HttpClient Http = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
     {
-        BaseAddress = new Uri("http://127.0.0.1:11434/"), Timeout = Timeout.InfiniteTimeSpan
+        BaseAddress = Address, Timeout = Timeout.InfiniteTimeSpan
     };
+
+    // Ollama's own OLLAMA_HOST setting, so a custom port or address is found too; 0.0.0.0 means this PC.
+    internal static Uri Address { get; } = Resolve(Environment.GetEnvironmentVariable("OLLAMA_HOST"));
+
+    internal static Uri Resolve(string? host)
+    {
+        host = host?.Trim();
+        if (string.IsNullOrEmpty(host)) return new Uri("http://127.0.0.1:11434/");
+        if (!host.Contains("://")) host = "http://" + host;
+        if (!Uri.TryCreate(host, UriKind.Absolute, out var uri)) return new Uri("http://127.0.0.1:11434/");
+        var name = uri.Host is "0.0.0.0" or "::" or "[::]" ? "127.0.0.1" : uri.Host;
+        var port = uri.IsDefaultPort && !host.Contains($":{uri.Port}") ? 11434 : uri.Port;
+        return new Uri($"{uri.Scheme}://{name}:{port}/");
+    }
+
+    // Installed but not running (no tray app at sign-in): start the server once, quietly.
+    private static bool startTried;
+    private static async Task StartIfInstalledAsync(CancellationToken ct)
+    {
+        if (startTried || ToolPath.Find("ollama") is not { } exe) return;
+        startTried = true;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
+        catch (System.ComponentModel.Win32Exception) { return; }
+        for (var i = 0; i < 20; i++)
+        {
+            await Task.Delay(500, ct);
+            try { using var r = await Http.GetAsync("api/version", ct); if (r.IsSuccessStatusCode) return; } catch (HttpRequestException) { }
+        }
+    }
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
     internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
@@ -74,7 +103,13 @@ internal static class OllamaClient
 
     public static async Task<LocalModel[]> DiscoverAsync(CancellationToken ct)
     {
-        var list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
+        JsonElement list;
+        try { list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct); }
+        catch (HttpRequestException)
+        {
+            await StartIfInstalledAsync(ct);
+            list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
+        }
         var loaded = new HashSet<string>();
         try { foreach (var item in (await Http.GetFromJsonAsync<JsonElement>("api/ps", ct)).Get("models").Items()) if (item.Str("name") is { } n) loaded.Add(n); }
         catch (HttpRequestException) { }

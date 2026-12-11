@@ -33,7 +33,7 @@ internal sealed class ComputeHost : IDisposable
         this.policy = policy; this.requireIdentity = requireIdentity;
         keyHash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
         backend = handler is null ? new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }) : new HttpClient(handler, false);
-        backend.BaseAddress = new Uri("http://127.0.0.1:11434/"); backend.Timeout = Timeout.InfiniteTimeSpan;
+        backend.BaseAddress = OllamaClient.Address; backend.Timeout = Timeout.InfiniteTimeSpan;
         this.inventory = inventory ?? OllamaClient.DiscoverAsync;
         this.lease = lease ?? (async ct => await OllamaClient.AcquireInferenceSlotAsync(ct));
         listener.Prefixes.Add($"http://127.0.0.1:{port}/"); listener.Start();

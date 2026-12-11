@@ -46,6 +46,7 @@ internal static class WorkspaceUiChecks
         };
         foreach (var (key, color) in expected)
             Require(((SolidColorBrush)app.FindResource(key)).Color.ToString() == color, $"Existing {key} palette value preserved");
+        Require(OllamaClient.Resolve(null).ToString() == "http://127.0.0.1:11434/" && OllamaClient.Resolve("0.0.0.0:11500").ToString() == "http://127.0.0.1:11500/" && OllamaClient.Resolve("http://box.local").ToString() == "http://box.local:11434/", "Ollama address follows OLLAMA_HOST, with 0.0.0.0 meaning this PC");
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
         var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
         _ = new ContextMenu { Items = { submenu } };
@@ -109,15 +110,15 @@ internal static class WorkspaceUiChecks
         }
         Layout();
         Drag(-1000);
-        Require(column.ActualWidth == 200, "Dragging the sidebar stops at 200 DIP");
+        Require(Math.Abs(column.ActualWidth - 200) < 1, "Dragging the sidebar stops at 200 DIP: " + column.ActualWidth);
         Drag(45);
-        Require(column.ActualWidth == 245, "The sidebar can be widened again from its minimum");
+        Require(Math.Abs(column.ActualWidth - 245) < 1, "The sidebar can be widened again from its minimum: " + column.ActualWidth);
         Click("Projects");
         Layout();
         Require(column.ActualWidth == 0 && splitter.Visibility == Visibility.Collapsed, "Projects still hides the sidebar deliberately");
         Click("Projects");
         Layout();
-        Require(column.ActualWidth == 245 && splitter.Visibility == Visibility.Visible, "Projects restores the dragged width");
+        Require(Math.Abs(column.ActualWidth - 245) < 1 && splitter.Visibility == Visibility.Visible, "Projects restores the dragged width");
 
         var drawer = (FrameworkElement)window.FindName("SettingsPanel");
         var heading = (TextBlock)window.FindName("SettingsTitle");

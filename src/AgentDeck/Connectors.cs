@@ -64,6 +64,8 @@ internal static class Connectors
                     (headers, url) = (saved.Select(h => (h.Key, Unprotect(h.Value))).ToArray(), state.Url ?? def?.Url);
                 else if (state.Secret is not null && def?.Header is { } header)
                     (headers, url) = ([(header, def.Prefix + Unprotect(state.Secret))], state.Url ?? def.Url);
+                else if (def?.SignIn is { } signIn)
+                    (headers, url) = ([], signIn); // OAuth MCP: the CLIs ask you to sign in the first time an agent needs it
                 else if (state.Name is not null && state.Url is not null)
                     (headers, url) = ([], state.Url); // custom server with no auth, or OAuth handled by the CLIs
                 else continue;
@@ -139,7 +141,11 @@ internal static class Connectors
         {
             if (!await Run("claude", false, "mcp", "get", id))
                 await Run("claude", true, "mcp", "add-json", "-s", "local", id, JsonSerializer.Serialize(new { type = "http", url }));
-            await Run("claude", true, "mcp", "login", id);
+            // Claude's OAuth login only runs in a real terminal, so it opens its own small window to finish in.
+            var claude = ToolPath.Find("claude") ?? throw new InvalidOperationException("Claude Code is not installed.");
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c title Sign in to {id} for Claude Code & \"{claude}\" mcp login {id} & pause")
+                { WorkingDirectory = dataFolder, UseShellExecute = true });
+            return "Claude (finish in the window that opened)";
         }
         else throw new InvalidOperationException("Choose Codex or Claude for MCP sign-in.");
         return provider;

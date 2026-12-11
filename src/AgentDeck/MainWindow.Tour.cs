@@ -23,7 +23,7 @@ public partial class MainWindow
         new("MISSION CONTROL", "Type the mission. Press Enter.",
             "Smart routing picks the right engine for the job. Type / for commands like /compact and /finish. Type @ to bring in a connector like Gmail or GitHub."),
         new("COMMS", "Plug in your tools.",
-            "Connectors give agents your apps: sign in, no keys to copy. Phone access lets you fly from your phone. The right panel shows what the agent used, changed and handed you."),
+            "Composio is on board: 1,000+ apps like Gmail, Slack and GitHub. Sign in once, no keys to copy. The right panel shows what the agent used, changed and handed you.", ComposioSignIn),
         new("T-MINUS ZERO", "Ready for launch.",
             "Pick a look and go. Replay this tour any time from Help.", ThemePicker),
     ];
@@ -51,6 +51,17 @@ public partial class MainWindow
             list.Children.Add(row);
         }
         return list;
+    }
+
+    private FrameworkElement ComposioSignIn()
+    {
+        var panel = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
+        var button = new Button { Content = "Sign in to Composio", Padding = new Thickness(14, 8, 14, 8), MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Left };
+        var status = new TextBlock { Foreground = Brushes.White, FontSize = 13, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+        button.Click += async (_, _) => await SignInConnector("composio", Connectors.All.First(c => c.Id == "composio").SignIn!, button, status, null);
+        panel.Children.Add(button);
+        panel.Children.Add(status);
+        return panel;
     }
 
     private FrameworkElement ThemePicker()

@@ -14,6 +14,8 @@ public partial class MainWindow
     private void LoadConnectors()
     {
         connectors = store.Load<List<ConnectorState>>("connectors", []);
+        // Composio ships on: it signs in over MCP in the browser, no key to paste.
+        if (connectors.All(c => c.Id != "composio")) connectors.Add(new ConnectorState("composio", true, null));
         foreach (var legacy in connectors.Where(c => c.Id is "agentmail" or "agentphone" && c.Secret is not null))
         {
             var service = legacy.Id == "agentmail" ? "email" : "phone";
