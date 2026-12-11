@@ -209,6 +209,7 @@ public partial class MainWindow
         var vaultSite = new TextBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "Site the login is for, e.g. github.com. Passwords are only filled on this site." };
         var vaultUser = new TextBox { Margin = new Thickness(0, 4, 0, 8) };
         var vaultPass = new PasswordBox { Margin = new Thickness(0, 4, 0, 8) };
+        var vaultTotp = new PasswordBox { Margin = new Thickness(0, 4, 0, 8), ToolTip = "The setup key or otpauth:// link the site shows when you turn on an authenticator app. AgentDeck makes the 6-digit codes." };
         var vaultNote = Note("");
         void RefreshVault()
         {
@@ -222,7 +223,7 @@ public partial class MainWindow
                 DockPanel.SetDock(remove, Dock.Right);
                 remove.Click += (_, _) => { Vault.Remove(store, entry.Label); RefreshVault(); };
                 row.Children.Add(remove);
-                row.Children.Add(new TextBlock { Text = $"{entry.Label} · {entry.Site} · {entry.Username}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+                row.Children.Add(new TextBlock { Text = $"{entry.Label} · {entry.Site} · {entry.Username}{(entry.Totp is null ? "" : " · 2FA")}", VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                 vaultList.Children.Add(row);
             }
             if (entries.Count == 0) vaultList.Children.Add(new TextBlock { Text = "No saved logins.", Foreground = muted, Margin = new Thickness(0, 0, 0, 4) });
@@ -232,9 +233,9 @@ public partial class MainWindow
         {
             try
             {
-                Vault.Add(store, vaultLabel.Text, vaultSite.Text, vaultUser.Text, vaultPass.Password);
-                vaultLabel.Clear(); vaultSite.Clear(); vaultUser.Clear(); vaultPass.Clear();
-                vaultNote.Text = "Saved. Agents sign in with placeholders and never see the password.";
+                Vault.Add(store, vaultLabel.Text, vaultSite.Text, vaultUser.Text, vaultPass.Password, vaultTotp.Password);
+                vaultLabel.Clear(); vaultSite.Clear(); vaultUser.Clear(); vaultPass.Clear(); vaultTotp.Clear();
+                vaultNote.Text = "Saved. Agents sign in without ever seeing the password or 2FA code.";
                 RefreshVault();
             }
             catch (InvalidOperationException ex) { vaultNote.Text = ex.Message; }
@@ -361,10 +362,11 @@ public partial class MainWindow
         Section(Page("Updates", "", () => $"Version {version}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");
-        loginsPage.Children.Add(Note("Agents using Chrome sign in with a placeholder. AgentDeck fills the password only on the saved site and removes it from anything the model reads."));
+        loginsPage.Children.Add(Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
+            "If a site asks for something not saved (a captcha, a texted code), the agent asks you to finish it in the browser."));
         Section(loginsPage, "Saved", vaultList);
         Section(loginsPage, "Add a login", new TextBlock { Text = "Label" }, vaultLabel, new TextBlock { Text = "Site" }, vaultSite, new TextBlock { Text = "Username or email" }, vaultUser,
-            new TextBlock { Text = "Password" }, vaultPass, vaultAdd, vaultNote);
+            new TextBlock { Text = "Password" }, vaultPass, new TextBlock { Text = "2FA setup key (optional)" }, vaultTotp, vaultAdd, vaultNote);
 
         var keysPage = Page("API keys", "", () => Vault.LoadKeys(store).Count is > 0 and var n ? $"{n} key{(n == 1 ? "" : "s")} saved" : Vault.Key("TYPESAFE_API_KEY") is null ? "No keys saved" : "1 key set by environment");
         keysPage.Children.Add(Note("Stored encrypted for this Windows account. A saved value is never shown again. Environment variables of the same name still work if no key is saved."));

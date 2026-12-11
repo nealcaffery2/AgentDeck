@@ -446,7 +446,7 @@ public partial class MainWindow
                 var max = Num("max_chars", 20_000, 100_000);
                 return page.Length > max ? page[..max] + "\n[truncated]" : page;
             }
-            case "browser_run_js":
+            case "browser_run_js" or "browser_sign_in":
             {
                 if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl)
                 {
@@ -455,6 +455,8 @@ public partial class MainWindow
                     scope.BrowserApproved = true;
                 }
                 var web = await AgentBrowser();
+                if (name == "browser_sign_in")
+                    return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
                 Log("Agent ran a script in the Browser");
                 return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
             }
@@ -463,6 +465,19 @@ public partial class MainWindow
     }
 
     private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
+
+    /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
+    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)
+    {
+        if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
+        var host = web.Source is { Scheme: "http" or "https" } page ? page.Host : null;
+        string value;
+        try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
+        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
+        var result = System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(selector, field, value, host!)));
+        return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
+    }
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
     internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)

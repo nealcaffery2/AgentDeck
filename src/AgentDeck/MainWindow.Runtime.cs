@@ -285,7 +285,7 @@ public partial class MainWindow
             context = BuildContext(prompt, draft);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
-            if (BrowserTool.Active && BrowserTool.VaultEntries > 0)
+            if (BrowserTool.VaultEntries > 0 && (BrowserTool.Active || needs.Browser))
                 context += Vault.Prompt(Vault.Load(store));
             if (skillText.Length > 0)
                 context += "\n\nUser-selected skills:\n" + string.Join("\n\n", skillText);
