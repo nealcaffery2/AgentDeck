@@ -72,7 +72,6 @@ public partial class MainWindow
     // Returns the newer build if there is one. The banner only appears when notifications are on (or when you asked by pressing Check now).
     internal string? CheckForUpdate(bool asked)
     {
-        if (asked) _ = CheckOnlineAsync();
         pendingUpdate = RunningExe.Length == 0 ? null : UpdateCheck.Newer(RunningExe, settings.UpdateFolder.Length > 0 ? settings.UpdateFolder : null);
         var online = pendingUpdate is null && OnlineNewer;
         var show = (pendingUpdate is not null || online) && (settings.UpdateNotify || asked);

@@ -63,7 +63,7 @@ public partial class MainWindow
             DockPanel.SetDock(button, Dock.Left);
             bar.Children.Add(button);
         }
-        var outside = BrowserButton("", "Open in your browser", () =>
+        var outside = BrowserButton("\uE774", "Open in your own browser", () =>
         {
             if (BrowserWeb?.Source is { Scheme: "http" or "https" } url)
                 Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });

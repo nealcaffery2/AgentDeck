@@ -121,12 +121,16 @@ public partial class MainWindow
         var updateStatus = Note($"Running AgentDeck {version}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
         var checkNow = new Button { Content = "Check now", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
         var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
-        checkNow.Click += (_, _) =>
+        checkNow.Click += async (_, _) =>
         {
             settings = settings with { UpdateFolder = updateFolder.Text.Trim() };
-            updateStatus.Text = CheckForUpdate(true) is { } newer ? $"Newer build found: {newer}" : "You are on the newest build this PC has.";
+            checkNow.IsEnabled = false; updateStatus.Text = "Checking…";
+            await CheckOnlineAsync();
+            checkNow.IsEnabled = true;
+            updateStatus.Text = CheckForUpdate(true) is { } newer ? $"Newer build found: {newer}." : $"You are on the newest build (v{Running}).";
+            restartNow.Content = OnlineNewer && pendingUpdate is null ? "Update (download and install)" : "Refresh (restart AgentDeck)";
         };
-        restartNow.Click += (_, _) => Relaunch(pendingUpdate ?? RunningExe);
+        restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
         void Save()
         {

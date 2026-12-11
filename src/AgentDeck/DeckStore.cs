@@ -41,6 +41,9 @@ internal sealed class DeckStore : IDisposable
         Run("INSERT INTO state (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             key, JsonSerializer.Serialize(value));
 
+    /// <summary>Removes every saved value for one chat or agent (keys ending in ":id", such as entries:id).</summary>
+    public void DeleteFor(string id) => Run("DELETE FROM state WHERE key LIKE ?1", "%:" + id);
+
     public void Append<T>(string kind, T value) =>
         Run("INSERT INTO journal (kind, value) VALUES (?1, ?2)", kind, JsonSerializer.Serialize(value));
 

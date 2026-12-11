@@ -107,6 +107,12 @@ internal static class WorkspaceUiChecks
             "Guidance does not cover restored conversation");
         Require(((StackPanel)restored.FindName("Conversation")).Children.Count == 1, "Saved conversation still renders");
         restored.Close();
+        {
+            // Deleting a chat removes every saved value keyed to it.
+            store.Save("entries:deleteme", new List<Entry> { new("You", "x", []) });
+            store.DeleteFor("deleteme");
+            Require(store.Load<List<Entry>>("entries:deleteme", []).Count == 0, "Deleting a chat removes its saved messages");
+        }
         CheckChatAndSettings(store, folder);
         CheckAgentsAndModels(store, folder);
         CheckUsagePanel(store, folder);
