@@ -29,9 +29,22 @@ internal static class ToolPath
             if (path.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && File.Exists(path)) return path;
         }
         var openAi = Path.Combine(local, "OpenAI", "Codex", "bin");
-        if (command == "codex" && Directory.Exists(openAi))
-            return Directory.EnumerateDirectories(openAi).OrderByDescending(Directory.GetLastWriteTimeUtc)
-                .Select(x => Path.Combine(x, "codex.exe")).FirstOrDefault(File.Exists);
+        if (command == "codex")
+            return (Directory.Exists(openAi) ? Directory.EnumerateDirectories(openAi).OrderByDescending(Directory.GetLastWriteTimeUtc)
+                .Select(x => Path.Combine(x, "codex.exe")).FirstOrDefault(File.Exists) : null) ?? NpmCodex(folders);
+        return null;
+    }
+
+    // npm i -g @openai/codex: the shim runs codex.js, which starts the native codex.exe shipped in the package's vendor folder.
+    private static string? NpmCodex(string[] folders)
+    {
+        foreach (var folder in folders)
+        {
+            var package = Path.Combine(folder.Trim('"'), "node_modules", "@openai");
+            if (!Path.IsPathFullyQualified(package) || !Directory.Exists(package)) continue;
+            var exe = Directory.EnumerateFiles(package, "codex.exe", SearchOption.AllDirectories).FirstOrDefault(p => p.Contains(Path.DirectorySeparatorChar + "vendor" + Path.DirectorySeparatorChar));
+            if (exe is not null) return exe;
+        }
         return null;
     }
 }

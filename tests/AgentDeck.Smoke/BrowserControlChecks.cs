@@ -83,6 +83,10 @@ internal static class BrowserControlChecks
             Environment.SetEnvironmentVariable("PATH", npm + Path.PathSeparator + savedPath);
             Require(ToolPath.Find("adshimtest") == Path.Combine(npm, "node_modules", "pkg", "bin", "tool.exe") && ToolPath.Find("adshimescape") is null,
                 "An npm-installed provider is found through its .cmd shim, and only inside the npm folder");
+            var vendored = Path.Combine(npm, "node_modules", "@openai", "codex", "node_modules", "@openai", "codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin");
+            Directory.CreateDirectory(vendored); File.WriteAllText(Path.Combine(vendored, "codex.exe"), "");
+            var npmCodex = (string?)typeof(ToolPath).GetMethod("NpmCodex", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.Invoke(null, [new[] { npm }]);
+            Require(npmCodex == Path.Combine(vendored, "codex.exe"), "An npm-installed Codex (codex.cmd runs codex.js) is found through the native codex.exe in its vendor folder");
         }
         finally { Environment.SetEnvironmentVariable("PATH", savedPath); Directory.Delete(npm, true); }
         var loop = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);

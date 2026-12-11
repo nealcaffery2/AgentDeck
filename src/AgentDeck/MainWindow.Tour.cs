@@ -60,8 +60,11 @@ public partial class MainWindow
     private FrameworkElement ComposioSignIn()
     {
         var panel = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
-        var button = new Button { Content = "Sign in to Composio", Padding = new Thickness(14, 8, 14, 8), MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Left };
-        var status = new TextBlock { Foreground = Brushes.White, FontSize = 13, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+        // Already connected (signed in earlier, or a Composio key is saved): say so instead of asking again.
+        var connected = connectors.Any(c => c.Id == "composio" && c.On && (c.SignedIn || !string.IsNullOrEmpty(c.Secret)));
+        var button = new Button { Content = connected ? "Reconnect Composio" : "Sign in to Composio", Padding = new Thickness(14, 8, 14, 8), MinHeight = 40, HorizontalAlignment = HorizontalAlignment.Left };
+        var status = new TextBlock { Foreground = Brushes.White, FontSize = 13, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap,
+            Text = connected ? "Composio is connected. Nothing to do here." : "" };
         button.Click += async (_, _) => await SignInConnector("composio", Connectors.All.First(c => c.Id == "composio").SignIn!, button, status, null);
         panel.Children.Add(button);
         panel.Children.Add(status);
