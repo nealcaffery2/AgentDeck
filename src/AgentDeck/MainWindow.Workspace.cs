@@ -431,6 +431,13 @@ public partial class MainWindow
                 web.CoreWebView2.NavigationCompleted -= Loaded;
                 return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}";
             }
+            case "browser_download":
+            {
+                var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
+                bool Approve(string question) => permission is not ("Ask" or "Plan") ||
+                    MessageBox.Show(this, "An agent wants to save a file.\n\n" + question, "Agent download", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+            }
             case "browser_read":
             {
                 var web = await AgentBrowser();

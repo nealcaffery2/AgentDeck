@@ -127,7 +127,9 @@ internal static class CapabilityRouter
         var local = steady.Length > 0 || roster.Codex && !settings.CodexPaused ? steady : able;
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
-        var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters is 0 or >= 7).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
+        // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
+        var minimum = needs.Browser ? 8.5 : 7;
+        var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0) capable = qualified;
         if (needs.Explicit)
             return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")

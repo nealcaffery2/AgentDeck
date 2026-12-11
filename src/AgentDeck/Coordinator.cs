@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-internal enum Agent { Codex, Claude, Ollama, Droid, Hermes }
+internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok }
 internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models);
 internal sealed record Assignment(DateTimeOffset At, Agent Agent, int Weight, bool Succeeded, int? Input, int? Output);
 internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated);
@@ -341,13 +341,17 @@ internal static class Coordinator
                     if (schema is not null)
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
-                case Agent.Droid or Agent.Hermes:
+                case Agent.Droid or Agent.Hermes or Agent.Gemini or Agent.Grok:
                     dispatched = true;
                     var plain = schema is null ? prompt :
                         $"{prompt}\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n{JsonSerializer.Serialize(schema)}";
-                    result = agent == Agent.Droid
-                        ? await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct)
-                        : await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct);
+                    result = agent switch
+                    {
+                        Agent.Droid => await DroidClient.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        Agent.Gemini => await CliAgent.Gemini.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        Agent.Grok => await CliAgent.Grok.RunAsync(workspace, TextSafety.Clean(plain), Delta, ct),
+                        _ => await HermesClient.RunAsync(TextSafety.Clean(plain), Delta, ct),
+                    };
                     if (schema is not null)
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;

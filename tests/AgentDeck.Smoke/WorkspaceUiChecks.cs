@@ -222,6 +222,45 @@ internal static class WorkspaceUiChecks
             window.CloseBrowserTab(0);
             Require(ReferenceEquals(await BrowserDriver.Open!(), second) && second.CoreWebView2.DocumentTitle == "Second page",
                 "Closing a live browser tab preserves its neighbor");
+            await ExerciseDownloads();
+        }
+
+        async Task ExerciseDownloads()
+        {
+            var payload = System.Text.Encoding.UTF8.GetBytes("AgentDeck download fixture " + Guid.NewGuid());
+            var expected = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant();
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start(); var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+            using var server = new System.Net.HttpListener();
+            server.Prefixes.Add($"http://127.0.0.1:{port}/");
+            server.Start();
+            _ = Task.Run(async () =>
+            {
+                while (server.IsListening)
+                {
+                    System.Net.HttpListenerContext context;
+                    try { context = await server.GetContextAsync(); } catch { return; }
+                    var file = context.Request.Url!.AbsolutePath.EndsWith(".bin");
+                    var body = file ? payload : System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Releases</title><a href=\"/tool.bin\">Download installer</a>");
+                    context.Response.ContentType = file ? "application/octet-stream" : "text/html";
+                    if (file) context.Response.AddHeader("Content-Disposition", "attachment; filename=\"..\\..\\tool.bin\"");
+                    await context.Response.OutputStream.WriteAsync(body);
+                    context.Response.Close();
+                }
+            });
+            var saved = Path.Combine(data, "downloads");
+            var direct = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => true, TimeSpan.FromSeconds(30), saved)).RootElement;
+            var path = direct.GetProperty("saved").GetString()!;
+            Require(Path.GetDirectoryName(path) == saved && File.ReadAllBytes(path).SequenceEqual(payload) && direct.GetProperty("sha256").GetString() == expected,
+                "browser_download saves a direct URL inside the download folder and reports its verified hash");
+            await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            var clicked = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Download installer", _ => true, TimeSpan.FromSeconds(30), saved)).RootElement;
+            Require(clicked.GetProperty("saved").GetString() is { } second && second != path && Path.GetFileName(second) == "tool (2).bin" && File.ReadAllBytes(second).SequenceEqual(payload),
+                "browser_download clicks a link by its text and never overwrites an earlier file");
+            var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => false, TimeSpan.FromSeconds(30), saved);
+            Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 2, "A declined download saves nothing");
+            server.Stop();
         }
 
         static async Task ShowPage(Microsoft.Web.WebView2.Wpf.WebView2 web, string title)

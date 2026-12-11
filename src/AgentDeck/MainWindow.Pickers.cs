@@ -18,7 +18,7 @@ public partial class MainWindow
 
     /// <summary>Which LLM a routing choice belongs to.</summary>
     internal static string ProviderOfChoice(string choice) =>
-        choice.StartsWith("Codex") ? "ChatGPT" : choice.StartsWith("Claude") ? "Claude" : choice.StartsWith("Grok · ") ? "Grok"
+        choice.StartsWith("Codex") ? "ChatGPT" : choice.StartsWith("Claude") ? "Claude" : choice.StartsWith("Grok · ") || choice == "Grok Build" ? "Grok" : choice == "Gemini CLI" ? "Gemini"
         : choice is "Factory droid" or "Hermes" ? OtherAgents
         : ModelCatalog.ProviderOf(choice.StartsWith("Ollama · ") ? choice[9..] : choice);
 
@@ -49,6 +49,11 @@ public partial class MainWindow
             case "Grok":
                 var grokWhy = !HermesClient.Installed(HermesSettings) ? "needs Hermes (Settings, Hermes) to run with tools" : store.Load<string?>("xai-key", null) is null ? "add an xAI API key first" : null;
                 list.AddRange((grokModels.Length > 0 ? grokModels : ["grok-4"]).Select(id => new ModelOption(provider, "Grok · " + id, id, grokKit, 90, grokWhy)));
+                // xAI's own CLI, signed in with a SuperGrok, X Premium or Cursor account instead of an API key. Read-only, like droid.
+                list.Add(new(provider, "Grok Build", "Grok Build (your Grok sign-in)", ["Web search", "Reasoning"], 85, ToolPath.Find("grok") is null ? "Grok Build is not installed" : null));
+                break;
+            case "Gemini":
+                list.Add(new(provider, "Gemini CLI", "Gemini CLI (your Google sign-in)", ["Web search", "Reasoning"], 88, ToolPath.Find("gemini") is null ? "Gemini CLI is not installed (npm install -g @google/gemini-cli)" : null));
                 break;
             case OtherAgents:
                 list.Add(new(provider, "Hermes", "Hermes (your Hermes model)", ["Tools", "Browse"], 60, HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up (Settings, Hermes)"));
