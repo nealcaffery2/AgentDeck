@@ -244,6 +244,34 @@ internal static class FeatureChecks
             Check(error is not null && !File.Exists(Path.Combine(folder, "skills-a", "escape.txt")), $"A skill archive with {why} is refused");
         }
 
+        Check(StoreIcons.BrandSlug("nano-banana-pro") == "googlegemini" && StoreIcons.BrandSlug("Slack") == "slack" && StoreIcons.BrandSlug("openai-whisper") == "openai",
+            "Store skills named for a brand get that brand's logo");
+        Check(StoreIcons.Sources(skill).Last() == "https://github.com/someone.png?size=80", "Skills with no brand show their publisher's picture");
+        Check(StoreIcons.Svg("""<svg viewBox="0 0 24 24"><path fill="#4A154B" d="M0 0h10v10H0z"/></svg>""") is not null
+            && StoreIcons.Svg("""<svg viewBox="0 0 10 10"><defs><linearGradient id="g"><stop stop-color="#f50"/></linearGradient></defs><circle cx="5" cy="5" r="4" fill="url(#g)"/></svg>""") is not null,
+            "SVG logos (plain and gradient) are drawn instead of left blank");
+        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_STORE") == "1")
+        {
+            var skills = await StoreCatalog.SkillsAsync("All time", "All", "", CancellationToken.None);
+            var links = await StoreCatalog.ConnectorsAsync("Most used", "", CancellationToken.None);
+            var all = skills.Concat(links).ToArray();
+            var shown = (await Task.WhenAll(all.Select(StoreIcons.LoadAsync))).Count(i => i is not null);
+            if (Environment.GetEnvironmentVariable("AGENTDECK_STORE_GRID") is { } gridPath)
+            {
+                var images = await Task.WhenAll(all.Select(StoreIcons.LoadAsync));
+                var visual = new DrawingVisual();
+                using (var dc = visual.RenderOpen())
+                {
+                    dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 10 * 48, 10 * 48));
+                    for (var i = 0; i < images.Length && i < 100; i++) if (images[i] is { } im) dc.DrawImage(im, new Rect(i % 10 * 48 + 6, i / 10 * 48 + 6, 36, 36));
+                }
+                var bmp = new RenderTargetBitmap(480, 480, 96, 96, PixelFormats.Pbgra32); bmp.Render(visual);
+                var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
+                using var file = File.Create(gridPath); png.Save(file);
+            }
+            Console.WriteLine($"LIVE: {shown} of {all.Length} store logos loaded; no logo: " + string.Join(", ", all.Zip(await Task.WhenAll(all.Select(StoreIcons.LoadAsync))).Where(z => z.Second is null).Select(z => z.First.Name)));
+        }
+
         TaskNeeds N(string p) => TaskNeeds.Analyze(p, null, false);
         Check(N("generate a video of a house tour").NoExecutor == "video generation", "Without a video app, video requests still say what to connect");
         Connectors.Apply([new ConnectorState("runway", true, null, "https://mcp.runwayml.com/mcp", null, false, "Runway")]);

@@ -56,10 +56,16 @@ public partial class MainWindow
             Margin = new Thickness(0, 4, 6, 0), Child = new TextBlock { Text = text, FontSize = 11.5, Foreground = strong ? B("Canvas") : B("Muted") } };
         FrameworkElement Logo(StoreItem item)
         {
-            if (Uri.TryCreate(item.Icon, UriKind.Absolute, out var uri) && uri.Scheme == "https")
-                try { return new Image { Source = new BitmapImage(uri) { DecodePixelWidth = 72 }, Width = 36, Height = 36, Stretch = Stretch.UniformToFill }; }
-                catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException) { }
-            return Brand.Badge(item.Name, 36);
+            // The initials tile shows at once; the real logo replaces it when it loads.
+            var host = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(10), ClipToBounds = true, Child = Brand.Badge(item.Name, 36) };
+            _ = Swap();
+            return host;
+            async Task Swap()
+            {
+                if (await StoreIcons.LoadAsync(item) is { } image)
+                    host.Child = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(10), Padding = new Thickness(image is DrawingImage ? 6 : 0),
+                        Child = new Image { Source = image, Stretch = Stretch.Uniform } };
+            }
         }
 
         var tab = "skills";
