@@ -38,7 +38,7 @@ public partial class MainWindow
         items = items.DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToArray();
 
         Brush B(string key) => (Brush)FindResource(key);
-        var dialog = new Window { Owner = this, Title = "Skills", Width = 980, Height = 700, MinWidth = 640, MinHeight = 460,
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Skills", Width = 980, Height = 700, MinWidth = 640, MinHeight = 460,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B("Canvas"), Foreground = B("Text"), Icon = Icon };
         var page = new DockPanel { Margin = new Thickness(24, 20, 24, 18) };
         dialog.Content = page;

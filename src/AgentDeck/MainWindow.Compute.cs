@@ -57,7 +57,7 @@ public partial class MainWindow
         var allow = new Button { Content = "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Decline", Style = (Style)FindResource("QuietButton"), IsCancel = true };
         buttons.Children.Add(allow); buttons.Children.Add(deny); body.Children.Add(buttons);
-        var dialog = new Window { Owner = this, Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel") };
+        var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel") };
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         return !ct.IsCancellationRequested && dialog.ShowDialog() == true;

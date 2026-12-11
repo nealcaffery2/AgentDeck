@@ -78,7 +78,7 @@ public partial class MainWindow
         var body = new StackPanel { Margin = new Thickness(20) };
         var dialog = new Window
         {
-            Owner = this, Title = $"Compute mesh · {current.Name}", Width = 690, Height = 780,
+            Owner = LiveOwner(this), Title = $"Compute mesh · {current.Name}", Width = 690, Height = 780,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background, Foreground = Foreground,
             Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }
         };

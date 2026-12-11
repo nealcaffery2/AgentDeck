@@ -31,7 +31,7 @@ public partial class MainWindow
     private void ShowSync(object sender, RoutedEventArgs e)
     {
         var body = new StackPanel { Margin = new Thickness(16) };
-        var dialog = new Window { Owner = this, Title = "Codex and Claude Code on this PC", Width = 640, Height = 520, Background = (Brush)FindResource("Canvas"),
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Codex and Claude Code on this PC", Width = 640, Height = 520, Background = (Brush)FindResource("Canvas"),
             Foreground = (Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = new ScrollViewer { Content = body } };
         foreach (var cli in cliStates)
         {
@@ -159,7 +159,7 @@ public partial class MainWindow
         body.Children.Add(background);
         body.Children.Add(pickImage);
         body.Children.Add(save);
-        var dialog = new Window { Owner = this, Title = "Project settings", Width = 520, SizeToContent = SizeToContent.Height, Background = (Brush)FindResource("Canvas"),
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Project settings", Width = 520, SizeToContent = SizeToContent.Height, Background = (Brush)FindResource("Canvas"),
             Foreground = (Brush)FindResource("Text"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = body, ResizeMode = ResizeMode.NoResize };
         save.Click += (_, _) =>
         {

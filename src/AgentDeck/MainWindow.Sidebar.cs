@@ -182,7 +182,7 @@ public partial class MainWindow
         var current = Current(id);
         var box = new TextBox { Text = current.Name, MinWidth = 260, Margin = new Thickness(0, 8, 0, 8) };
         var ok = new Button { Content = "Rename", IsDefault = true, HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(14, 6, 14, 6) };
-        var dialog = new Window { Owner = this, Title = "Rename chat", SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
+        var dialog = new Window { Owner = LiveOwner(this), Title = "Rename chat", SizeToContent = SizeToContent.WidthAndHeight, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize,
             Content = new StackPanel { Margin = new Thickness(16), Children = { box, ok } } };
         ok.Click += (_, _) => dialog.DialogResult = true;
         dialog.Loaded += (_, _) => { box.Focus(); box.SelectAll(); };

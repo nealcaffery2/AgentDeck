@@ -25,7 +25,7 @@ public partial class MainWindow
         if (activeRun is not null) return;
         if (project is not Project selected) return;
         var currentRoot = selected.Root;
-        var dialog = new Window { Owner = this, Title = $"{selected.Name} · Project", Width = 800, Height = 595,
+        var dialog = new Window { Owner = LiveOwner(this), Title = $"{selected.Name} · Project", Width = 800, Height = 595,
             WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var panel = new DockPanel { Margin = new Thickness(14) };
         var controls = new WrapPanel();

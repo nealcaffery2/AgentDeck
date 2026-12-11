@@ -29,14 +29,13 @@ internal static class LocalInference
                 .ToArray()
             : [];
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        // No shorter limit here than the caller's: starting Ollama from cold takes up to 10 seconds, and a 3 second cap hid every Ollama model.
         try
         {
-            return [.. gguf, .. await OllamaClient.DiscoverAsync(timeout.Token)];
+            return [.. gguf, .. await OllamaClient.DiscoverAsync(ct)];
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException ||
-            ex is OperationCanceledException && !ct.IsCancellationRequested)
+            ex is OperationCanceledException)
         {
             return gguf;
         }

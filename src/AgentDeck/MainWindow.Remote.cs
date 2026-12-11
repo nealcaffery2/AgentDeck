@@ -12,7 +12,8 @@ namespace AgentDeck;
 // cross-origin without a preflight this server never answers.
 public partial class MainWindow
 {
-    internal const int RemotePort = 47821;
+    // Tests and a second copy set AGENTDECK_REMOTE_PORT so they do not fight the installed app for the port.
+    internal static readonly int RemotePort = int.TryParse(Environment.GetEnvironmentVariable("AGENTDECK_REMOTE_PORT"), out var port) && port is > 1024 and < 65536 ? port : 47821;
     private HttpListener? remote;
 
     internal static bool RemoteAllowed(string? login) => !string.IsNullOrWhiteSpace(login);

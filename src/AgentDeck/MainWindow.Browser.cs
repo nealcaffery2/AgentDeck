@@ -271,7 +271,7 @@ public partial class MainWindow
         ToolHost.Children.Remove(view);
         view.Visibility = Visibility.Visible;
         var host = new Border { Background = (Brush)FindResource("Panel"), Padding = new Thickness(12), Child = view };
-        browserWindow = new Window { Title = "AgentDeck browser", Owner = this, Width = Math.Max(900, ActualWidth * 0.7), Height = Math.Max(640, ActualHeight * 0.8),
+        browserWindow = new Window { Title = "AgentDeck browser", Owner = LiveOwner(this), Width = Math.Max(900, ActualWidth * 0.7), Height = Math.Max(640, ActualHeight * 0.8),
             Content = host, Background = (Brush)FindResource("Panel"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Icon = Icon };
         browserWindow.Closed += (_, _) =>
         {

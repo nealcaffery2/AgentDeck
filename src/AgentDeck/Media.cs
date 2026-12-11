@@ -101,7 +101,7 @@ internal static class Media
 
     public static void Preview(Window owner, Attachment[] attachments)
     {
-        var window = new Window { Owner = owner, Title = attachments.Length == 1 ? "Image preview" : "Compare images",
+        var window = new Window { Owner = MainWindow.LiveOwner(owner), Title = attachments.Length == 1 ? "Image preview" : "Compare images",
             Width = 970, Height = 660, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var grid = new Grid { Margin = new Thickness(12) };
         foreach (var attachment in attachments)
@@ -162,7 +162,7 @@ internal static class Media
 
     public static void PreviewVideo(Window owner, Attachment attachment)
     {
-        var window = new Window { Owner = owner, Title = attachment.Name, Width = 960, Height = 640, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var window = new Window { Owner = MainWindow.LiveOwner(owner), Title = attachment.Name, Width = 960, Height = 640, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var player = new MediaElement { Source = new Uri(attachment.Path), Volume = 0, LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Close, Stretch = Stretch.Uniform, ScrubbingEnabled = true };
         var body = new DockPanel { Margin = new Thickness(16) };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };

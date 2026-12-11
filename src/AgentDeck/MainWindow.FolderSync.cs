@@ -25,7 +25,7 @@ public partial class MainWindow
         var body = new StackPanel { Margin = new Thickness(20) };
         var dialog = new Window
         {
-            Owner = this, Title = "Project file sync", Width = 560, SizeToContent = SizeToContent.Height,
+            Owner = LiveOwner(this), Title = "Project file sync", Width = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = Background, Foreground = Foreground,
             Content = body
         };

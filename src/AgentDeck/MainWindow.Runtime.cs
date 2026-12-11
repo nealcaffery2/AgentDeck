@@ -39,8 +39,14 @@ public partial class MainWindow
         plans = store.Load<List<WorkPlan>>("plans", []).Select(TaskGraph.Recover).ToList();
         store.Save("plans", plans);
         Closing += OnClosing;
+        // A hidden helper window (the dictation pill) kept the process alive after the main window closed: no window, but the
+        // single-instance lock stayed held, so AgentDeck would not reopen and late callbacks failed on the closed window.
+        Closed += (_, _) => { if (Application.Current is App { IsTestHost: false } app) app.Shutdown(); };
         RefreshUsage();
     }
+
+    /// <summary>WPF throws when a dialog names a closed window as its owner; a late callback then gets no owner instead.</summary>
+    internal static Window? LiveOwner(Window window) => PresentationSource.FromVisual(window) is null ? null : window;
 
     private void OnClosing(object? sender, CancelEventArgs e)
     {
@@ -64,7 +70,7 @@ public partial class MainWindow
         {
             if (!snapshot.LocalPaused)
             {
-                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
                 models = await LocalInference.DiscoverAsync(timeout.Token);
             }
         }

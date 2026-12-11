@@ -38,7 +38,7 @@ public partial class MainWindow
             var goal = TextSafety.Clean(session.Goal);
             body.Children.Add(new TextBlock { Text = "Current task: " + goal[..Math.Min(500, goal.Length)], TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), Margin = new Thickness(0, 0, 0, 12) });
             body.Children.Add(new TextBlock { Text = TextSafety.Clean(question.Str("question") ?? "Codex needs your decision."), TextWrapping = TextWrapping.Wrap, MaxHeight = 240, FontSize = 15 });
-            var dialog = new Window { Owner = this, Title = "AgentDeck · Codex decision", Width = 500, MaxHeight = 700, SizeToContent = SizeToContent.Height,
+            var dialog = new Window { Owner = LiveOwner(this), Title = "AgentDeck · Codex decision", Width = 500, MaxHeight = 700, SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel"), Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
             foreach (var option in question.Get("options").Items().Take(5))
             {

@@ -130,7 +130,7 @@ public partial class MainWindow
         };
         var dialog = new Window
         {
-            Owner = this, Width = 760, Height = 520, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            Owner = LiveOwner(this), Width = 760, Height = 520, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Title = "Welcome to AgentDeck",
             Content = new Border { Child = root, BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x33, 0x58)), BorderThickness = new Thickness(1) },
         };
