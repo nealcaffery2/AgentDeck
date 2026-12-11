@@ -10,7 +10,11 @@ namespace AgentDeck;
 // Connectors: hosted MCP servers that Codex and Claude get on every run. Keys are kept with Windows DPAPI
 // (this user only) and reach the agent CLIs as environment variables of AgentDeck's process, never on a command line.
 // SignIn: a hosted MCP endpoint that supports OAuth, so the user signs in in the browser instead of pasting a key.
-internal sealed record ConnectorDef(string Id, string Name, string What, string KeyLabel, string? Url, string? Header, string? Prefix, string Signup, string Cost, string? SignIn = null);
+internal sealed record ConnectorDef(string Id, string Name, string What, string KeyLabel, string? Url, string? Header, string? Prefix, string Signup, string Cost, string? SignIn = null)
+{
+    /// <summary>A local server that needs no key or sign-in (second brain search).</summary>
+    public bool Keyless => Url is not null && Header is null && SignIn is null;
+}
 
 // SignedIn: no key; the agent CLIs hold the OAuth token. Name: set for custom MCP servers the user adds by URL.
 internal sealed record ConnectorState(string Id, bool On, string? Secret, string? Url = null, Dictionary<string, string>? Headers = null, bool SignedIn = false, string? Name = null, string[]? OAuthProviders = null);
@@ -25,6 +29,8 @@ internal static class Connectors
             "AgentMail API key", "https://mcp.agentmail.to/mcp", "x-api-key", "", "https://console.agentmail.to", "Free: 3 inboxes, 3,000 emails a month", "https://mcp.agentmail.to/mcp"),
         new("obsidian", "Obsidian", "Optional. Live edits through Obsidian's Local REST API plugin, which needs its own key and Obsidian open. Agents already read and write your second brain folder without it.",
             "Local REST API key", "http://127.0.0.1:27123/mcp/", "Authorization", "Bearer ", "https://github.com/coddingtonbear/obsidian-local-rest-api", "Free"),
+        new("brain", "Second brain search", "Searches your second brain (wiki and projects) with qmd on this PC. Free, local, no key.",
+            "", SecondBrainServices.SearchUrl, null, null, "https://github.com/tobi/qmd", "Free, runs on this PC"),
         new("agentphone", "AgentPhone", "Phone numbers, SMS and voice calls for agents (US and Canada). Every call and text asks you to confirm first.",
             "AgentPhone API key", "https://mcp.agentphone.ai/mcp", "Authorization", "Bearer ", "https://agentphone.ai", "Paid after $5 credit: $3/mo a number, 13c/min, 2c/SMS", "https://mcp.agentphone.ai/mcp"),
     ];
@@ -66,6 +72,11 @@ internal static class Connectors
                     (headers, url) = ([(header, def.Prefix + Unprotect(state.Secret))], state.Url ?? def.Url);
                 else if (def?.SignIn is { } signIn)
                     (headers, url) = ([], signIn); // OAuth MCP: the CLIs ask you to sign in the first time an agent needs it
+                else if (def is { Keyless: true })
+                {
+                    if (!BrainUp) continue; // a dead local server would stall every agent start
+                    (headers, url) = ([], def.Url);
+                }
                 else if (state.Name is not null && state.Url is not null)
                     (headers, url) = ([], state.Url); // custom server with no auth, or OAuth handled by the CLIs
                 else continue;
@@ -81,6 +92,9 @@ internal static class Connectors
         }
         Active = active;
     }
+
+    /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup.</summary>
+    internal static bool BrainUp { get; set; }
 
     private static readonly Dictionary<string, string> Custom = [];
     private static readonly Dictionary<string, string[]> OAuth = [];

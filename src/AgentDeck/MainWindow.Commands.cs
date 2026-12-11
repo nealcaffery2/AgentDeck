@@ -199,6 +199,7 @@ public partial class MainWindow
     internal void Compact(int keep = KeepRecent)
     {
         if (project is null || entries.Count <= keep) { Note("Nothing to compact yet."); return; }
+        CaptureChat(project, entries); // into the second brain before the old messages leave the chat
         var old = entries.Take(entries.Count - keep).ToList();
         var lines = old.Where(e => e.Text.Trim().Length > 0)
             .Select(e => $"- {e.Author}: {Cap(TextSafety.Answer(e.Text).Replace('\n', ' ').Trim(), 220)}");

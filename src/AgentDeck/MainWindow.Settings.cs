@@ -114,6 +114,9 @@ public partial class MainWindow
             if (dialog.ShowDialog(this) == true) library.Text = dialog.FolderName;
         };
 
+        var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
+        var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
+
         // Updates
         var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify, Margin = new Thickness(0, 0, 0, 8) };
@@ -144,11 +147,13 @@ public partial class MainWindow
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
                 AgentBubble = agentBubble.Text.Trim().Length == 0 || Appearance.Parse(agentBubble.Text) is not null ? agentBubble.Text.Trim() : settings.AgentBubble,
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
-                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null };
+                LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
+                CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true };
             settings = applyLlm(settings);
             this.notify = readNotify();
             store.Save("notify", this.notify);
             store.Save("settings", settings);
+            if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             ApplyAppearance();
@@ -323,7 +328,7 @@ public partial class MainWindow
         BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
 
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
-            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse);
+            Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
         Section(Page("Updates", "", () => $"Version {version}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
