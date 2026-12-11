@@ -429,7 +429,7 @@ public partial class MainWindow
                 web.CoreWebView2.Navigate(url.AbsoluteUri);
                 var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
                 web.CoreWebView2.NavigationCompleted -= Loaded;
-                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}";
+                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}" + await SignInHint(web);
             }
             case "browser_download":
             {
@@ -444,7 +444,7 @@ public partial class MainWindow
                 var json = await web.CoreWebView2.ExecuteScriptAsync("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')");
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
-                return page.Length > max ? page[..max] + "\n[truncated]" : page;
+                return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
             }
             case "browser_run_js" or "browser_sign_in":
             {
@@ -471,7 +471,7 @@ public partial class MainWindow
     {
         if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
         if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
-        var host = web.Source is { Scheme: "http" or "https" } page ? page.Host : null;
+        var host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null;
         string value;
         try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
         catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }

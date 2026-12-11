@@ -4,7 +4,7 @@ namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
-    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false)
+    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null)
 {
     public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
@@ -58,10 +58,14 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (codeRun) terminal = true;
         if (research || reasoning) tier = Tier.Heavy;
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
-        var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
+        // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
+        var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
+        if (personalMail) connector = true;
+        var communications = !personalMail && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill));
+            management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
+            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null);
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
@@ -91,6 +95,8 @@ internal static class CapabilityRouter
         if (needs.Terminal && !access.Terminal) throw new InvalidOperationException("Terminal tools are not enabled for this task.");
         if (needs.ImageGeneration && !access.ImageGeneration) throw new InvalidOperationException("Configure and enable an image-generation provider in Settings first.");
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
+        if (needs.App is { } app && !Connectors.Covers(app))
+            throw new InvalidOperationException($"Your {app} needs its connector. Open Connectors, turn on Composio (it covers {app}) and sign in once, or add a {app} MCP server by URL. Then ask again.");
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
     /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>

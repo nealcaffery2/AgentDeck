@@ -176,6 +176,26 @@ internal static partial class Vault
             """;
     }
 
+    /// <summary>A vault label for a site the person signs in to from the secure form: portal.acme.com becomes portal-acme-com.</summary>
+    public static string LabelFor(string host, IReadOnlyList<VaultEntry> entries)
+    {
+        var label = NormalizeSite(host).Replace('.', '-');
+        label = label[..Math.Min(36, label.Length)];
+        var unique = label;
+        for (var i = 2; entries.Any(e => e.Label.Equals(unique, StringComparison.OrdinalIgnoreCase)); i++) unique = label + "-" + i;
+        return unique;
+    }
+
+    /// <summary>Page script: "password" when a sign-in box is visible, "code" for a one-time-code box, else "".</summary>
+    public const string SignInProbe = """
+        (() => {
+          const shown = s => [...document.querySelectorAll(s)].some(e => e.getClientRects().length > 0 && !e.disabled);
+          if (shown('input[type=password]')) return 'password';
+          if (shown('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i]')) return 'code';
+          return '';
+        })()
+        """;
+
     /// <summary>Removes every saved password from text on its way back to a model.</summary>
     public static string Scrub(string text, IReadOnlyList<string> secrets)
     {
@@ -184,11 +204,14 @@ internal static partial class Vault
         return text;
     }
 
-    /// <summary>What the model is told: labels, sites and usernames only, plus how to ask for a fill.</summary>
-    public static string Prompt(IReadOnlyList<VaultEntry> entries) => entries.Count == 0 ? "" :
-        "\n\nSaved logins (never ask the user for these passwords or 2FA codes, and never type one yourself). In AgentDeck's Browser tab, call browser_sign_in " +
-        "with the label and field (username, password or code). In Chrome, type the placeholder text exactly. Either way AgentDeck fills the real value only on the matching site. " +
-        "If a sign-in needs anything not saved here (a captcha, a texted or emailed code, a passkey, a new-device check), stop and ask the person to finish that step in the browser, then continue when they say they are done:\n" +
+    /// <summary>What the model is told for any browser task: how to sign in, and the saved labels, sites and usernames (never a password or key).</summary>
+    public static string Prompt(IReadOnlyList<VaultEntry> entries) =>
+        "\n\nSigning in: never ask the person for a password or code in chat, and never type one yourself. If a page needs a login with nothing saved for its site, " +
+        "or a code the site texted or emailed, call browser_ask_login: AgentDeck asks the person in a secure form, saves the login and types it in, and you continue the task. " +
+        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in Chrome, type the placeholder text exactly. " +
+        "AgentDeck fills real values only on the matching site. If a site needs something no form can carry (a captcha, a passkey, a new-device approval), " +
+        "ask the person to finish that step in the browser and continue when they say they are done." +
+        (entries.Count == 0 ? "" : "\nSaved logins:\n") +
         string.Join("\n", entries.Select(e => $"- {e.Label} ({e.Site}): {{{{vault:{e.Label}.username}}}} and {{{{vault:{e.Label}.password}}}}" +
             (e.Totp is null ? "" : $", 2FA code {{{{vault:{e.Label}.code}}}}")));
 

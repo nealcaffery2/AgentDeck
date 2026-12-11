@@ -270,6 +270,19 @@ internal static class WorkspaceUiChecks
             var otherSite = await MainWindow.SignInAsync(web, "other", "password", null, entries, audit.Add);
             Require(wrongBox.Contains("only goes into a password box") && await Value("comment") == "" && otherSite.StartsWith("Error: Refused") && !otherSite.Contains("Other-pass-1"),
                 "browser_sign_in refuses a password in a plain text box and a login saved for another site");
+
+            // The secure form's result: saved to the vault for the page's site and typed in; the agent's reply holds no value.
+            await web.CoreWebView2.ExecuteScriptAsync("location.reload()");
+            await Task.Delay(1500);
+            Require(System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.SignInProbe)) == "password", "A live sign-in page is recognized, so the agent is told to sign in");
+            var told = await MainWindow.CompleteLoginAsync(web, "127.0.0.1", "login", new LoginForm("new@test.dev", "Typed-pass-9911", "", ""), store, audit.Add);
+            var saved = Vault.Load(store).SingleOrDefault(e => e.Site == "127.0.0.1");
+            Require(saved is { Label: "127-0-0-1", Username: "new@test.dev" } && Vault.Unprotect(saved.Secret) == "Typed-pass-9911" && await Value("user") == "new@test.dev" &&
+                await Value("pw") == "Typed-pass-9911" && told.Contains("Filled the username and password") && !told.Contains("Typed-pass-9911"),
+                "A login typed in the secure form is saved for that site, filled into the page, and never shown to the agent");
+            var codeTold = await MainWindow.CompleteLoginAsync(web, "127.0.0.1", "code", new LoginForm("", "", "", "246810"), store, audit.Add);
+            Require(await Value("otp") == "246810" && codeTold.StartsWith("Typed the code") && !codeTold.Contains("246810"), "A texted code typed in the secure form goes into the page, not to the agent");
+            Vault.Remove(store, "127-0-0-1");
             server.Stop();
         }
 

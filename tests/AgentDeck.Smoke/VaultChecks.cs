@@ -75,9 +75,38 @@ internal static class VaultChecks
             "Fill script re-checks the host, escapes the value, and only puts a password in a password box");
         Require(WorkspaceSession.Names(new TaskNeeds(true, false, false, false, false, false, false, Tier.Standard, ToolTarget.Embedded), null).Contains("browser_sign_in") && DeckTools.Definitions(["browser_sign_in"]).Count == 1,
             "browser_sign_in is offered to every model that gets AgentDeck's Browser tab");
-        Require(!File.ReadAllText(RoutingIntentChecks.SourceFile("ComputeHost.cs")).Contains("browser_sign_in") && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Tools.cs")).Contains("name == \"browser_sign_in\") return \"Error: saved logins only fill in this PC"),
+        Require(!File.ReadAllText(RoutingIntentChecks.SourceFile("ComputeHost.cs")).Contains("browser_sign_in") && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Tools.cs")).Contains("name is \"browser_sign_in\" or \"browser_ask_login\") return \"Error: saved logins only fill in this PC"),
             "Saved logins never fill on a paired remote computer");
         Vault.Remove(store, "bank"); Vault.Remove(store, "mail");
+        AskLogin();
+    }
+
+    // browser_ask_login: every browser task is told about it, the tool reaches every target that has a local browser, and labels are safe.
+    static void AskLogin()
+    {
+        Require(Vault.Prompt([]).Contains("browser_ask_login") && !Vault.Prompt([]).Contains("Saved logins:"), "Even with an empty vault, browser tasks are told to open the secure sign-in form");
+        Require(Vault.LabelFor("https://www.portal.acme.com/login", []) == "portal-acme-com" &&
+            Vault.LabelFor("portal.acme.com", [new("portal-acme-com", "other.com", "", "")]) == "portal-acme-com-2", "Secure-form logins get a readable label that never overwrites another site's");
+        TaskNeeds Needs(ToolTarget target) => new(true, false, false, false, false, false, false, Tier.Standard, target);
+        Require(WorkspaceSession.Names(Needs(ToolTarget.Embedded), null).Contains("browser_ask_login") && WorkspaceSession.Names(Needs(ToolTarget.PersonalBrowser), null) is var chrome &&
+            chrome.Contains("browser_ask_login") && !chrome.Contains("browser_sign_in") && !WorkspaceSession.Names(Needs(ToolTarget.RemoteComputer), null).Contains("browser_ask_login"),
+            "browser_ask_login reaches the Browser tab and the person's Chrome, never a remote computer");
+        Require(DeckTools.Definitions(["browser_ask_login"]).Count == 1 && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Vault.cs")).Contains("BrowserTool.VaultEntries = Vault.Load(store).Count"),
+            "A login saved from the secure form turns on the Chrome vault proxy for the next task");
+
+        var mail = TaskNeeds.Analyze("go into my email and find the invoice from Acme", null, false);
+        Require(mail is { App: "Gmail", Connector: true, Communications: false } && TaskNeeds.Analyze("Read my agent email inbox", null, false) is { App: null, Communications: true },
+            "\"My email\" means the person's own mailbox, not the agent's AgentMail inbox");
+        try
+        {
+            Connectors.Apply([]);
+            string? message = null;
+            try { CapabilityRouter.CheckAccess(mail, new WorkspaceAccess(Browser: true, Connectors: true)); } catch (InvalidOperationException ex) { message = ex.Message; }
+            Connectors.Apply([new("composio", true, null, SignedIn: true)]);
+            CapabilityRouter.CheckAccess(mail, new WorkspaceAccess(Browser: true, Connectors: true));
+            Require(message is not null && message.Contains("Gmail needs its connector") && message.Contains("Composio"), "Asking for your email without a Gmail connector says to connect Gmail (Composio covers it)");
+        }
+        finally { Connectors.Apply([]); }
     }
 
     static void Throws(Action action, string message)

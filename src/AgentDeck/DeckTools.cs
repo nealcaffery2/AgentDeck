@@ -45,6 +45,10 @@ internal static class DeckTools
             "Waits until the file is fully saved under Downloads\\AgentDeck and returns its path, size and SHA-256. Only report a download as done when this returns a saved path. In Ask and Plan modes the user approves each file first.",
             """{"type":"object","properties":{"url":{"type":"string"},"click":{"type":"string"},"timeout_seconds":{"type":"integer","description":"Default 300, max 1800."}}}"""),
         Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
+        Tool("browser_ask_login", "Ask the person to sign in when a page needs a login that is not saved, or a code the site texted or emailed them. AgentDeck opens a secure form in its own window, " +
+            "saves the login to the vault for the open page's site and types it into the page; you never see it, and you continue the task. kind: login (default) or code. " +
+            "reason: one short line the person sees. Set saved_login_failed when a saved login was rejected. When driving the person's own Chrome, pass site.",
+            """{"type":"object","properties":{"kind":{"type":"string","enum":["login","code"]},"reason":{"type":"string"},"site":{"type":"string"},"saved_login_failed":{"type":"boolean"}}}"""),
         Tool("browser_sign_in", "Fill a saved login into the page open in AgentDeck's Browser tab: the username, the password, or the current 2FA code. AgentDeck types the value itself, " +
             "only when the page is on that login's site, and you never see it. Leave selector out to use the page's visible field of that kind; then click the page's own sign-in button.",
             """{"type":"object","properties":{"label":{"type":"string"},"field":{"type":"string","enum":["username","password","code"]},"selector":{"type":"string","description":"CSS selector of the input box (optional)."}},"required":["label","field"]}"""),

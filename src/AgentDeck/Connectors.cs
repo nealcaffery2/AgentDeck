@@ -103,6 +103,9 @@ internal static class Connectors
     internal static bool AvailableTo(string provider, string[]? ids = null) => Active.Any(a => (ids is null || ids.Contains(a.Id)) && Available(a.Id, provider));
     private static IEnumerable<(string Id, string Url, (string Name, string Env)[] Headers)> ForTask => Active.Where(a => WorkspaceSession.Current.Value?.ConnectionIds is not { } ids || ids.Contains(a.Id));
 
+    /// <summary>True when a turned-on connector reaches this app: Composio covers most apps, or a server named or addressed for it.</summary>
+    public static bool Covers(string app) => Active.Any(a => a.Id == "composio" || NameOf(a.Id).Contains(app, StringComparison.OrdinalIgnoreCase) || a.Url.Contains(app, StringComparison.OrdinalIgnoreCase));
+
     public static string NameOf(string id) => All.FirstOrDefault(d => d.Id == id)?.Name ?? Custom.GetValueOrDefault(id) ?? id;
 
     public static string ClaudeServers => string.Concat(ForTask.Where(a => Available(a.Id, "Claude")).Select(a =>
