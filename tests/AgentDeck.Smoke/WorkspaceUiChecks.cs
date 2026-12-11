@@ -49,6 +49,35 @@ internal static class WorkspaceUiChecks
         Require(OllamaClient.Resolve(null).ToString() == "http://127.0.0.1:11434/" && OllamaClient.Resolve("0.0.0.0:11500").ToString() == "http://127.0.0.1:11500/" && OllamaClient.Resolve("http://box.local").ToString() == "http://box.local:11434/", "Ollama address follows OLLAMA_HOST, with 0.0.0.0 meaning this PC");
         Require(LimitHandoff.IsUsageLimit("You have hit your usage limit") && !LimitHandoff.IsUsageLimit("file not found") && ModelBadges.Find("Claude Opus") is null && Brand.Slug("Claude Opus") == "claude" && ModelBadges.Find("Codex") is null && new LocalModel("GGUF · x", ["completion"]) { GgufPath = "x.gguf" }.GgufPath is not null, "Usage-limit handoff, real Claude/Codex marks and GGUF models are wired in");
         Require(MainWindow.RankSkills([new Capability("video-editing", "Cut and caption videos", "Claude", "skill", "Portable", "a", "", ""), new Capability("seo-audit", "Audit a site", "Claude", "skill", "Portable", "b", "", "")], "edit my video")[0].Name == "video-editing" && SkillStack.All.Length >= 8, "Skill search ranks by what you want to do and stacks are defined");
+        {
+            // Tour: every missing engine has a clickable Get it button (Hermes opens AgentDeck's own installer) and the last step offers every theme.
+            var tour = window.TourSteps();
+            var preflight = (Panel)tour[1].Extra!()!;
+            var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
+            Require(states.Count == 4 && states.All(state => state is Button { Content: "Get it" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable Get it button");
+            var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
+            Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");
+            var pick = themes.Children.OfType<Button>().First(chip => (string)chip.Tag != "AgentDeck");
+            pick.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Require(store.Load("settings", new Settings()).Theme == (string)pick.Tag, "Picking a theme in the tour saves it");
+            if (Environment.GetEnvironmentVariable("AGENTDECK_TOUR_PNG") is { Length: > 0 } png)
+                foreach (var (part, name) in new[] { ((FrameworkElement)preflight, "preflight"), ((FrameworkElement)themes.Parent, "themes") })
+                {
+                    var panel = new Border { Background = new SolidColorBrush(Color.FromRgb(0x0B, 0x0E, 0x22)), Padding = new Thickness(20), Width = 700, Child = part };
+                    panel.Measure(new Size(700, 600)); panel.Arrange(new Rect(panel.DesiredSize)); panel.UpdateLayout();
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)panel.ActualWidth, (int)panel.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(panel);
+                    var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using var file = File.Create(Path.Combine(png, name + ".png")); encoder.Save(file);
+                }
+            var hermes = states.OfType<Button>().LastOrDefault();
+            if (hermes is not null && ((TextBlock)((DockPanel)hermes.Parent).Children[2]).Text == "Hermes")
+            {
+                hermes.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Hermes runtime", "Tour Hermes Get it opens the managed Hermes installer");
+                ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;
+            }
+        }
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
         var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
         _ = new ContextMenu { Items = { submenu } };
