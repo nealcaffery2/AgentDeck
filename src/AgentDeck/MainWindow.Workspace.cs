@@ -84,7 +84,7 @@ public partial class MainWindow
     internal void FitWorkspace(double width)
     {
         if (width <= 0) return; // not measured yet
-        var compact = width < 1200;
+        var compact = true; // one slim header: the menu and the rest sit behind icons
         MenuHeads.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
@@ -241,11 +241,14 @@ public partial class MainWindow
     private TextBox CodeBox() => new()
     {
         IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
-        Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), AcceptsReturn = true,
+        Background = Brushes.Transparent, BorderThickness = new Thickness(0), AcceptsReturn = true,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
     };
 
-    private TextBlock Caption(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(4, 0, 0, 8), TextTrimming = TextTrimming.CharacterEllipsis };
+    private TextBlock Caption(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(10, 8, 0, 6), TextTrimming = TextTrimming.CharacterEllipsis };
+
+    private Border Card(UIElement child, Thickness padding) => new() { Child = child, Padding = padding, CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(1),
+        Background = (Brush)FindResource("GlassCard"), BorderBrush = (Brush)FindResource("GlassRim"), SnapsToDevicePixels = true };
 
     private static Grid Split(UIElement top, UIElement bottom)
     {
@@ -284,7 +287,7 @@ public partial class MainWindow
         bottom.Children.Add(fileTitle);
         bottom.Children.Add(fileView);
         LoadTree();
-        return Split(fileTree, bottom);
+        return Split(Card(fileTree, new Thickness(6)), Card(bottom, new Thickness(2)));
     }
 
     private string? treeRoot;

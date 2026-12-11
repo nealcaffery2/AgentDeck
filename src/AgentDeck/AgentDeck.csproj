@@ -7,6 +7,7 @@
     <ApplicationIcon>AgentDeck.ico</ApplicationIcon>
     <Product>AgentDeck</Product>
     <AssemblyTitle>AgentDeck</AssemblyTitle>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.7.0</Version>
   </PropertyGroup>
   <ItemGroup>

@@ -127,12 +127,12 @@ public partial class MainWindow : Window
 
     private void ToggleProjects(object sender, RoutedEventArgs e)
     {
-        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 225);
+        TogglePanel(ProjectsColumn, ProjectsPanel, ProjectsSplitter, 264);
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
     }
     internal void ToggleMonitor(object sender, RoutedEventArgs e)
     {
-        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 380);
+        TogglePanel(MonitorColumn, MonitorPanel, MonitorSplitter, 340);
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
     }
 
@@ -470,7 +470,7 @@ public partial class MainWindow : Window
             label.Children.Add(preview);
         }
         else label.Children.Add(new Border { Width = 32, Height = 36, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = "FILE", FontSize = 9, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
+            Child = new TextBlock { Text = "FILE", FontSize = 11, Foreground = (Brush)FindResource("Muted"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         name.Children.Add(new TextBlock { Text = attachment.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         name.Children.Add(new TextBlock { Text = attachment.Detail, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
@@ -642,7 +642,7 @@ public partial class MainWindow : Window
         {
             var (language, body) = code[i];
             AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
-                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
                     Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         }
@@ -711,7 +711,7 @@ public partial class MainWindow : Window
             icon.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(icon, Dock.Left);
             line.Children.Add(icon);
-            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+            line.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 13,
                 Foreground = (Brush)FindResource(done || !active ? "Muted" : "Text"), TextDecorations = done ? TextDecorations.Strikethrough : null });
             System.Windows.Automation.AutomationProperties.SetName(line, $"{(done ? "Done" : active ? "In progress" : "Pending")}: {text}");
             list.Children.Add(line);
@@ -728,7 +728,7 @@ public partial class MainWindow : Window
         head.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 7,0 L 14,3 14,8 C 14,12 11,15 7,16 C 3,15 0,12 0,8 L 0,3 Z"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.4, Width = 14, Height = 16, Margin = new Thickness(0, 0, 10, 0) });
         head.Children.Add(new TextBlock { Text = "Administrator command", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(head);
-        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12.5, Padding = new Thickness(12, 10, 12, 10),
+        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
             Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         body.Children.Add(new TextBlock { Text = "Runs in an elevated PowerShell only after you approve the Windows prompt. Read it first.", Foreground = (Brush)FindResource("Muted"),
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) });
@@ -833,7 +833,7 @@ public partial class MainWindow : Window
     private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)
     {
         var holder = new Border { Child = body, Tag = key, Margin = new Thickness(22, 4, 0, 8), Visibility = open.Contains(key) ? Visibility.Visible : Visibility.Collapsed };
-        var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 14 };
+        var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 13 };
         var header = new StackPanel { Orientation = Orientation.Horizontal };
         header.Children.Add(chevron);
         header.Children.Add(new TextBlock { Text = title, FontSize = 13, Foreground = (Brush)FindResource("Text") });
@@ -903,7 +903,7 @@ public partial class MainWindow : Window
         content.HorizontalAlignment = HorizontalAlignment.Left;
     }
 
-    internal const double ChatSize = 13;   // one size and one font for every message
+    internal const double ChatSize = 15;   // one size and one font for every message
     private double bubbleMax = 520;
     private double BubbleText => Math.Max(40, bubbleMax - 34);
 

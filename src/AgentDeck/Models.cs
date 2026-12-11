@@ -4,8 +4,8 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
 {
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
-    [System.Text.Json.Serialization.JsonIgnore] public string AgentList => SidebarState.AgentNames.GetValueOrDefault(Id, "");
     [System.Text.Json.Serialization.JsonIgnore] public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
+    [System.Text.Json.Serialization.JsonIgnore] public string AgentList => SidebarState.AgentNames.GetValueOrDefault(Id, "");
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Dot => SidebarState.Unread.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
 }
 internal sealed record Attachment(string Name, string Path, long Bytes, int Width, int Height)

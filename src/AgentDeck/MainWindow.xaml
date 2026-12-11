@@ -3,23 +3,17 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Style="{StaticResource {x:Type Window}}" Title="AgentDeck" Icon="AgentDeck.ico" Width="1320" Height="820" MinWidth="960" MinHeight="680"
         WindowStartupLocation="CenterScreen" Loaded="OnLoaded" AllowDrop="True" PreviewDragOver="DragAttachment" PreviewDragLeave="DragLeft" PreviewDrop="DropAttachment">
-  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="58" ResizeBorderThickness="6" GlassFrameThickness="-1" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="52" ResizeBorderThickness="6" GlassFrameThickness="-1" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,0,0,1" Padding="24,0,0,0" Height="58">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource GlassCanvas}" Padding="12,0,0,0" Height="52">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
-          <StackPanel x:Name="MenuHeads" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-            <Button Style="{StaticResource MenuHead}" Tag="File" Content="_File" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="Edit" Content="_Edit" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="View" Content="_View" Click="OpenMenu"/>
-            <Button Style="{StaticResource MenuHead}" Tag="Help" Content="_Help" Click="OpenMenu"/>
-          </StackPanel>
-          <Button x:Name="CompactMenu" Style="{StaticResource QuietButton}" Content="Menu" Click="OpenCompactMenu" Visibility="Collapsed"/>
-          <Border Width="1" Margin="0,8,10,8" Background="{DynamicResource Line}"/>
-          <Button Style="{StaticResource QuietButton}" Content="Projects" Click="ToggleProjects"/>
-          <Button Style="{StaticResource QuietButton}" Content="Monitor" Click="ToggleMonitor"/>
-          <Button x:Name="SkillsButton" Style="{StaticResource QuietButton}" Content="Skills" Click="ShowSkills"/>
-          <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsageText" AutomationProperties.Name="Usage limits"/>
+          <StackPanel x:Name="MenuHeads" Visibility="Collapsed"/>
+          <Button x:Name="CompactMenu" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="OpenCompactMenu" ToolTip="Menu" AutomationProperties.Name="Menu"><TextBlock Text="&#xE712;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleProjects" ToolTip="Projects" AutomationProperties.Name="Projects"><TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleMonitor" ToolTip="Monitor" AutomationProperties.Name="Monitor"><TextBlock Text="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSkills" ToolTip="Skills" AutomationProperties.Name="Skills" x:Name="SkillsButton"><TextBlock Text="&#xE781;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits" Margin="0,0,6,0"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
             <Border Width="380" Margin="0,0,12,16" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,16">
@@ -28,7 +22,7 @@
                 <DockPanel Margin="0,0,0,16">
                   <Button x:Name="UsageRefresh" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="8,4" Content="Refresh" Click="RefreshHealth" ToolTip="Read Codex limits and local models again"/>
                   <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="Plan usage limits" FontSize="14" FontWeight="SemiBold"/>
+                    <TextBlock Text="Plan usage limits" FontSize="13" FontWeight="SemiBold"/>
                     <TextBlock x:Name="UsageUpdated" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,2,0,0"/>
                   </StackPanel>
                 </DockPanel>
@@ -37,18 +31,15 @@
               </StackPanel>
             </Border>
           </Popup>
-          <Button Style="{StaticResource QuietButton}" Content="Connectors" Click="ShowConnectors"/>
-          <Button Style="{StaticResource QuietButton}" Content="GitHub" Click="ShowGitHub"/>
-          <Button Style="{StaticResource QuietButton}" Content="Settings" Click="ShowSettings"/>
-          <Border Width="1" Margin="8,16,4,16" Background="{DynamicResource Line}"/>
-          <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
-          <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="MaximizeWindow" AutomationProperties.Name="Maximize"><TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
-          <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="CloseWindow" AutomationProperties.Name="Close"><TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowConnectors" ToolTip="Connectors" AutomationProperties.Name="Connectors"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowGitHub" ToolTip="GitHub" AutomationProperties.Name="GitHub"><TextBlock Text="&#xE943;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSettings" ToolTip="Settings" AutomationProperties.Name="Settings"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Border Width="1" Margin="6,16,6,16" Background="{DynamicResource GlassRim}"/>
+          <Button Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
+          <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="MaximizeWindow" AutomationProperties.Name="Maximize"><TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
+          <Button Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="CloseWindow" AutomationProperties.Name="Close"><TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
         </StackPanel>
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="32" Height="32"><Path Data="M2,9 L30,2 V7 L2,14 Z M2,17 L30,10 V15 L2,22 Z M2,25 L30,18 V23 L2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox>
-          <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
-        </StackPanel>
+        <Border/>
       </DockPanel>
     </Border>
     <Border x:Name="UpdateBanner" DockPanel.Dock="Top" Visibility="Collapsed" Background="{DynamicResource Control}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,8">
@@ -60,23 +51,31 @@
     </Border>
     <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition x:Name="ProjectsColumn" Width="225"/>
+        <ColumnDefinition x:Name="ProjectsColumn" Width="264"/>
         <ColumnDefinition Width="5"/>
         <ColumnDefinition Width="*" MinWidth="330"/>
         <ColumnDefinition Width="5"/>
-        <ColumnDefinition x:Name="MonitorColumn" Width="380"/>
+        <ColumnDefinition x:Name="MonitorColumn" Width="340"/>
       </Grid.ColumnDefinitions>
       <Border x:Name="ProjectsPanel" Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,0,1,0" Padding="16,24,12,16">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
-            <DockPanel Margin="8,0,0,14">
+            <StackPanel HorizontalAlignment="Center" Margin="0,0,0,18">
+              <Border Width="64" Height="64" CornerRadius="20" Background="#141719" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" HorizontalAlignment="Center"><Viewbox Width="34" Height="34"><Canvas Width="32" Height="32"><Path Data="M2,9 L30,2 V7 L2,14 Z M2,17 L30,10 V15 L2,22 Z M2,25 L30,18 V23 L2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox></Border>
+              <TextBlock Text="AgentDeck" FontSize="13" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+            </StackPanel>
+            <DockPanel Margin="4,0,0,10"><TextBlock Text="Chats" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
               <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Click="SidebarAdd" ToolTip="New chat, project, agent or team" AutomationProperties.Name="New"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
               <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,8,0" Click="SidebarSearchToggle" ToolTip="Search chats and agents" AutomationProperties.Name="Search chats and agents"><TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/></Button>
-              <TextBlock Text="Chats" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
             </DockPanel>
             <TextBox x:Name="SidebarSearch" Visibility="Collapsed" TextChanged="SidebarFilter" MinHeight="32" VerticalContentAlignment="Center" Margin="0,0,0,10" AutomationProperties.Name="Search chats and agents"/>
           </StackPanel>
-          <ScrollViewer x:Name="SidebarBottom" DockPanel.Dock="Bottom" MaxHeight="300" VerticalScrollBarVisibility="Auto"><StackPanel>
+          <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Click="ToggleSidebarExtras" ToolTip="Project tools, agents and models" AutomationProperties.Name="Project tools, agents and models"><TextBlock Text="&#xE80A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+            <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock x:Name="FooterInitials" Text="TR" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+            <TextBlock x:Name="FooterName" Text="You" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+          <ScrollViewer x:Name="SidebarBottom" DockPanel.Dock="Bottom" Visibility="Collapsed" MaxHeight="300" VerticalScrollBarVisibility="Auto"><StackPanel>
             <UniformGrid Columns="2" Margin="0,0,0,10">
               <Button Content="Tools" Click="ShowProjectTools" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="0,0,4,4" ToolTip="Project tools"/>
               <Button Content="Settings" Click="ShowProjectSettings" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="4,0,0,4" ToolTip="Project settings"/>
@@ -84,9 +83,9 @@
               <Button Content="Attach file" Click="AttachProjectFile" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="4,0,0,0" ToolTip="Attach project file"/>
             </UniformGrid>
             <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,12"/>
-            <DockPanel Margin="8,0,0,8"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="+ New" Click="NewAgent" ToolTip="Create an agent with its own picture, soul, memory and models" AutomationProperties.Name="New agent"/><TextBlock Text="Agents" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="8,0,0,8"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="+ New" Click="NewAgent" ToolTip="Create an agent with its own picture, soul, memory and models" AutomationProperties.Name="New agent"/><TextBlock Text="Agents" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="AgentProfiles" Margin="0,0,0,12"/>
-            <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
@@ -96,11 +95,17 @@
           <ListBox x:Name="ProjectsList" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,4,0,16" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemTemplate><DataTemplate>
-              <DockPanel Margin="4,5" ToolTip="{Binding Preview}">
+              <DockPanel Margin="2,6" ToolTip="{Binding Preview}" Opacity="0" RenderTransformOrigin="0,0.5">
+                <DockPanel.RenderTransform><TranslateTransform Y="6"/></DockPanel.RenderTransform>
+                <DockPanel.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard>
+                  <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.28"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                  <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.Y)" To="0" Duration="0:0:0.28"><DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                </Storyboard></BeginStoryboard></EventTrigger></DockPanel.Triggers>
+                <Border DockPanel.Dock="Left" Width="40" Height="40" CornerRadius="20" Margin="0,0,12,0" VerticalAlignment="Top" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock Text="{Binding Initial}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
                 <Ellipse DockPanel.Dock="Right" Width="9" Height="9" Fill="{DynamicResource Blue}" Visibility="{Binding Dot}" VerticalAlignment="Center" Margin="8,0,2,0"/>
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
-                  
+                  <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"/>
+                  <TextBlock Text="{Binding Preview}" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="34" FontSize="12.5" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
                 </StackPanel>
               </DockPanel>
             </DataTemplate></ListBox.ItemTemplate>
@@ -113,7 +118,7 @@
           <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <StackPanel Margin="0,0,0,20">
-          <TextBlock x:Name="ProjectTitle" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="ProjectTitle" FontSize="20" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="ProjectDetail" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
         <Grid Grid.Row="1">
@@ -122,22 +127,27 @@
             <StackPanel x:Name="Conversation"/>
             <StackPanel x:Name="ThinkingRow" Orientation="Horizontal" Visibility="Collapsed" Margin="14,2,0,16" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Agent is working">
               <UniformGrid Rows="2" Columns="2" Width="14" Height="14" Margin="0,0,12,0" VerticalAlignment="Center"><Ellipse Width="5" Height="5" Fill="{DynamicResource Mint}" Opacity="0.25" Margin="1"><Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever"><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.25" To="1" BeginTime="0:0:0" Duration="0:0:0.3" AutoReverse="True"/><DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.25" BeginTime="0:0:1.2" Duration="0:0:0"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse><Ellipse Width="5" Height="5" Fill="{DynamicResource Mint}" Opacity="0.25" Margin="1"><Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever"><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.25" To="1" BeginTime="0:0:0.3" Duration="0:0:0.3" AutoReverse="True"/><DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.25" BeginTime="0:0:1.2" Duration="0:0:0"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse><Ellipse Width="5" Height="5" Fill="{DynamicResource Mint}" Opacity="0.25" Margin="1"><Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever"><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.25" To="1" BeginTime="0:0:0.9" Duration="0:0:0.3" AutoReverse="True"/><DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.25" BeginTime="0:0:1.2" Duration="0:0:0"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse><Ellipse Width="5" Height="5" Fill="{DynamicResource Mint}" Opacity="0.25" Margin="1"><Ellipse.Triggers><EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever"><DoubleAnimation Storyboard.TargetProperty="Opacity" From="0.25" To="1" BeginTime="0:0:0.6" Duration="0:0:0.3" AutoReverse="True"/><DoubleAnimation Storyboard.TargetProperty="Opacity" To="0.25" BeginTime="0:0:1.2" Duration="0:0:0"/></Storyboard></BeginStoryboard></EventTrigger></Ellipse.Triggers></Ellipse></UniformGrid>
-              <TextBlock x:Name="ThinkingLabel" TextWrapping="Wrap" Text="Thinking" Foreground="{DynamicResource Muted}" FontSize="14" VerticalAlignment="Center"/>
+              <TextBlock x:Name="ThinkingLabel" TextWrapping="Wrap" Text="Thinking" FontSize="13" VerticalAlignment="Center">
+                <TextBlock.Foreground><LinearGradientBrush StartPoint="0,0" EndPoint="1,0" SpreadMethod="Repeat"><LinearGradientBrush.RelativeTransform><TranslateTransform x:Name="ShimmerMove" X="-1"/></LinearGradientBrush.RelativeTransform>
+                  <GradientStop Color="#8C9A96" Offset="0"/><GradientStop Color="#F2F8F5" Offset="0.5"/><GradientStop Color="#8C9A96" Offset="1"/></LinearGradientBrush></TextBlock.Foreground>
+                <TextBlock.Triggers><EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
+                  <DoubleAnimation Storyboard.TargetName="ShimmerMove" Storyboard.TargetProperty="X" From="-1" To="1" Duration="0:0:1.6"/>
+                </Storyboard></BeginStoryboard></EventTrigger></TextBlock.Triggers></TextBlock>
               <TextBlock x:Name="ThinkingTime" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource Muted}" Opacity="0.7" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
           </StackPanel></ScrollViewer>
           <ScrollViewer x:Name="WelcomeScroll" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Center" Visibility="{Binding Visibility, ElementName=WelcomePanel}">
           <StackPanel x:Name="WelcomePanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="420" Margin="24,16,24,24">
             <Viewbox Width="40" Height="40" HorizontalAlignment="Left" Margin="0,0,0,20" IsHitTestVisible="False"><Canvas Width="40" Height="40"><Path Data="M 8,8 L 32,8 32,27 22,27 14,34 14,27 8,27 Z M 14,15 L 26,15 M 14,21 L 22,21" Stroke="{DynamicResource Muted}" StrokeThickness="1.5" StrokeLineJoin="Round"/></Canvas></Viewbox>
-            <TextBlock Text="What are we working on?" FontSize="26" FontWeight="SemiBold" TextWrapping="Wrap"/>
-            <TextBlock Text="Bring a question, a file, or an idea. Your agents work together here." Foreground="{DynamicResource Muted}" FontSize="14" LineHeight="22" TextWrapping="Wrap" Margin="0,12,0,20"/>
+            <TextBlock Text="What are we working on?" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock Text="Bring a question, a file, or an idea. Your agents work together here." Foreground="{DynamicResource Muted}" FontSize="13" LineHeight="22" TextWrapping="Wrap" Margin="0,12,0,20"/>
             <TextBlock Text="Choose a mode below, then describe the task to get started." Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap"/>
             <StackPanel x:Name="WelcomeGoal" Margin="0,20,0,0"/>
           </StackPanel>
           </ScrollViewer>
         </Grid>
         <StackPanel x:Name="ComposerPanel" Grid.Row="2" Margin="0,12,0,0">
-          <Border BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" Background="{DynamicResource GlassCard}" CornerRadius="24" Padding="10,8,8,8"><Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.35" Color="Black"/></Border.Effect>
+          <Border BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" Background="{DynamicResource GlassCard}" CornerRadius="24" Padding="10,8,8,8">
             <StackPanel>
               <TextBlock x:Name="SelectedSkillsText" Style="{StaticResource HideWhenEmpty}" Foreground="{DynamicResource Mint}" TextWrapping="Wrap" Margin="8,0,0,0"/>
               <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="DraftAttachments" Margin="4,0,0,0"/></ScrollViewer>
@@ -198,7 +208,7 @@
             <DockPanel x:Name="ActivityView" Margin="8,0,4,0">
               <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,6,0,0"><StackPanel>
                 <Button x:Name="UsageToggle" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" FontSize="12" Foreground="{DynamicResource Muted}" Padding="4,5" Content="7-day usage  ›" Click="ToggleUsageText"/>
-                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="UsageText" Visibility="Collapsed" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11.5" LineHeight="18" Margin="4,2,4,4"/></ScrollViewer>
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="UsageText" Visibility="Collapsed" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12" LineHeight="18" Margin="4,2,4,4"/></ScrollViewer>
               </StackPanel></Border>
               <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,6,0"><StackPanel x:Name="OverviewBody"/>
                 <TextBlock Text="Execution" FontSize="13" FontWeight="SemiBold" Margin="2,18,0,6"/>
@@ -212,7 +222,7 @@
         <Rectangle Margin="16" RadiusX="18" RadiusY="18" Fill="#E6141719" Stroke="{DynamicResource Mint}" StrokeThickness="2" StrokeDashArray="6 4"/>
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
           <Viewbox Width="44" Height="44" Margin="0,0,0,16"><Canvas Width="24" Height="24"><Path Data="M 12,3 L 12,15 M 7,10 L 12,15 17,10 M 4,17 L 4,21 20,21 20,17" Stroke="{DynamicResource Mint}" StrokeThickness="1.6" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Canvas></Viewbox>
-          <TextBlock Text="Drop files to attach" FontSize="22" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center"/>
+          <TextBlock Text="Drop files to attach" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource Mint}" HorizontalAlignment="Center"/>
           <TextBlock Text="Images, PDFs, docs and code go with your next message" Foreground="{DynamicResource Muted}" FontSize="13" Margin="0,8,0,0" HorizontalAlignment="Center"/>
         </StackPanel>
       </Grid>

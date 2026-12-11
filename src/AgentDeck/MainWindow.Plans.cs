@@ -32,11 +32,11 @@ public partial class MainWindow
     private FrameworkElement WorkPlanCard(WorkTask[] tasks)
     {
         var body = new StackPanel();
-        body.Children.Add(new TextBlock { Text = $"Task plan · {tasks.Length} task{(tasks.Length == 1 ? "" : "s")}", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        body.Children.Add(new TextBlock { Text = $"Task plan · {tasks.Length} task{(tasks.Length == 1 ? "" : "s")}", FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
         foreach (var task in tasks)
         {
             var section = new StackPanel { Margin = new Thickness(0, 12, 0, 4) };
-            section.Children.Add(new TextBlock { Text = task.Title, FontWeight = FontWeights.SemiBold, FontSize = 14, TextWrapping = TextWrapping.Wrap });
+            section.Children.Add(new TextBlock { Text = task.Title, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap });
             section.Children.Add(new TextBlock { Text = task.Objective, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) });
             if (task.DependsOn.Length > 0)
                 section.Children.Add(new TextBlock { Text = "After: " + string.Join(", ", task.DependsOn.Select(id => tasks.First(t => t.Id == id).Title)), FontSize = 12, Foreground = (Brush)FindResource("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });

@@ -31,6 +31,7 @@ public partial class MainWindow
         BrandSidebarModels();
         StartGlobalDictation();
         Glass.Attach(this);
+        var who = Environment.UserName; FooterName.Text = who.Length > 0 ? char.ToUpper(who[0]) + who[1..] : "You"; FooterInitials.Text = FooterName.Text[..1];
     }
 
     // The three provider rows under Models are written in XAML with initials; give them their real logos.

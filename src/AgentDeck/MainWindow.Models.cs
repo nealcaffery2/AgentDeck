@@ -177,10 +177,10 @@ public partial class MainWindow
         stack.Children.Add(new TextBlock { Text = meta, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 4, 0, 8), TextWrapping = TextWrapping.Wrap });
         var actions = new DockPanel();
         var pill = new Border { CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 2, 8, 3), BorderBrush = fitBrush, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = fitText, Foreground = fitBrush, FontSize = 11.5 } };
+            Child = new TextBlock { Text = fitText, Foreground = fitBrush, FontSize = 12 } };
         DockPanel.SetDock(pill, Dock.Left);
         actions.Children.Add(pill);
-        var progress = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 11.5, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+        var progress = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
         if (pick.Quant is { } quant)
         {
             var tag = $"hf.co/{pick.Repo}:{quant.File ?? quant.Tag}";

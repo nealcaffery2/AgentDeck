@@ -102,7 +102,7 @@ public partial class MainWindow
         var grid = new DockPanel();
         var kind = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
         grid.Children.Add(new Border { Width = 36, Height = 40, CornerRadius = new CornerRadius(8), Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 0, 12, 0),
-            Child = new TextBlock { Text = kind.Length > 4 ? kind[..4] : kind, FontSize = 9, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
+            Child = new TextBlock { Text = kind.Length > 4 ? kind[..4] : kind, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = (Brush)FindResource("Muted"),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         DockPanel.SetDock(grid.Children[0], Dock.Left);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
