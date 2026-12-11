@@ -236,6 +236,10 @@ public partial class MainWindow
             return;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(Prompt.Text.Trim());
+        var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
+        var routed = ApplyRoutingIntent(prompt);
+        if (routed.Stop) return;
+        prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
@@ -245,7 +249,7 @@ public partial class MainWindow
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
         if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
-        var mode = ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
+        var mode = routed.ReadOnly ? "Ask" : ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
         var swarm = mode == "Swarm";
@@ -255,7 +259,7 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var agent = ActiveAgent;
+        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent; // "/delegate codex …" picks the agent for this one run
         var hermesOptions = HermesSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)
@@ -424,7 +428,7 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            if (!silentPrompt) AddEntry(new Entry("You", prompt, draft.ToArray()));
+            if (!silentPrompt) AddEntry(new Entry("You", typed, draft.ToArray()));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
@@ -488,15 +492,9 @@ public partial class MainWindow
                 {
                     context = ChatContext(context, route.Agent, prompt);
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token);
-                    // A cloud provider that declines hands the same request to a local model, which follows only its own rules.
-                    if (route.Agent != Agent.Ollama && settings.Mode != "Manual assignment" && Coordinator.LooksLikeRefusal(answer) && RefusalFallback() is { } open)
-                    {
-                        routeLine = $"{route.Agent} declined · answering with {open.Label}";
-                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
-                        route = (Agent.Ollama, open);
-                        context = ChatContext(context, route.Agent, prompt);
-                        await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token);
-                    }
+                    // A provider that declines on safety grounds keeps its answer. The request is never re-sent to another model to get around
+                    // the refusal; the route trace records it so "why did you choose that model?" can say so.
+                    if (Coordinator.LooksLikeRefusal(answer)) routeTrace.Fail($"{route.Agent} declined; not handed to another model");
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
                 catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
@@ -508,24 +506,27 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
-                    RouteFailure.Next(RouteFailure.Classify(ex), 0) != NextStep.Stop)
+                    settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
                 {
                     // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing
-                    // network problem gets one more try on the same model; anything else moves to another route. At most three moves
-                    // (Codex or Claude first when they are on), then say plainly what would work instead of a dead end.
+                    // network problem gets another try on the same model; anything else moves to another route. Settings bound it: tries per
+                    // model and tries for the whole request, first one included (Codex or Claude first when they are on). Then say plainly what
+                    // would work instead of a dead end. An agent the user named (/delegate) is never swapped silently: that path does not get here.
                     // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect.
                     var tried = new HashSet<string> { route.Model.Id };
                     var error = ex;
                     var retried = 0;
+                    var tries = 1; // the first try already failed
                     for (var attempt = 0; ; attempt++)
                     {
                         var failed = route.Model;
                         var kind = RouteFailure.Classify(error);
                         routeTrace.Fail($"{failed?.Label ?? route.Agent.ToString()} failed: {RouteFailure.Label(kind)}");
-                        if (RouteFailure.Next(kind, retried) == NextStep.RetrySame)
+                        var step = RouteFailure.Next(kind, retried, tries, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts);
+                        if (step == NextStep.RetrySame)
                         {
-                            retried++;
-                            routeTrace.Ok("Retrying the same route once after a short wait");
+                            retried++; tries++;
+                            routeTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
                             try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                             catch (Exception again) when (RouteFailure.Next(RouteFailure.Classify(again), retried) != NextStep.Stop) { error = again; attempt--; continue; }
@@ -536,7 +537,7 @@ public partial class MainWindow
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
-                        if (fallback is null || attempt >= 3)
+                        if (fallback is null || step == NextStep.Stop)
                         {
                             routeTrace.Fail(fallback is null ? "No other route can take this task" : "Retry budget for this task is used up");
                             throw new InvalidOperationException(kind == FailureKind.Network
@@ -549,6 +550,7 @@ public partial class MainWindow
                         routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
+                        tries++;
                         try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
                     }

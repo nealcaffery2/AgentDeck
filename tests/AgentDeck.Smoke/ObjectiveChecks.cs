@@ -69,11 +69,17 @@ internal static class ObjectiveChecks
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         check(checkpoint?.Status == "Interrupted" && checkpoint.Calls == 1, "Emergency stop drained provider and persisted interruption");
 
+        await WorkConservingAsync(check, ct);
+
         var settings = new Settings(ClaudePaused: false, ClaudeCreditsOff: false, Mode: "Manual assignment",
             ManualAgent: Agent.Ollama);
         var (eligible, _) = MainWindow.SelectObjectiveProviders(settings,
             new Roster(true, true, [new LocalModel("qwen3.5:9b", ["completion"])]));
         check(eligible.Select(p => p.Agent).SequenceEqual([Agent.Ollama]), "Manual mode and Claude credits gate restrict provider selection");
+
+        var both = MainWindow.SelectObjectiveProviders(new Settings(), new Roster(true, false, []), gemini: true, grok: true).Providers.Select(p => p.Agent).ToArray();
+        var gpt = MainWindow.SelectObjectiveProviders(new Settings(Mode: "GPT only"), new Roster(true, false, []), gemini: true, grok: true).Providers.Select(p => p.Agent).ToArray();
+        check(both.Contains(Agent.Gemini) && both.Contains(Agent.Grok) && gpt.SequenceEqual([Agent.Codex]), "Installed Gemini and Grok join orchestration unless the mode limits providers");
 
         async Task<AgentResult> Dispatch(Agent provider, string prompt, object? schema, CancellationToken token)
         {
@@ -121,5 +127,39 @@ internal static class ObjectiveChecks
                 _ => { }, _ => { }, token), _ => { }, [], 1).RunAsync(objective, ct);
         check(result.Status == "Needs independent review" && result.Answer?.Contains("unit-test") == true &&
             result.Steps.All(s => s.Task.Status == "Done"), $"Live Qwen plan, tasks and synthesis ({result.Calls} calls, {result.ReportedTokens} tokens, {result.Status})");
+    }
+
+    // Three independent steps, two slots. "slow" only finishes once "third" has started: a wave scheduler that waits for
+    // the whole first wave deadlocks here; a work-conserving one starts "third" as soon as "fast" frees its slot.
+    private static async Task WorkConservingAsync(Action<bool, string> check, CancellationToken ct)
+    {
+        const string plan = """
+            {"tasks":[
+              {"id":"slow","title":"Slow","objective":"Slow work","acceptance":"Done","dependsOn":[],"role":"routine"},
+              {"id":"fast","title":"Fast","objective":"Fast work","acceptance":"Done","dependsOn":[],"role":"implementation"},
+              {"id":"third","title":"Third","objective":"More work","acceptance":"Done","dependsOn":[],"role":"implementation"}
+            ]}
+            """;
+        var thirdStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int inFlight = 0, peak = 0;
+        async Task<AgentResult> Dispatch(Agent provider, string prompt, object? schema, CancellationToken token)
+        {
+            if (prompt.StartsWith("Decompose")) return new AgentResult(plan, 10, 5);
+            if (prompt.StartsWith("Independently")) return new AgentResult("{\"accepted\":true,\"feedback\":\"Good\"}", 10, 3);
+            if (!prompt.Contains("Task: ")) return new AgentResult("Final answer", 10, 4);
+            var now = Interlocked.Increment(ref inFlight);
+            lock (thirdStarted) peak = Math.Max(peak, now);
+            try
+            {
+                if (prompt.Contains("Task: Third")) thirdStarted.TrySetResult();
+                if (prompt.Contains("Task: Slow")) await thirdStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+                return new AgentResult("Done " + provider, 10, 4);
+            }
+            finally { Interlocked.Decrement(ref inFlight); }
+        }
+        var result = await new ObjectiveWorkflow(Providers, "Automatic balanced", Dispatch, _ => { }, [], concurrency: 2)
+            .RunAsync(new ObjectiveRun("conserve", "Three independent steps.", [], []), ct);
+        check(result.Status == "Completed" && result.Steps.All(s => s.Task.Status == "Done" && s.Attempts == 1), "A freed slot starts the next ready step while a slow step is still running");
+        check(peak == 2, $"Parallel steps never exceed the concurrency limit (peak {peak} of 2)");
     }
 }

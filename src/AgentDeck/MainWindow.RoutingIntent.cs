@@ -1,0 +1,93 @@
+namespace AgentDeck;
+
+// Routing the user asks for in chat: /delegate, /switch, /review, /routing auto|local|why, and the same in plain words
+// ("have Codex handle this", "switch to Claude", "have Gemini review that", "use only local models"). Applied before any
+// model runs. A named agent that is missing, paused or not allowed here is reported as a blocker, never swapped for another.
+public partial class MainWindow
+{
+    private readonly HashSet<string> localOnlyChats = [];
+
+    /// <summary>This chat is limited to local models ("use only local models"), until /routing auto.</summary>
+    internal bool LocalOnly => project is { } p && localOnlyChats.Contains(p.Id);
+
+    internal string[] RoutingChoices() => agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Concat(ModelChoices()).Distinct().ToArray();
+
+    internal static bool IsCloudPick(string pick) =>
+        pick.StartsWith("Codex") || pick.StartsWith("Claude") || pick is "Gemini CLI" or "Grok Build" or "Factory droid" || pick.StartsWith("Grok · ");
+
+    private AgentProfile ProfileFor(string pick) =>
+        agentProfiles.FirstOrDefault(a => a.Name == pick) ?? new AgentProfile("model", pick.Replace("Ollama · ", ""), pick);
+
+    /// <summary>Why the named pick cannot take work right now, or null when it can.</summary>
+    internal string? RoutingBlocker(string pick)
+    {
+        var thinker = agentProfiles.FirstOrDefault(a => a.Name == pick)?.Thinker ?? pick;
+        if (LocalOnly && IsCloudPick(thinker)) return $"This chat is set to local models only, so {pick} was not used. Type /routing auto to allow cloud models again.";
+        var s = Effective();
+        string? Missing(string command, string label) => ToolPath.Find(command) is null ? $"{label} is not installed on this PC. Set it up from Help, Tour, Engines." : null;
+        return thinker switch
+        {
+            _ when thinker.StartsWith("Codex") => Missing("codex", "Codex") ?? (s.CodexPaused ? "Codex is paused or over its usage limit (Settings, LLMs)." : null),
+            _ when thinker.StartsWith("Claude") => Missing("claude", "Claude Code") ?? (s.ClaudePaused || !s.ClaudeCreditsOff ? "Claude is paused, over its usage limit, or needs usage credits confirmed off (Settings, LLMs)." : null),
+            "Gemini CLI" => Missing("gemini", "Gemini CLI"),
+            "Grok Build" => Missing("grok", "Grok Build"),
+            "Factory droid" => Missing("droid", "Factory droid"),
+            "Hermes" => HermesClient.Installed(HermesSettings) ? null : "Hermes is not set up yet (Settings, Hermes).",
+            _ when thinker.StartsWith("Ollama · ") || thinker.StartsWith("GGUF · ") => s.LocalPaused ? "Local models are paused in Settings." : null,
+            _ => null,
+        };
+    }
+
+    /// <summary>Applies a routing instruction. Stop: nothing more to send. Otherwise Prompt is what to run, Pick the
+    /// one-run agent (null = the usual routing) and ReadOnly forces Ask mode (reviews never edit files).</summary>
+    internal (bool Stop, string Prompt, string? Pick, bool ReadOnly) ApplyRoutingIntent(string prompt)
+    {
+        if (project is not { } chat || RoutingIntent.Parse(prompt, RoutingChoices()) is not { } intent) return (false, prompt, null, false);
+        Prompt.Clear();
+        CloseSuggest();
+        (bool, string, string?, bool) Done(string note) { Note(note); return (true, "", null, false); }
+        string? LastAsk() => entries.LastOrDefault(e => e.Author == "You" && e.Text.Trim().Length > 0 && RoutingIntent.Parse(e.Text, RoutingChoices()) is null && !e.Text.TrimStart().StartsWith('/'))?.Text;
+        switch (intent.Action)
+        {
+            case RoutingIntent.Explain:
+                ShowRouting();
+                return (true, "", null, false);
+            case RoutingIntent.Auto:
+                localOnlyChats.Remove(chat.Id);
+                AgentPick.SelectedItem = SmartRouting;
+                return Done("Smart routing is on: AgentDeck picks the model for each task, cloud models included.");
+            case RoutingIntent.LocalOnly:
+                localOnlyChats.Add(chat.Id);
+                if (AgentPick.SelectedItem is string current && IsCloudPick(ProfileFor(current).Thinker)) AgentPick.SelectedItem = SmartRouting;
+                Note("Local models only in this chat: Codex, Claude, Gemini and Grok are not used here until you type /routing auto.");
+                return intent.Task.Length > 0 ? (false, intent.Task, null, false) : (true, "", null, false);
+        }
+        if (intent.Target is null && intent.Action != RoutingIntent.Review)
+            return Done(intent.Asked is { } asked
+                ? $"AgentDeck has no agent called \"{asked}\". Use a name from the agent list, for example /{intent.Action} codex."
+                : $"Name the agent, for example /{intent.Action} codex.");
+        if (intent.Target is { } named && RoutingBlocker(named) is { } blocker) return Done(blocker);
+        switch (intent.Action)
+        {
+            case RoutingIntent.Switch:
+                AgentPick.SelectedItem = intent.Target;
+                return Done($"Switched to {intent.Target}. It answers from here on; type /routing auto to go back to Smart routing.");
+            case RoutingIntent.Review:
+            {
+                var answer = entries.LastOrDefault(e => e.Author != "You" && e.Text.Trim().Length > 0);
+                if (answer is null) return Done("There is no answer to review yet.");
+                var criteria = RoutingIntent.MeansCurrentTask(intent.Task) ? "" : $"\nAlso check: {intent.Task}";
+                var review = "Review the answer below as an independent reviewer. Do not redo the work and do not change any files. " +
+                    "List concrete problems (wrong facts, bugs, missing steps, unverified claims) with the fix for each, then a one-line verdict." + criteria +
+                    $"\n\nOriginal request:\n{LastAsk() ?? "(not available)"}\n\nAnswer by {answer.Author}:\n{answer.Text}";
+                return (false, review, intent.Target, true);
+            }
+            default:
+            {
+                var task = RoutingIntent.MeansCurrentTask(intent.Task) ? LastAsk() : intent.Task;
+                if (string.IsNullOrWhiteSpace(task)) return Done($"Tell {intent.Target} what to do, for example /delegate {intent.Target} fix the failing test.");
+                return (false, task, intent.Target, false);
+            }
+        }
+    }
+}
