@@ -293,6 +293,23 @@ The user's installed abliterated models need specific handling. **huihui_ai Qwen
 | Images | FLUX.2/3 Klein, Qwen-Image-2.1, Z-Image Turbo | FLUX.1-dev fp8 (34 s/image) | MiniMax H3-class video (42.5 GB) |
 | Video | Wan 2.2 TI2V-5B Q4 | Wan 2.2 A14B Q4/Q5, LTX-2.5 Q4 | Expecting real-time speed |
 
+### Measured on this PC through Ollama (2026-12-11)
+
+AgentDeck calls local models through Ollama 0.40.21, so this is the number that matters for routing. Setup: RX 9070 XT 16 GB, Ryzen 7 9800X3D, 32 GB RAM, Windows, thinking off unless stated, temperature 0.2, 8K context. Prefill and generation rates are Ollama's own counters on a ~3,800-token prompt. Quality is a small eight-check suite run once per model: two tool calls, three Python functions verified by hidden tests (a strict duration parser, interval merging, and an arithmetic parser written without `eval`), schema-constrained JSON extraction, and one word problem with thinking off and on. Eight checks are enough to separate these three models, not to rank them finely.
+
+| Model (Ollama tag) | Size / on GPU | Prefill tok/s | Generation tok/s | Checks passed | Failed |
+|---|---|---|---|---|---|
+| qwen3.5:9b | 5.5 GB / all | 3,053 | 88 | 4 / 8 | duration parser accepted `1h1h`; arithmetic parser looped past the 20 s limit; math wrong with and without thinking |
+| batiai/qwen4-35b:iq3 (IQ3_XXS) | 13.0 GB / all | 556 | 51–57 | 5 / 8 | interval merge; arithmetic parser |
+| qwen4:35b-a3b (Q4_K_M) | 26.9 GB / 13.7 GB (rest in RAM) | 152 | 21 | **8 / 8** | none |
+
+What this means for routing:
+
+- **Quality vs speed is a real trade on this card.** The Q4_K_M Qwen4 build was the only one to pass everything, including the arithmetic parser, but generates at about 21 tok/s because half of it sits in system RAM. That is roughly a third of the 60–70 tok/s Reddit reports for the same card with tuned llama.cpp and expert offload. Ollama's default layer split does not do expert offload, so it pays for the spill.
+- **The IQ3 build is the speed/quality middle**: fully on the GPU at 51–57 tok/s and right on both tool calls and the math problem, but it failed two of three coding tasks. Heavy quantization appears to cost coding precision first.
+- **qwen3.5:9b stays the fast default for light work** (tool calls, extraction) at 88 tok/s, but it is unreliable for code and arithmetic.
+- Suggested local routing: tool-only and extraction tasks to qwen3.5:9b; coding and multi-step agent work to qwen4:35b-a3b (Q4_K_M) when 21 tok/s is acceptable; the IQ3 build for browsing and research turns where speed matters more than code accuracy. Re-test after any llama.cpp-backed expert-offload option becomes available in Ollama.
+
 ## Score each category with priors, decay and AgentDeck's own verdicts
 
 The aggregators already show what to copy. AA builds a fixed-weight average of pass@1 scores and normalises Elo-type inputs as clamp((Elo−500)/2000) ([AA methodology][aameth]). On 4 Nov Epoch moved its ECI to a Bayesian latent-ability model with uncertainty ([Epoch][epoch]). MathArena imputes missing competitions with item response theory (IRT) and reports a ±CI ([MathArena][ma]). The weakness common to all three is that none of them knows AgentDeck's harness, prompts, budgets or the user's definition of "done". The scheme below therefore treats public benchmarks as **priors with honest uncertainty** and lets AgentDeck's own verified outcomes dominate once enough of them accumulate. The benchmark selection and the down-weighting rules come from the research; the specific constants (half-lives, multipliers, n₀) are proposed starting values to tune, not sourced facts.
