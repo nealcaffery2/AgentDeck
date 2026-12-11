@@ -12,6 +12,10 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string Id => Source == "local" ? Name : Source + "::" + Name;
     /// <summary>Set for a .gguf file run by AgentDeck's own llama.cpp runtime, with no Ollama involved.</summary>
     public string? GgufPath { get; init; }
+    /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
+    public OpenAiServer? Server { get; init; }
+    /// <summary>False for the plain GGUF runtime and local servers, which have no Ollama tool calling or model management.</summary>
+    public bool ViaOllama => GgufPath is null && Server is null;
     public string Label => Source == "local" ? Name : Name + " @ " + Device;
     public bool Vision => Capabilities.Contains("vision");
     public bool Completion => Capabilities.Contains("completion");

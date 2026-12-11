@@ -461,7 +461,7 @@ public partial class MainWindow
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
     private LocalModel? PlaceModel(LocalModel model, string task)
     {
-        if (model.Source != "local" || model.Loaded || model.Bytes <= 0 || !store.Load("compute-fit-check", true)) return model;
+        if (model.Source != "local" || model.Loaded || model.Bytes <= 0 || LocalOnly || !store.Load("compute-fit-check", true)) return model; // local-only never moves work off this PC
         var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
         if (Fit(model.Bytes, pc) is "Runs on your GPU" or "Fits in RAM (slower, CPU)") return model;
         if (roster.Models.FirstOrDefault(m => m.Source != "local" && m.Name == model.Name) is { } elsewhere)

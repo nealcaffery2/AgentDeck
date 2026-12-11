@@ -21,7 +21,9 @@ public partial class MainWindow
         return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
     }
 
-    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice).ToArray() };
+    // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
+    internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
+        .Where(m => !LocalOnly || m.Source == "local").ToArray() };
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()
@@ -90,7 +92,7 @@ public partial class MainWindow
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.GgufPath is not null ? m.Label : "Ollama · " + m.Label)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {

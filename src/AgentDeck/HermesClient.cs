@@ -13,7 +13,7 @@ internal static class HermesClient
     /// <summary>The local model Hermes should use when the user has not chosen: their default if it can use tools, else the smallest capable one.</summary>
     internal static string? Pick(IReadOnlyCollection<LocalModel> models, string? preferred)
     {
-        var able = models.Where(m => m.Completion && m.GgufPath is null).ToArray(); // Hermes talks to Ollama, not the plain GGUF runtime
+        var able = models.Where(m => m.Completion && m.ViaOllama).ToArray(); // Hermes talks to Ollama, not the plain GGUF runtime or a local server
         var tools = able.Where(m => m.Capabilities.Contains("tools")).ToArray();
         return (tools.FirstOrDefault(m => m.Id == preferred || m.Name == preferred) ?? tools.Where(m => m.Parameters is 0 or >= 7).OrderBy(m => m.Bytes).FirstOrDefault()
             ?? tools.OrderByDescending(m => m.Bytes).FirstOrDefault() ?? able.OrderByDescending(m => m.Bytes).FirstOrDefault())?.Name;

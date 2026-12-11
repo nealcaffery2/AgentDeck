@@ -1,5 +1,12 @@
 # AgentDeck development handoff
 
+## December 11, 2026: OpenJarvis integration
+
+- Audited OpenJarvis at `5d8352a` (Apache-2.0) and ported four ideas into C#, no code copied: local OpenAI-compatible servers (LM Studio, Lemonade, llama-server; Settings, Local servers, off until listed), typed context errors, no cloud fallthrough, and a held-out gate for the learned routing policy with `/routing policy rollback`. Provenance in `THIRD_PARTY_NOTICES.md`.
+- Also new: saved routing preferences ("Remember Codex is better at X"), MCP `delegate_task` and `list_agents` with depth, loop and local-only guards, local-only enforced on every path (Orchestrate, escalation, saved agents, Swarm, Hermes, other PCs, rented GPUs, child agents), a named model that cannot do the task says why instead of being swapped, and fallback models hear what the earlier one hit.
+- Full smoke suite 670 PASS on the merged tree. Not tested: a real LM Studio or Lemonade server and the RX 9070 XT. Everything is in `docs/integration/` (start with its README); open items in `docs/integration/remaining-work.md`.
+- `claude/icons-terminal-sync` is still not merged on purpose: see item 4 of `docs/HANDOFF-2026-12-10.md` (port pieces, skip CliSync and the lowercase terminal folder).
+
 ## December 7, 2026 orchestration maturity
 
 - Scope was a verified baseline, competitor source audit, incremental orchestration and execution improvements, and evidence-backed acceptance testing. Work is on `codex/orchestration-maturity` under `artifacts/orchestration-maturity` from `9d78131`. The original checkout and its untracked handoff were preserved.

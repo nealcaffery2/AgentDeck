@@ -13,8 +13,45 @@ internal static class AdaptiveRoutingChecks
     public static async Task RunAsync()
     {
         var before = RouteStats.Current;
-        try { Routing(); ModelAdvice(); await DownloadsAsync(); }
+        try { Routing(); LearningGate(); ModelAdvice(); await DownloadsAsync(); }
         finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    // A13: learned weights change only through a held-out check, and a worse candidate never replaces the active policy.
+    private static void LearningGate()
+    {
+        var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        RouteOutcome At(int hour, bool ok) => new(start.AddHours(hour), "worker", "text", ok, ok, ok ? FailureKind.None : FailureKind.InvalidOutput, 1, null);
+        // Two results a day for 120 days; the model is good for 10 days, then bad for 10, and so on.
+        var shifting = Enumerable.Range(0, 240).Select(i => At(i * 12, i / 20 % 2 == 0)).ToArray();
+        var end = start.AddDays(121);
+        var learned = PolicyGate.Evaluate(RoutePolicy.Default, shifting, end);
+        Check(learned is { Promote: true } && learned.Candidate.Days <= 14 && learned.CandidateError < learned.ActiveError - PolicyGate.Margin && learned.HeldOut == 60,
+            $"A candidate that predicts held-out results better is promoted ({learned.Reason})");
+        Check(PolicyGate.Evaluate(learned.Candidate, shifting, end) is { Promote: false }, "Once promoted, the same candidate is not promoted again");
+        Check(PolicyGate.Evaluate(RoutePolicy.Default, shifting[..40], end) is { Promote: false, Reason: var few } && few.StartsWith("Not enough", StringComparison.Ordinal), "Too few results never change the policy");
+
+        // Steady data: 9 in 10 succeed. A jumpy candidate that reads only the last day must not replace the steady default.
+        var steady = Enumerable.Range(0, 240).Select(i => At(i * 12, i % 10 != 9)).ToArray();
+        var jumpy = PolicyGate.Decide(RoutePolicy.Default, new RoutePolicy(1, 1, end), steady, 180, end);
+        Check(!jumpy.Promote && jumpy.CandidateError > jumpy.ActiveError && jumpy.Reason.StartsWith("Rejected", StringComparison.Ordinal), $"A regressing candidate is rejected and the active policy stays ({jumpy.Reason})");
+
+        var stats = new RouteStats(shifting);
+        var before = stats.Score("worker", "text", end);
+        stats.Policy = learned.Candidate;
+        Check(Math.Abs(stats.Score("worker", "text", end) - before) > 0.1, "A promoted policy changes how the same record ranks a model");
+
+        var file = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", "policy-" + Guid.NewGuid().ToString("N") + ".db");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        using (var store = new DeckStore(file)) { store.Save(RoutePolicy.StoreKey, learned.Candidate); store.Save(RoutePolicy.PreviousKey, RoutePolicy.Default); store.Append(RoutePolicy.GateJournal, learned); }
+        using (var again = new DeckStore(file))
+        {
+            Check(again.Load<RoutePolicy?>(RoutePolicy.StoreKey, null) is { } kept && kept.Same(learned.Candidate) && again.Load<RoutePolicy?>(RoutePolicy.PreviousKey, null) is { } previous && previous.Same(RoutePolicy.Default),
+                "The active and previous policies survive a restart, so rollback has something to return to");
+            Check(again.Journal<PolicyGate.Verdict>(RoutePolicy.GateJournal, 1).Single().Reason == learned.Reason, "Each gate decision is kept in the journal");
+        }
+        var judge = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Routing.cs"));
+        Check(judge.Contains("if (!verdict.Promote) return;", StringComparison.Ordinal), "The app writes a new policy only after the gate says promote");
     }
 
     private static void ModelAdvice()

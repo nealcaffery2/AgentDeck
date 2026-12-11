@@ -37,6 +37,7 @@ public partial class MainWindow
     {
         var chat = live[owner.Id] = new LiveChat(stop, chatEntries, locked);
         RunChat.Value = owner.Id;
+        DelegationChain.LocalOnlyRun.Value = localOnlyChats.Contains(owner.Id); // child agents and their MCP calls stay local
         SetBusy(true);
         return chat;
     }
@@ -259,7 +260,10 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent; // "/delegate codex …" picks the agent for this one run
+        var preferred = routineRunning ? null : PreferenceFor(prompt, routed.Pick is not null);
+        if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
+        // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
+        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
         var hermesOptions = HermesSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)
@@ -353,6 +357,7 @@ public partial class MainWindow
                 {
                     HermesClient.Validate(hermesOptions);
                     if (settings.LocalPaused && new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("Local models are paused in Settings.");
+                    if (LocalOnly && !new Uri(hermesOptions.BaseUrl).IsLoopback) throw new InvalidOperationException("This chat is set to local models only, and Hermes is set to a model off this PC. Type /routing auto to allow it.");
                     route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + " · task-scoped AgentDeck tools";
                 }
                 else
@@ -361,6 +366,9 @@ public partial class MainWindow
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && !needs.Explicit || route.Agent == Agent.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
+                    // A model the user named in this message is never swapped silently: say why it cannot take the task.
+                    if (routed.Pick is not null && route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
+                        throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
@@ -551,7 +559,9 @@ public partial class MainWindow
                         ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
                         if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         tries++;
-                        try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
+                        var handoff = context + $"\n\nAn earlier attempt by {failed?.Label ?? "another model"} stopped: {RouteFailure.Label(kind)}. Do the task with real actions and say what you checked.";
+                        try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
                     }
                 }
@@ -752,7 +762,7 @@ public partial class MainWindow
     {
         try
         {
-            var senior = Coordinator.Route(settings, roster with { Models = [] }, usage, false, false, false, DateTimeOffset.Now).Agent;
+            var senior = Coordinator.Route(Effective(), roster with { Models = [] }, usage, false, false, false, DateTimeOffset.Now).Agent; // Effective: never past local-only or a paused provider
             return senior == Agent.Ollama ? null : senior;
         }
         catch (InvalidOperationException) { return null; }

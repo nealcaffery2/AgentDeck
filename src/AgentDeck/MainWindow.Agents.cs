@@ -314,6 +314,8 @@ public partial class MainWindow
     {
         var settings = Effective();
         var roster = EffectiveRoster();
+        if (LocalOnly && IsCloudPick(agent.Thinker))
+            throw new InvalidOperationException($"This chat is set to local models only, so {agent.Name} ({agent.Thinker}) was not used. Type /routing auto to allow cloud models again.");
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException($"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (agent.Thinker == AgentKit.Auto)

@@ -63,8 +63,8 @@ public partial class MainWindow
                 foreach (var m in roster.Models.Where(m => m.Completion && ModelCatalog.ProviderOf(m.Name) == provider).OrderByDescending(ModelCatalog.Score))
                 {
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
-                    list.Add(new(provider, m.GgufPath is not null ? m.Label : "Ollama · " + m.Label, m.Label,
-                        hermes && m.GgufPath is null && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
+                    list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,
+                        hermes && m.ViaOllama && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
                         s.LocalPaused ? "local models are paused in Settings" : off ? "turned off in Settings, LLMs" : null));
                 }
                 break;
