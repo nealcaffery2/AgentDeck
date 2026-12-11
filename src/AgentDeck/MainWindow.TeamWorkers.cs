@@ -16,7 +16,7 @@ public partial class MainWindow
 
     private async Task PollMeshAsync(bool force = false)
     {
-        if (publishingWorker || project is not { Team: { Length: > 0 } folder } current ||
+        if (publishingWorker || project is not { Team: { Length: > 0 } folder } current || IsCloud(folder) ||
             offeredWorker is not { } offer || offer.ProjectId != current.Id || offer.Folder != folder) return;
         if (!force && DateTimeOffset.UtcNow - lastMeshOffer < TimeSpan.FromSeconds(15)) return;
         publishingWorker = true;
@@ -68,9 +68,9 @@ public partial class MainWindow
 
     internal void ShowTeamWorkers()
     {
-        if (project is not { Team: { Length: > 0 } folder } current)
+        if (project is not { Team: { Length: > 0 } folder } current || IsCloud(folder))
         {
-            ComposerStatus.Text = "Configure a shared team folder to use the compute mesh.";
+            ComposerStatus.Text = "Configure a shared team folder to use the compute mesh. For a friend's computer, use Settings > Account > Find compute.";
             return;
         }
         if (teamWorkersOpen) return;

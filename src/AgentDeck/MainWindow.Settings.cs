@@ -320,6 +320,8 @@ public partial class MainWindow
 
         Section(Page("Devices and tools", "", () => $"Chrome access {OnOff(browser)}, browser control {OnOff(control)}"), "Browser and devices", browser, control, devices);
 
+        BuildAccountPage(Page("Account and sharing", "\uE77B", AccountSummary));
+
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse);
 

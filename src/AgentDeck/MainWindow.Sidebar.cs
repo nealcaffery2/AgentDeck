@@ -278,6 +278,10 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         menu.Items.Add(rename);
         menu.Items.Add(tools);
+        var share = new MenuItem { Header = IsCloud(selected.Team) ? "Shared publicly" : "Share publicly…", IsEnabled = !IsCloud(selected.Team) };
+        share.Click += async (_, _) => await ShareChatAsync(selected.Id);
+        menu.Items.Add(share);
+        menu.Items.Add(DeviceMenu(selected.Id));
         var archive = new MenuItem { Header = selected.Archived ? "Restore chat" : "Archive chat" };
         archive.Click += (_, _) => ArchiveProject(selected.Id, !selected.Archived);
         var delete = new MenuItem { Header = "Delete chat…", Foreground = DangerBrush };

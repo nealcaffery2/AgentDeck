@@ -147,6 +147,7 @@ public partial class MainWindow
         void Add(string header, Action act) { var item = new MenuItem { Header = header }; item.Click += (_, _) => act(); menu.Items.Add(item); }
         Add("Edit agent…", () => EditAgent(agent));
         Add("Open agent folder", () => { Directory.CreateDirectory(AgentFolder(agent)); Process.Start("explorer.exe", $"\"{AgentFolder(agent)}\""); });
+        Add("Share agent publicly…", () => ShareAgent(agent));
         Add(agent.Archived ? "Restore agent" : "Archive agent", () =>
         {
             agentProfiles[agentProfiles.IndexOf(agent)] = agent with { Archived = !agent.Archived };
