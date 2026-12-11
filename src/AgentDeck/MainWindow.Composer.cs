@@ -30,6 +30,7 @@ public partial class MainWindow
         RefreshChips();
         BrandSidebarModels();
         StartGlobalDictation();
+        Glass.Attach(this);
     }
 
     // The three provider rows under Models are written in XAML with initials; give them their real logos.

@@ -112,7 +112,7 @@ public partial class MainWindow
         return button;
     }
 
-    private Border Card(UIElement child) => new() { Child = child, Background = (Brush)FindResource("Control"), CornerRadius = new CornerRadius(14), Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 4) };
+    private Border Card(UIElement child) => new() { Child = child, Background = (Brush)FindResource("GlassCard"), BorderBrush = (Brush)FindResource("GlassRim"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(6), Margin = new Thickness(0, 0, 0, 4) };
 
     internal void RefreshOverview()
     {

@@ -9,6 +9,10 @@
     <SolidColorBrush x:Key="Muted" Color="#A6B5B1"/>
     <SolidColorBrush x:Key="Mint" Color="#91E6BC"/>
     <SolidColorBrush x:Key="Blue" Color="#4F8DFF"/>
+    <SolidColorBrush x:Key="GlassCanvas" Color="#B4141719"/>
+    <SolidColorBrush x:Key="GlassPanel" Color="#9C1B2022"/>
+    <SolidColorBrush x:Key="GlassCard" Color="#8C272E31"/>
+    <LinearGradientBrush x:Key="GlassRim" StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#55FFFFFF" Offset="0"/><GradientStop Color="#14FFFFFF" Offset="0.5"/><GradientStop Color="#30FFFFFF" Offset="1"/></LinearGradientBrush>
     <Style TargetType="Window">
       <Setter Property="Background" Value="{DynamicResource Canvas}"/>
       <Setter Property="Foreground" Value="{DynamicResource Text}"/>
@@ -241,7 +245,7 @@
             <Border x:Name="CheckSurface" Width="15" Height="15" Background="{DynamicResource Control}" BorderBrush="{DynamicResource Muted}" BorderThickness="1" CornerRadius="3" VerticalAlignment="Center">
               <Path x:Name="Check" Visibility="Collapsed" Data="M 2,6 L 5,9 11,2" Stroke="{DynamicResource Mint}" StrokeThickness="1.5" Margin="1" VerticalAlignment="Center"/>
             </Border>
-            <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            <ContentPresenter Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"><ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style></ContentPresenter.Resources></ContentPresenter>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsChecked" Value="True"><Setter TargetName="Check" Property="Visibility" Value="Visible"/><Setter TargetName="CheckSurface" Property="BorderBrush" Value="{DynamicResource Mint}"/></Trigger>

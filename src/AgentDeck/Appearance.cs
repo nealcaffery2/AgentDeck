@@ -38,7 +38,8 @@ internal static class Appearance
             if (picture is not null && Keys[i] == "Panel") color.A = 0xD0;
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
-        if (picture is null) { window.ClearValue(Window.BackgroundProperty); return; }
+        Glass.Brushes(colors[0], colors[1], colors[2]);
+        if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();
         shaded.Children.Add(new GeometryDrawing(new SolidColorBrush(colors[0]), null, new RectangleGeometry(size)));

@@ -3,9 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Style="{StaticResource {x:Type Window}}" Title="AgentDeck" Icon="AgentDeck.ico" Width="1320" Height="820" MinWidth="960" MinHeight="680"
         WindowStartupLocation="CenterScreen" Loaded="OnLoaded" AllowDrop="True" PreviewDragOver="DragAttachment" PreviewDragLeave="DragLeft" PreviewDrop="DropAttachment">
-  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="58" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
+  <WindowChrome.WindowChrome><WindowChrome CaptionHeight="58" ResizeBorderThickness="6" GlassFrameThickness="-1" CornerRadius="0" UseAeroCaptionButtons="False"/></WindowChrome.WindowChrome>
   <DockPanel>
-    <Border DockPanel.Dock="Top" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,0,0,0" Height="58">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,0,0,1" Padding="24,0,0,0" Height="58">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" WindowChrome.IsHitTestVisibleInChrome="True">
           <StackPanel x:Name="MenuHeads" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
@@ -46,7 +46,7 @@
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="58" Click="CloseWindow" AutomationProperties.Name="Close"><TextBlock Text="&#xE8BB;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
         </StackPanel>
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-          <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="24" Height="24"><Path Data="M 12,2 L 22,12 12,22 2,12 Z M 12,7 L 17,12 12,17 7,12 Z" Stroke="{DynamicResource Mint}" StrokeThickness="1.5"/></Canvas></Viewbox>
+          <Viewbox Width="24" Height="24" Margin="0,0,12,0" AutomationProperties.Name="AgentDeck logo"><Canvas Width="32" Height="32"><Path Data="M2,9 L30,2 V7 L2,14 Z M2,17 L30,10 V15 L2,22 Z M2,25 L30,18 V23 L2,30 Z" Fill="{DynamicResource Mint}"/></Canvas></Viewbox>
           <TextBlock Text="AgentDeck" FontWeight="SemiBold" FontSize="21"/>
         </StackPanel>
       </DockPanel>
@@ -66,7 +66,7 @@
         <ColumnDefinition Width="5"/>
         <ColumnDefinition x:Name="MonitorColumn" Width="380"/>
       </Grid.ColumnDefinitions>
-      <Border x:Name="ProjectsPanel" Background="{DynamicResource Panel}" Padding="16,24,12,16">
+      <Border x:Name="ProjectsPanel" Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,0,1,0" Padding="16,24,12,16">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <DockPanel Margin="8,0,0,14">
@@ -135,7 +135,7 @@
           </ScrollViewer>
         </Grid>
         <StackPanel x:Name="ComposerPanel" Grid.Row="2" Margin="0,12,0,0">
-          <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" Background="{DynamicResource Panel}" CornerRadius="22" Padding="8,6,6,6">
+          <Border BorderBrush="{DynamicResource GlassRim}" BorderThickness="1" Background="{DynamicResource GlassCard}" CornerRadius="24" Padding="10,8,8,8"><Border.Effect><DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270" Opacity="0.35" Color="Black"/></Border.Effect>
             <StackPanel>
               <TextBlock x:Name="SelectedSkillsText" Style="{StaticResource HideWhenEmpty}" Foreground="{DynamicResource Mint}" TextWrapping="Wrap" Margin="8,0,0,0"/>
               <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="DraftAttachments" Margin="4,0,0,0"/></ScrollViewer>
@@ -180,7 +180,7 @@
         </StackPanel>
       </Grid>
       <GridSplitter x:Name="MonitorSplitter" Grid.Column="3" HorizontalAlignment="Stretch" Background="{DynamicResource Canvas}"/>
-      <Border x:Name="MonitorPanel" Grid.Column="4" Background="{DynamicResource Panel}" Padding="12,14,12,16">
+      <Border x:Name="MonitorPanel" Grid.Column="4" Background="{DynamicResource GlassPanel}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1,0,0,0" Padding="12,14,12,16">
         <DockPanel>
           <Grid DockPanel.Dock="Top" Margin="0,0,0,18">
             <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{DynamicResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
