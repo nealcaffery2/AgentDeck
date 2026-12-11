@@ -34,6 +34,8 @@ public partial class App : Application
         DispatcherUnhandledException += (_, error) =>
         {
             error.Handled = true;
+            // WPF throws this inside its own resource lookup and swallows it (a DynamicResource read before its element joins a window). Not a failure.
+            if (error.Exception is ResourceReferenceKeyNotFoundException && error.Exception.StackTrace?.Contains("FindResourceHelper") == true) return;
             ReportError(error.Exception);
         };
         // Failures on background tasks used to vanish; they go to errors.log and never close the app.
