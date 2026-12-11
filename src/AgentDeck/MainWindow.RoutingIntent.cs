@@ -38,6 +38,14 @@ public partial class MainWindow
         };
     }
 
+    internal RoutingPreference[] RoutingPrefs() => store.Load<RoutingPreference[]?>(RoutingPreferences.StoreKey, null) ?? [];
+
+    /// <summary>The saved preference that applies to this request, or null. Lowest tier of the policy order: only on Smart
+    /// routing (no /delegate, no picked model or agent), never past local-only or a paused provider (RoutingBlocker).</summary>
+    internal RoutingPreference? PreferenceFor(string prompt, bool picked) =>
+        picked || ActiveAgent is not null ? null
+        : RoutingPreferences.Match(RoutingPrefs(), prompt) is { } pref && RoutingChoices().Contains(pref.Agent) && RoutingBlocker(pref.Agent) is null ? pref : null;
+
     /// <summary>Applies a routing instruction. Stop: nothing more to send. Otherwise Prompt is what to run, Pick the
     /// one-run agent (null = the usual routing) and ReadOnly forces Ask mode (reviews never edit files).</summary>
     internal (bool Stop, string Prompt, string? Pick, bool ReadOnly) ApplyRoutingIntent(string prompt)
@@ -52,6 +60,28 @@ public partial class MainWindow
             case RoutingIntent.Explain:
                 ShowRouting();
                 return (true, "", null, false);
+            case RoutingIntent.Preferences:
+            {
+                var saved = RoutingPrefs();
+                return Done(saved.Length == 0 ? "No saved routing preferences. Say \"remember Codex is better at <kind of task>\" to add one."
+                    : "Saved routing preferences (used on Smart routing when that agent can do the task):\n" + string.Join("\n", saved.Select(p => $"· {p.Topic} → {p.Agent}")) +
+                      "\nRemove one with /routing forget <topic>.");
+            }
+            case RoutingIntent.Forget:
+            {
+                var (kept, removed) = RoutingPreferences.Forget(RoutingPrefs(), intent.Task, RoutingChoices());
+                if (removed.Length > 0) store.Save(RoutingPreferences.StoreKey, kept);
+                return Done(removed.Length == 0 ? $"No saved routing preference matches \"{intent.Task}\". Type /routing prefs to list them."
+                    : "Forgot: " + string.Join("; ", removed.Select(p => $"{p.Topic} → {p.Agent}")) + ".");
+            }
+            case RoutingIntent.Remember:
+            {
+                if (intent.Target is null) return Done($"AgentDeck has no agent called \"{intent.Asked}\", so nothing was saved.");
+                try { store.Save(RoutingPreferences.StoreKey, RoutingPreferences.Save(RoutingPrefs(), intent.Task, intent.Target, DateTimeOffset.Now)); }
+                catch (InvalidOperationException ex) { return Done(ex.Message); }
+                var now = RoutingBlocker(intent.Target) is { } off ? $" It is not available right now ({off}), so other agents take this work until it is." : "";
+                return Done($"Saved: {intent.Target} for \"{intent.Task}\". It applies on Smart routing whenever {intent.Target} can do the task; a model you pick or name still wins.{now} /routing forget {intent.Task} removes it.");
+            }
             case RoutingIntent.Auto:
                 localOnlyChats.Remove(chat.Id);
                 AgentPick.SelectedItem = SmartRouting;

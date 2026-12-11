@@ -259,7 +259,10 @@ public partial class MainWindow
         var approved = approvedPlan is { } pending && pending.Prompt == prompt ? pending.Tasks : null;
         approvedPlan = null;
         string? branch = null;
-        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent; // "/delegate codex …" picks the agent for this one run
+        var preferred = routineRunning ? null : PreferenceFor(prompt, routed.Pick is not null);
+        if (preferred is not null) routeTrace.Ok($"Saved preference: {preferred.Agent} for \"{preferred.Topic}\" (capability checks still apply)");
+        // "/delegate codex …" picks the agent for this one run; a saved preference is the weakest pick and never counts as a named one.
+        var agent = routed.Pick is { } pick ? ProfileFor(pick) : ActiveAgent ?? (preferred is null ? null : ProfileFor(preferred.Agent));
         var hermesOptions = HermesSettings;
         // Grok runs through Hermes on xAI's OpenAI-compatible API, so it gets the same AgentDeck tools as every other model.
         if (agent?.Thinker.StartsWith("Grok · ") == true)

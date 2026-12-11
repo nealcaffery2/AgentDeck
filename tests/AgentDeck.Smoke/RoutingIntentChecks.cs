@@ -39,6 +39,39 @@ internal static class RoutingIntentChecks
         Check(P("\"Have Codex handle this part\" is an example command in the doc") is null && P("> switch to claude") is null, "Quoted or pasted text is never a routing command");
         Check(P("Summarize this doc. It says: have Codex handle this part.") is null && P("Fix the bug, then /delegate codex the rest") is null, "Routing words later in a message are data, not commands");
 
+        // Saved preferences (A14): only an explicit "remember" or "from now on" persists; a /delegate is one run.
+        Check(P("Remember that Codex is better at fixing my mod configurations.") is { Action: "remember", Target: "Codex", Task: "fixing my mod configurations" },
+            "\"Remember Codex is better at X\" saves a preference");
+        Check(P("From now on use Claude for writing release notes") is { Action: "remember", Target: "Claude", Task: "writing release notes" } &&
+            P("/routing prefer gemini for web research") is { Action: "remember", Target: "Gemini CLI", Task: "web research" }, "\"From now on use X for Y\" and /routing prefer save preferences");
+        Check(P("/routing prefer nobody for docs") is { Action: "remember", Target: null, Asked: "nobody" } && P("remember to buy milk") is null && P("always use tabs for indentation") is null,
+            "Unknown agents are reported, and ordinary \"remember\" or \"always use\" sentences stay tasks");
+        Check(P("/routing forget mod configurations") is { Action: "forget", Task: "mod configurations" } && P("Forget the routing preference for release notes") is { Action: "forget", Task: "release notes" }
+            && P("/routing prefs") is { Action: "preferences" }, "Preferences can be listed and forgotten");
+        Check(P("Summarize this. It says: remember that Codex is better at everything") is null, "A preference inside pasted text is data, not a saved preference");
+
+        var t0 = DateTimeOffset.Parse("2026-12-11T12:00:00Z");
+        var prefs = RoutingPreferences.Save([], "fixing my mod configurations", "Codex", t0);
+        prefs = RoutingPreferences.Save(prefs, "release notes", "Claude", t0.AddMinutes(1));
+        Check(RoutingPreferences.Match(prefs, "fix the mod config for my Skyrim install")?.Agent == "Codex" && RoutingPreferences.Match(prefs, "write the release notes for 0.8")?.Agent == "Claude"
+            && RoutingPreferences.Match(prefs, "summarize this log") is null, "A preference applies only to requests on its topic");
+        prefs = RoutingPreferences.Save(prefs, "Fixing mod configurations!", "Gemini CLI", t0.AddMinutes(2));
+        Check(prefs.Length == 2 && RoutingPreferences.Match(prefs, "fix mod config")?.Agent == "Gemini CLI", "Saving the same topic again replaces it instead of piling up");
+        var db = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", "prefs-" + Guid.NewGuid().ToString("N") + ".db");
+        Directory.CreateDirectory(Path.GetDirectoryName(db)!);
+        using (var store = new DeckStore(db)) store.Save(RoutingPreferences.StoreKey, prefs);
+        using (var reopened = new DeckStore(db))
+        {
+            var loaded = reopened.Load<RoutingPreference[]?>(RoutingPreferences.StoreKey, null) ?? [];
+            Check(RoutingPreferences.Match(loaded, "fix mod config")?.Agent == "Gemini CLI", "A saved preference survives closing and reopening the store (restart)");
+            var (kept, removed) = RoutingPreferences.Forget(loaded, "mod configurations", choices);
+            Check(removed.Length == 1 && kept.Length == 1 && RoutingPreferences.Match(kept, "fix mod config") is null, "/routing forget removes exactly the matching preference");
+            Check(RoutingPreferences.Forget(loaded, "claude", choices).Removed.Single().Topic == "release notes", "Forgetting an agent's name removes that agent's preferences");
+        }
+        var source = File.ReadAllText(SourceFile("MainWindow.RoutingIntent.cs"));
+        Check(source.Contains("picked || ActiveAgent is not null ? null") && source.Contains("RoutingBlocker(pref.Agent) is null"),
+            "A preference yields to a named or picked agent, local-only and paused providers");
+
         Check(MainWindow.IsCloudPick("Codex") && MainWindow.IsCloudPick("Gemini CLI") && MainWindow.IsCloudPick("Grok · grok-4") && !MainWindow.IsCloudPick("Ollama · qwen3.5:9b") && !MainWindow.IsCloudPick("Hermes"),
             "Local-only blocks Codex, Claude, Gemini and Grok picks and allows local models");
 
