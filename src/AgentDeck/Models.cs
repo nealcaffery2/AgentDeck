@@ -1,7 +1,15 @@
 namespace AgentDeck;
 
-internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false)
+internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null)
 {
+    // Projects are folders: a top-level chat with a folder lists its sessions (chats with Parent set) under it.
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility AvatarVisibility => Agents is { Length: > 0 } ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility FolderVisibility => SidebarState.Folders.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility EmptyVisibility => SidebarState.Empty.Contains(Id) && !SidebarState.Collapsed.Contains(Id) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Thickness RowMargin => SidebarState.Sessions.Contains(Id) ? new(30, 0, 2, 0) : new(2, 0, 2, 0);
+    [System.Text.Json.Serialization.JsonIgnore] public string FolderGlyph => SidebarState.Collapsed.Contains(Id) ? "\uE8B7" : "\uE838";
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.FontWeight TitleWeight => SidebarState.Folders.Contains(Id) ? System.Windows.FontWeights.Medium : System.Windows.FontWeights.Normal;
+    [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : "Chats";
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
     [System.Text.Json.Serialization.JsonIgnore] public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";

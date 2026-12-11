@@ -63,6 +63,7 @@ public partial class MainWindow
             var found = await GitHubSync.Import(ct); foreach (var saved in found) SaveGitAccount(saved);
             Accounts(); status.Text = found.Length == 0 ? "No saved GitHub.com accounts found. Sign in or add a token." : $"Connected {found.Length} account(s). Select one to browse repositories.";
         });
+        Func<CancellationToken, Task> afterSignIn = _ => Task.CompletedTask; // set to AutoLink once the repository controls exist
         var signIn = Action("Sign in with browser", async ct =>
         {
             var start = new ProcessStartInfo(ToolPath.Find("gh") ?? throw new InvalidOperationException("Install GitHub CLI from cli.github.com, then retry, or add an access token below."))
@@ -73,13 +74,24 @@ public partial class MainWindow
             using var stop = ct.Register(() => { try { if (!cli.HasExited) cli.Kill(true); } catch (InvalidOperationException) { } });
             cli.StandardInput.Close();
             var output = cli.StandardOutput.ReadToEndAsync(ct);
-            status.Text = "Complete GitHub's sign-in in your browser. GitHub CLI may make this newly signed-in account active in its own settings.";
+            status.Text = "Starting GitHub sign-in…";
+            // Without a terminal gh never opens the browser: it prints a one-time code and the device URL, then waits. Show the code, copy it, open the page.
+            string? code = null;
             while (await cli.StandardError.ReadLineAsync(ct) is { } line)
-                if (line.Contains("code", StringComparison.OrdinalIgnoreCase) || line.Contains("https://github.com/login/device", StringComparison.Ordinal)) status.Text = TextSafety.Clean(line) + "\nComplete sign-in in your browser. This screen will refresh automatically.";
+            {
+                if (System.Text.RegularExpressions.Regex.Match(line, @"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b") is { Success: true } found) code = found.Value;
+                if (line.Contains("https://github.com/login/device", StringComparison.Ordinal) && code is not null)
+                {
+                    try { Clipboard.SetText(code); } catch (System.Runtime.InteropServices.ExternalException) { }
+                    Process.Start(new ProcessStartInfo("https://github.com/login/device") { UseShellExecute = true });
+                    status.Text = $"Your code: {code}  (copied)\nPaste it on the GitHub page that just opened and approve. This screen updates when you finish.";
+                }
+            }
             await cli.WaitForExitAsync(ct); await output;
             if (cli.ExitCode != 0) throw new InvalidOperationException("GitHub sign-in did not complete. Retry or add a token.");
             foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved);
-            Accounts(); status.Text = "GitHub sign-in saved. Choose an account and load its repositories.";
+            Accounts(); status.Text = "GitHub sign-in saved.";
+            await afterSignIn(ct);
         });
         var add = Action("Connect token", async ct =>
         {
@@ -172,5 +184,33 @@ public partial class MainWindow
                 var commit = await GitHubSync.Commit(link.Folder, selected, reviewed, message.Text, ct); reviewed = null; message.Clear(); await Inspect(ct); status.Text = "Saved commit " + commit + " locally. Push commits when ready to publish.";
             }));
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
+
+        // Like Codex and Claude Code: reuse the gh login already on this PC and connect the project's own checkout, so Sync works with no setup.
+        async Task AutoLink(CancellationToken ct)
+        {
+            if (project?.Root is not { } root || await GitHubSync.OriginRepo(root, ct) is not { } repoName) return;
+            var existing = GitLinks.FirstOrDefault(r => r.Folder.Equals(Path.GetFullPath(root), StringComparison.OrdinalIgnoreCase));
+            var owner = GitAccounts.FirstOrDefault(a => a.Login.Equals(existing?.Account, StringComparison.OrdinalIgnoreCase))
+                ?? GitAccounts.FirstOrDefault(a => repoName.StartsWith(a.Login + "/", StringComparison.OrdinalIgnoreCase)) ?? GitAccounts.FirstOrDefault();
+            if (owner is null) return;
+            var link = existing ?? new GitHubLink(Guid.NewGuid().ToString("N"), owner.Login, repoName, Path.GetFullPath(root));
+            if (existing is null) store.Save("github-repositories", GitLinks.Append(link).ToList());
+            Links(link.Id);
+            if (project.Repository != link.Id) LinkChatRepository(link);
+            await Inspect(ct);
+            status.Text = $"{repoName} is connected as {owner.Login}. Fetch, Pull and Push below work on {Path.GetFileName(root.TrimEnd('\\', '/'))}.";
+        }
+        afterSignIn = AutoLink;
+        _ = Work(async ct =>
+        {
+            if (GitAccounts.Count == 0 && ToolPath.Find("gh") is not null)
+            {
+                status.Text = "Looking for GitHub logins on this PC…";
+                try { foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
+                Accounts();
+            }
+            if (GitAccounts.Count == 0) { status.Text = "Sign in with browser to connect GitHub."; return; }
+            await AutoLink(ct);
+        });
     }
 }

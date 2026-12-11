@@ -121,6 +121,18 @@ internal static class GitHubSync
         if (!(await Git(link.Folder, ct, null, "ls-remote", "--get-url", link.Url)).Equals(link.Url, StringComparison.Ordinal)) throw new InvalidOperationException("A Git URL rewrite changes this connection. Remove the rewrite before syncing through AgentDeck.");
     }
     private static string Ref(GitHubLink link, string branch) => "refs/remotes/agentdeck/" + link.Id + "/" + branch;
+    // owner/repo of a folder's github.com origin, or null when it is not a GitHub checkout.
+    internal static async Task<string?> OriginRepo(string folder, CancellationToken ct)
+    {
+        if (!Directory.Exists(Path.Combine(folder, ".git")) && !File.Exists(Path.Combine(folder, ".git"))) return null;
+        try
+        {
+            var url = (await Git(folder, ct, null, "remote", "get-url", "origin")).Trim();
+            var match = Regex.Match(url, @"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase);
+            return match.Success ? match.Groups[1].Value : null;
+        }
+        catch (InvalidOperationException) { return null; }
+    }
     internal static async Task<GitSyncState> State(GitHubLink link, CancellationToken ct)
     {
         await Validate(link, ct);
