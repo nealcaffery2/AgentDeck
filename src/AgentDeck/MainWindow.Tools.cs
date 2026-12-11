@@ -69,17 +69,22 @@ public partial class MainWindow
         if (live.Values.Select(c => c.Session).Append(workspaceSession).FirstOrDefault(s => s is { Active: true } && s.Id == session) is not { } active) return Task.FromResult("Error: this task session has ended or is not authorized.");
         return active.CallAsync(name, args, active.Stop);
     }
-    private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
+    // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
+    private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct) =>
+        Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+    private async Task<string> WorkspaceToolCore(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         if (projects.FirstOrDefault(p => p.Id == session.ProjectId) is not { } owner || owner.Root != session.Root) throw new UnauthorizedAccessException("This chat's project folder changed. Restart the task before using workspace tools.");
         var previous = WorkspaceSession.Current.Value; WorkspaceSession.Current.Value = session;
         try
         {
+            if (session.Needs.Target == ToolTarget.RemoteComputer && name is "browser_sign_in" or "browser_ask_login") return "Error: saved logins only fill in this PC's own Browser tab, never on another computer.";
             if (session.Needs.Target == ToolTarget.RemoteComputer && name.StartsWith("browser_", StringComparison.Ordinal))
                 return await RemoteWorkspaceTool(name, args, session, ct);
             switch (name)
             {
                 case "communications": return await CommunicationTool(args, session, ct);
+                case "browser_ask_login": return await AskLoginAsync(args, session, ct);
                 case "files_list":
                 {
                     var root = session.Root ?? throw new InvalidOperationException("No project folder was selected.");

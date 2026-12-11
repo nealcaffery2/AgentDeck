@@ -131,7 +131,7 @@ internal static class BrowserProxy
         try
         {
             using var store = OpenStore();
-            secrets = [.. Vault.Load(store).Select(e => Vault.Unprotect(e.Secret)), .. Vault.LoadKeys(store).Select(k => Vault.Unprotect(k.Secret))];
+            secrets = [.. Vault.Secrets(store), .. Vault.LoadKeys(store).Select(k => Vault.Unprotect(k.Secret))];
         }
         catch (Exception) { return node; }
         if (secrets.Length == 0) return node;

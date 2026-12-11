@@ -198,6 +198,7 @@ internal static class WorkspaceUiChecks
         Directory.CreateDirectory(data);
         using var store = new DeckStore(Path.Combine(data, "test.db"));
         store.Save("settings", new Settings(CodexPaused: true, LocalPaused: true, SetupComplete: true, UpdateNotify: false));
+        store.Save("tour-done", true); // the first-run tour is modal and would stall the live checks
         var window = new MainWindow(store, data)
         {
             ShowActivated = false, ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual,
@@ -224,6 +225,65 @@ internal static class WorkspaceUiChecks
             Require(ReferenceEquals(await BrowserDriver.Open!(), second) && second.CoreWebView2.DocumentTitle == "Second page",
                 "Closing a live browser tab preserves its neighbor");
             await ExerciseDownloads();
+            await ExerciseSignIn();
+        }
+
+        // browser_sign_in on a real WebView2 page: username, password and 2FA code land in the right boxes; the reply never holds them.
+        async Task ExerciseSignIn()
+        {
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start(); var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+            using var server = new System.Net.HttpListener();
+            server.Prefixes.Add($"http://127.0.0.1:{port}/");
+            server.Start();
+            _ = Task.Run(async () =>
+            {
+                while (server.IsListening)
+                {
+                    System.Net.HttpListenerContext context;
+                    try { context = await server.GetContextAsync(); } catch { return; }
+                    var body = System.Text.Encoding.UTF8.GetBytes("<!doctype html><title>Sign in</title><form><input id=user type=email><input id=pw type=password>" +
+                        "<input id=otp autocomplete=one-time-code><input id=comment type=text></form>");
+                    context.Response.ContentType = "text/html";
+                    await context.Response.OutputStream.WriteAsync(body);
+                    context.Response.Close();
+                }
+            });
+            const string password = "Live-pass-445566", key = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+            List<VaultEntry> entries = [new("site", "127.0.0.1", "me@test.dev", Vault.Protect(password), Vault.Protect(key)), new("other", "bank.com", "x", Vault.Protect("Other-pass-1"))];
+            var audit = new List<VaultAudit>();
+            var web = await BrowserDriver.Open!();
+            await web.CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
+            await Task.Delay(1500);
+            async Task<string> Value(string id) => System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync($"document.getElementById('{id}').value")) ?? "";
+            var replies = new[]
+            {
+                await MainWindow.SignInAsync(web, "site", "username", null, entries, audit.Add),
+                await MainWindow.SignInAsync(web, "site", "password", null, entries, audit.Add),
+                await MainWindow.SignInAsync(web, "site", "code", null, entries, audit.Add),
+            };
+            var code = await Value("otp");
+            Require(await Value("user") == "me@test.dev" && await Value("pw") == password && code.Length == 6 && code.All(char.IsAsciiDigit) && replies.All(r => r.StartsWith("Filled")) &&
+                !string.Concat(replies).Contains(password) && !string.Concat(replies).Contains(code),
+                "browser_sign_in types the username, password and 2FA code into a live page and never returns them");
+            var wrongBox = await MainWindow.SignInAsync(web, "site", "password", "#comment", entries, audit.Add);
+            var otherSite = await MainWindow.SignInAsync(web, "other", "password", null, entries, audit.Add);
+            Require(wrongBox.Contains("only goes into a password box") && await Value("comment") == "" && otherSite.StartsWith("Error: Refused") && !otherSite.Contains("Other-pass-1"),
+                "browser_sign_in refuses a password in a plain text box and a login saved for another site");
+
+            // The secure form's result: saved to the vault for the page's site and typed in; the agent's reply holds no value.
+            await web.CoreWebView2.ExecuteScriptAsync("location.reload()");
+            await Task.Delay(1500);
+            Require(System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.SignInProbe)) == "password", "A live sign-in page is recognized, so the agent is told to sign in");
+            var told = await MainWindow.CompleteLoginAsync(web, "127.0.0.1", "login", new LoginForm("new@test.dev", "Typed-pass-9911", "", ""), store, audit.Add);
+            var saved = Vault.Load(store).SingleOrDefault(e => e.Site == "127.0.0.1");
+            Require(saved is { Label: "127-0-0-1", Username: "new@test.dev" } && Vault.Unprotect(saved.Secret) == "Typed-pass-9911" && await Value("user") == "new@test.dev" &&
+                await Value("pw") == "Typed-pass-9911" && told.Contains("Filled the username and password") && !told.Contains("Typed-pass-9911"),
+                "A login typed in the secure form is saved for that site, filled into the page, and never shown to the agent");
+            var codeTold = await MainWindow.CompleteLoginAsync(web, "127.0.0.1", "code", new LoginForm("", "", "", "246810"), store, audit.Add);
+            Require(await Value("otp") == "246810" && codeTold.StartsWith("Typed the code") && !codeTold.Contains("246810"), "A texted code typed in the secure form goes into the page, not to the agent");
+            Vault.Remove(store, "127-0-0-1");
+            server.Stop();
         }
 
         async Task ExerciseDownloads()

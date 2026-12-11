@@ -1,5 +1,12 @@
 # AgentDeck development handoff
 
+## December 11, 2026: vault sign-in for every model
+
+- Saved logins take an optional 2FA setup key; AgentDeck makes the codes (RFC 6238). `browser_sign_in` fills username, password or code into the Browser tab, only on the saved site, and only puts a password into a password box.
+- `browser_ask_login`: when a page needs a login with nothing saved, or a texted code, the agent opens AgentDeck's secure form (its own window, never chat). The login is saved to the vault for that page's site and typed in; the agent is told only that it is done and continues. `browser_open` and `browser_read` replies flag sign-in pages so weaker models call it.
+- Every workspace tool reply is scrubbed of saved passwords, 2FA keys and API keys. "My email" routes to a Gmail connector (Composio) and says so when none is on, instead of the agent's AgentMail inbox.
+- Known gaps: in the person's own Chrome, the first login saved mid-task fills from the next task (the vault proxy starts only when logins exist), and a `{{vault:...password}}` placeholder can still be typed into any field on the saved site (the proxy cannot see the field type). The Browser tab path enforces password boxes.
+
 ## December 11, 2026: OpenJarvis integration
 
 - Audited OpenJarvis at `5d8352a` (Apache-2.0) and ported four ideas into C#, no code copied: local OpenAI-compatible servers (LM Studio, Lemonade, llama-server; Settings, Local servers, off until listed), typed context errors, no cloud fallthrough, and a held-out gate for the learned routing policy with `/routing policy rollback`. Provenance in `THIRD_PARTY_NOTICES.md`.

@@ -429,7 +429,7 @@ public partial class MainWindow
                 web.CoreWebView2.Navigate(url.AbsoluteUri);
                 var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
                 web.CoreWebView2.NavigationCompleted -= Loaded;
-                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}";
+                return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}" + await SignInHint(web);
             }
             case "browser_download":
             {
@@ -444,9 +444,9 @@ public partial class MainWindow
                 var json = await web.CoreWebView2.ExecuteScriptAsync("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')");
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
-                return page.Length > max ? page[..max] + "\n[truncated]" : page;
+                return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
             }
-            case "browser_run_js":
+            case "browser_run_js" or "browser_sign_in":
             {
                 if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl)
                 {
@@ -455,6 +455,8 @@ public partial class MainWindow
                     scope.BrowserApproved = true;
                 }
                 var web = await AgentBrowser();
+                if (name == "browser_sign_in")
+                    return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
                 Log("Agent ran a script in the Browser");
                 return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
             }
@@ -463,6 +465,19 @@ public partial class MainWindow
     }
 
     private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
+
+    /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
+    internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)
+    {
+        if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
+        if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
+        var host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null;
+        string value;
+        try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
+        catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
+        var result = System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(selector, field, value, host!)));
+        return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
+    }
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
     internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)

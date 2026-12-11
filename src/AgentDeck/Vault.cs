@@ -1,11 +1,12 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AgentDeck;
 
-/// <summary>A saved login. The password is encrypted for this Windows user (DPAPI); the model only ever sees Label, Site and Username.</summary>
-internal sealed record VaultEntry(string Label, string Site, string Username, string Secret);
+/// <summary>A saved login. The password and the optional 2FA setup key are encrypted for this Windows user (DPAPI); the model only ever sees Label, Site and Username.</summary>
+internal sealed record VaultEntry(string Label, string Site, string Username, string Secret, string? Totp = null);
 
 /// <summary>A named API key (OPENAI_API_KEY style). Encrypted for this Windows user like passwords.</summary>
 internal sealed record ApiKey(string Name, string Secret);
@@ -13,14 +14,14 @@ internal sealed record ApiKey(string Name, string Secret);
 internal sealed record VaultAudit(DateTimeOffset At, string Label, string Host, string Field, bool Allowed, string? Reason = null);
 
 /// <summary>
-/// Login vault for browser agents. Agents write a placeholder such as {{vault:github.password}} where a password goes;
-/// the browser proxy swaps in the real value only when the page in Chrome belongs to the entry's site, and scrubs it from replies.
+/// Login vault for browser agents. In Chrome, agents write a placeholder such as {{vault:github.password}} and the browser proxy swaps in the real value;
+/// in AgentDeck's Browser tab they call browser_sign_in. Either way the value is filled only when the page belongs to the entry's site, and scrubbed from replies.
 /// </summary>
 internal static partial class Vault
 {
     static readonly byte[] Salt = "AgentDeck.Vault.v1"u8.ToArray();
 
-    [GeneratedRegex(@"\{\{vault:([A-Za-z0-9 _-]{1,40})\.(username|password)\}\}")]
+    [GeneratedRegex(@"\{\{vault:([A-Za-z0-9 _-]{1,40})\.(username|password|code)\}\}")]
     private static partial Regex Placeholder();
 
     public static string Protect(string secret) =>
@@ -31,15 +32,17 @@ internal static partial class Vault
 
     public static List<VaultEntry> Load(DeckStore store) => store.Load("vault", new List<VaultEntry>());
 
-    public static void Add(DeckStore store, string label, string site, string username, string password)
+    public static void Add(DeckStore store, string label, string site, string username, string password, string? totp = null)
     {
         label = label.Trim();
         site = NormalizeSite(site);
         if (!Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) throw new InvalidOperationException("Use letters, numbers, spaces, dashes or underscores in the label.");
         if (site.Length == 0) throw new InvalidOperationException("Enter the site, for example github.com.");
         if (password.Length == 0) throw new InvalidOperationException("Enter a password.");
+        totp = string.IsNullOrWhiteSpace(totp) ? null : totp.Trim();
+        if (totp is not null) Totp(totp, DateTimeOffset.UtcNow); // throws on a key that cannot make codes
         var entries = Load(store).Where(e => !e.Label.Equals(label, StringComparison.OrdinalIgnoreCase)).ToList();
-        entries.Add(new VaultEntry(label, site, username.Trim(), Protect(password)));
+        entries.Add(new VaultEntry(label, site, username.Trim(), Protect(password), totp is null ? null : Protect(totp)));
         store.Save("vault", entries);
     }
 
@@ -75,9 +78,123 @@ internal static partial class Vault
                 audit(new(DateTimeOffset.Now, label, pageHost ?? "unknown", field, false, "page does not match site"));
                 throw new InvalidOperationException($"Refused: the page in Chrome ({pageHost ?? "unknown"}) is not {entry.Site}, so '{label}' was not filled.");
             }
+            if (field == "code" && entry.Totp is null)
+            {
+                audit(new(DateTimeOffset.Now, label, pageHost, field, false, "no 2FA key saved"));
+                throw new InvalidOperationException($"'{label}' has no 2FA key saved. Ask the person for the code, or to add the key in Settings, Saved logins.");
+            }
             audit(new(DateTimeOffset.Now, label, pageHost, field, true));
-            return field == "username" ? entry.Username : Unprotect(entry.Secret);
+            return field switch { "username" => entry.Username, "password" => Unprotect(entry.Secret), _ => Totp(Unprotect(entry.Totp!), DateTimeOffset.UtcNow) };
         });
+
+    /// <summary>RFC 6238 code from a base32 setup key or an otpauth:// link (SHA1, SHA256 or SHA512; 6 to 8 digits; any period).</summary>
+    public static string Totp(string key, DateTimeOffset now)
+    {
+        var (secret, digits, period, algorithm) = (key.Trim(), 6, 30, "SHA1");
+        if (secret.StartsWith("otpauth://", StringComparison.OrdinalIgnoreCase) && Uri.TryCreate(secret, UriKind.Absolute, out var link))
+        {
+            var query = System.Web.HttpUtility.ParseQueryString(link.Query);
+            secret = query["secret"] ?? "";
+            digits = int.TryParse(query["digits"], out var d) ? d : 6;
+            period = int.TryParse(query["period"], out var p) ? p : 30;
+            algorithm = (query["algorithm"] ?? "SHA1").ToUpperInvariant();
+        }
+        var bytes = Base32(secret);
+        if (bytes.Length < 10 || digits is < 6 or > 8 || period is < 1 or > 300) throw new InvalidOperationException("That is not a 2FA setup key. Paste the key or otpauth:// link the site shows under \"can't scan the QR code\".");
+        Span<byte> counter = stackalloc byte[8];
+        BinaryPrimitives.WriteInt64BigEndian(counter, now.ToUnixTimeSeconds() / period);
+        var hash = algorithm switch
+        {
+            "SHA1" => HMACSHA1.HashData(bytes, counter),
+            "SHA256" => HMACSHA256.HashData(bytes, counter),
+            "SHA512" => HMACSHA512.HashData(bytes, counter),
+            _ => throw new InvalidOperationException($"2FA algorithm {algorithm} is not supported.")
+        };
+        var code = (BinaryPrimitives.ReadInt32BigEndian(hash.AsSpan(hash[^1] & 0x0F)) & 0x7FFFFFFF) % (int)Math.Pow(10, digits);
+        return code.ToString().PadLeft(digits, '0');
+    }
+
+    static byte[] Base32(string text)
+    {
+        var output = new List<byte>();
+        int buffer = 0, bits = 0;
+        foreach (var c in text.ToUpperInvariant())
+        {
+            if (c is ' ' or '-' or '=') continue;
+            var value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".IndexOf(c);
+            if (value < 0) return [];
+            buffer = (buffer << 5 | value) & 0xFFFF;
+            bits += 5;
+            if (bits >= 8) { bits -= 8; output.Add((byte)(buffer >> bits)); }
+        }
+        return [.. output];
+    }
+
+    /// <summary>Every saved secret in plain text (passwords, 2FA keys, API keys), for scrubbing text a model will read.</summary>
+    public static List<string> Secrets(DeckStore store)
+    {
+        var found = new List<string>(KeyValues());
+        foreach (var entry in Load(store))
+            try
+            {
+                found.Add(Unprotect(entry.Secret));
+                if (entry.Totp is null) continue;
+                var key = Unprotect(entry.Totp);
+                found.Add(key);
+                if (Uri.TryCreate(key, UriKind.Absolute, out var link) && System.Web.HttpUtility.ParseQueryString(link.Query)["secret"] is { } inner) found.Add(inner);
+            }
+            catch (CryptographicException) { } // saved under another Windows user
+        return found;
+    }
+
+    /// <summary>
+    /// Page script that types one saved value into one field of AgentDeck's Browser tab. It re-checks the host inside the page, so a navigation
+    /// between the check and the fill types nothing, and a password only ever goes into a password box (never a comment or search field).
+    /// </summary>
+    public static string FillScript(string? selector, string field, string value, string host)
+    {
+        static string Js(string s) => System.Text.Json.JsonSerializer.Serialize(s);
+        return $$"""
+            (() => {
+              if (location.hostname !== {{Js(host)}}) return 'the page changed before the fill, nothing was typed';
+              const field = {{Js(field)}};
+              const pick = {
+                password: 'input[type=password]',
+                code: 'input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i], input[name*="code" i], input[id*="code" i], input[inputmode=numeric]',
+                username: 'input[autocomplete="username"], input[type=email], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[type=text]'
+              }[field];
+              const el = [...document.querySelectorAll({{Js(selector ?? "")}} || pick)].find(e => e.getClientRects().length > 0 && !e.disabled && !e.readOnly);
+              if (!el) return 'no matching ' + field + ' field is visible on the page';
+              if (!(el instanceof HTMLInputElement)) return 'that selector is not an input box';
+              if (field === 'password' && el.type !== 'password') return 'a password only goes into a password box';
+              el.focus();
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, {{Js(value)}});
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return 'ok';
+            })()
+            """;
+    }
+
+    /// <summary>A vault label for a site the person signs in to from the secure form: portal.acme.com becomes portal-acme-com.</summary>
+    public static string LabelFor(string host, IReadOnlyList<VaultEntry> entries)
+    {
+        var label = NormalizeSite(host).Replace('.', '-');
+        label = label[..Math.Min(36, label.Length)];
+        var unique = label;
+        for (var i = 2; entries.Any(e => e.Label.Equals(unique, StringComparison.OrdinalIgnoreCase)); i++) unique = label + "-" + i;
+        return unique;
+    }
+
+    /// <summary>Page script: "password" when a sign-in box is visible, "code" for a one-time-code box, else "".</summary>
+    public const string SignInProbe = """
+        (() => {
+          const shown = s => [...document.querySelectorAll(s)].some(e => e.getClientRects().length > 0 && !e.disabled);
+          if (shown('input[type=password]')) return 'password';
+          if (shown('input[autocomplete="one-time-code"], input[name*="otp" i], input[id*="otp" i]')) return 'code';
+          return '';
+        })()
+        """;
 
     /// <summary>Removes every saved password from text on its way back to a model.</summary>
     public static string Scrub(string text, IReadOnlyList<string> secrets)
@@ -87,11 +204,16 @@ internal static partial class Vault
         return text;
     }
 
-    /// <summary>What the model is told: labels, sites and usernames only, plus how to ask for a fill.</summary>
-    public static string Prompt(IReadOnlyList<VaultEntry> entries) => entries.Count == 0 ? "" :
-        "\n\nSaved logins (never ask the user for these passwords, and never type a password yourself). To sign in, type the placeholder text exactly; " +
-        "AgentDeck fills the real value only on the matching site:\n" +
-        string.Join("\n", entries.Select(e => $"- {e.Label} ({e.Site}): {{{{vault:{e.Label}.username}}}} and {{{{vault:{e.Label}.password}}}}"));
+    /// <summary>What the model is told for any browser task: how to sign in, and the saved labels, sites and usernames (never a password or key).</summary>
+    public static string Prompt(IReadOnlyList<VaultEntry> entries) =>
+        "\n\nSigning in: never ask the person for a password or code in chat, and never type one yourself. If a page needs a login with nothing saved for its site, " +
+        "or a code the site texted or emailed, call browser_ask_login: AgentDeck asks the person in a secure form, saves the login and types it in, and you continue the task. " +
+        "For a saved login, call browser_sign_in (label, and field username, password or code) in AgentDeck's Browser tab; in Chrome, type the placeholder text exactly. " +
+        "AgentDeck fills real values only on the matching site. If a site needs something no form can carry (a captcha, a passkey, a new-device approval), " +
+        "ask the person to finish that step in the browser and continue when they say they are done." +
+        (entries.Count == 0 ? "" : "\nSaved logins:\n") +
+        string.Join("\n", entries.Select(e => $"- {e.Label} ({e.Site}): {{{{vault:{e.Label}.username}}}} and {{{{vault:{e.Label}.password}}}}" +
+            (e.Totp is null ? "" : $", 2FA code {{{{vault:{e.Label}.code}}}}")));
 
     // ---- API keys: add one, or import a whole .env file at once ----
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Loaded = new(StringComparer.OrdinalIgnoreCase);
