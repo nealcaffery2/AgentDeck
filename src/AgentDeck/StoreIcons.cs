@@ -42,7 +42,11 @@ internal static partial class StoreIcons
     internal static IEnumerable<string> Sources(StoreItem item)
     {
         if (item.Icon is { } own) yield return own;
-        if (BrandSlug(item.Name + " " + item.Id.Split('/', ':')[^1]) is { } slug) yield return "https://cdn.simpleicons.org/" + slug;
+        if (BrandSlug(item.Name + " " + item.Id.Split('/', ':')[^1]) is { } slug)
+        {
+            yield return "https://cdn.simpleicons.org/" + slug;
+            yield return $"https://cdn.jsdelivr.net/npm/simple-icons@9/icons/{slug}.svg"; // brands later releases dropped (Slack, OpenAI) are still here, in black
+        }
         if (Uri.TryCreate(item.McpUrl, UriKind.Absolute, out var mcp)) yield return $"https://www.google.com/s2/favicons?domain={string.Join('.', mcp.Host.Split('.')[^2..])}&sz=64";
         if (item.Kind == "skill" && Regex.IsMatch(item.Publisher, "^[A-Za-z0-9-]{1,39}$")) yield return $"https://github.com/{item.Publisher}.png?size=80";
     }

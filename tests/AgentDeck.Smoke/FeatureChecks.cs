@@ -269,6 +269,7 @@ internal static class FeatureChecks
                 var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
                 using var file = File.Create(gridPath); png.Save(file);
             }
+            await StoreWindow(folder);
             Console.WriteLine($"LIVE: {shown} of {all.Length} store logos loaded; no logo: " + string.Join(", ", all.Zip(await Task.WhenAll(all.Select(StoreIcons.LoadAsync))).Where(z => z.Second is null).Select(z => z.First.Name)));
         }
 
@@ -280,6 +281,50 @@ internal static class FeatureChecks
         Check(video.NoExecutor is null && video.Connector, "Once Runway is connected from the Store, video requests route to an agent that can use it");
         var mesh = N("which model should handle downloading the installer?");
         Check(mesh.Mesh && WorkspaceSession.Names(mesh, null).Contains("mesh_find_best_agent"), "Routing questions get the read-only mesh tools");
+    }
+
+    // Opens the real Store window against the live catalogs: types a search, clicks each tab, saves pictures when AGENTDECK_STORE_SHOTS is a folder.
+    private static async Task StoreWindow(string folder)
+    {
+        using var store = new DeckStore(Path.Combine(folder, "store-ui.db"));
+        store.Save("settings", new Settings(SetupComplete: true, CodexPaused: true, ClaudePaused: true, AutoSkills: false));
+        var window = new MainWindow(store, folder);
+        typeof(MainWindow).GetMethod("ShowStore", Flags)!.Invoke(window, [window, new RoutedEventArgs()]);
+        var dialog = Application.Current.Windows.OfType<Window>().Single(w => w.Title == "Store");
+        dialog.UpdateLayout();
+        var all = Children(dialog).ToArray();
+        var status = all.OfType<TextBlock>().First(t => t.TextWrapping == TextWrapping.Wrap && t.FontSize == 12);
+        var search = all.OfType<TextBox>().Single();
+        var list = (StackPanel)all.OfType<ScrollViewer>().First(v => v.Content is StackPanel).Content;
+        async Task<bool> Until(Func<bool> done) { for (var i = 0; i < 150 && !done(); i++) await Task.Delay(200); return done(); }
+        async Task Shot(string name)
+        {
+            await Task.Delay(2500); // logos load after the list
+            if (Environment.GetEnvironmentVariable("AGENTDECK_STORE_SHOTS") is not { } dir) return;
+            dialog.UpdateLayout();
+            var bmp = new RenderTargetBitmap((int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32); bmp.Render((Visual)dialog.Content);
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(bmp));
+            using var file = File.Create(Path.Combine(dir, name + ".png")); png.Save(file);
+        }
+        Check(await Until(() => list.Children.Count >= 40 && status.Text.StartsWith("Skills are")), "LIVE: the Store opens with the top skills and an explainer");
+        await Shot("1-skills");
+        search.Text = "slack";
+        Check(await Until(() => status.Text.Contains("match \"slack\"") && list.Children.Count > 0), "LIVE: typing in the Store search finds skills without pressing Enter");
+        await Shot("2-search-slack");
+        Button Tab(string label) => Children(dialog).OfType<Button>().First(b => b.Content as string == label);
+        search.Text = "";
+        Tab("Connectors").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Check(await Until(() => status.Text.StartsWith("Connectors are") && list.Children.Count >= 40), "LIVE: the Connectors tab loads the top connectors");
+        await Shot("3-connectors");
+        search.Text = "video";
+        Check(await Until(() => status.Text.Contains("match \"video\"") && list.Children.Count > 0), "LIVE: connector search finds video tools");
+        await Shot("4-connectors-video");
+        Tab("Packs").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Check(await Until(() => list.Children.Count == StoreCatalog.Packs.Length), "LIVE: the Packs tab lists every pack");
+        await Shot("5-packs");
+        Tab("Skills").RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Check(await Until(() => status.Text.Contains("match \"video\"") || status.Text.StartsWith("Skills are")), "LIVE: going back to Skills loads again");
+        dialog.Close(); window.Close();
     }
 
     private static void SecondBrain(string folder)

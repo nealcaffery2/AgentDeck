@@ -39,9 +39,11 @@ public partial class MainWindow
         var category = new ComboBox { MinWidth = 140, Margin = new Thickness(8, 0, 0, 0), VerticalContentAlignment = VerticalAlignment.Center,
             ItemsSource = new[] { "All", "creative", "productivity", "development", "research", "automation", "communication", "integrations", "finance", "operations", "knowledge", "agents", "security", "lifestyle" }, SelectedIndex = 0 };
         System.Windows.Automation.AutomationProperties.SetName(category, "Category");
+        var hint = new TextBlock { Text = "Search, e.g. slack, video, seo, transcribe", Foreground = B("Muted"), FontSize = 14, IsHitTestVisible = false, Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        search.TextChanged += (_, _) => hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var filters = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Children = { period, category } };
-        DockPanel.SetDock(right, Dock.Right); filters.Children.Add(right); filters.Children.Add(search);
+        DockPanel.SetDock(right, Dock.Right); filters.Children.Add(right); filters.Children.Add(new Grid { Children = { search, hint } });
 
         var create = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         var status = new TextBlock { Foreground = B("Muted"), FontSize = 12, Margin = new Thickness(2, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
@@ -83,7 +85,9 @@ public partial class MainWindow
             var install = new Button { Content = Installed(item) ? "Installed" : item.Kind == "skill" ? "Install" : "Connect", IsEnabled = !Installed(item), Padding = new Thickness(14, 5, 14, 5),
                 VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 0, 0, 0), BorderBrush = B("Mint"), Foreground = B("Mint"), Background = Brushes.Transparent };
             System.Windows.Automation.AutomationProperties.SetName(install, $"Install {item.Name}");
-            var note = new TextBlock { FontSize = 11.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+            var note = new TextBlock { FontSize = 11.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Visibility = Visibility.Collapsed };
+            // ponytail: the descriptor keeps each note alive for the session; fine for a store window, swap for a binding if cards ever number in the thousands.
+            System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(note, (_, _) => note.Visibility = note.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible);
             install.Click += async (_, _) =>
             {
                 install.IsEnabled = false;
@@ -121,12 +125,29 @@ public partial class MainWindow
             text.Children.Add(new TextBlock { Text = item.Name, FontSize = 15, FontWeight = FontWeights.SemiBold });
             var meta = string.Join("  ·  ", new[] { item.Publisher, Count(item.Count, item.Kind == "skill" ? "downloads" : "uses") }.Where(s => s.Length > 0));
             text.Children.Add(new TextBlock { Text = meta, FontSize = 11.5, Foreground = B("Muted"), Margin = new Thickness(0, 1, 0, 0) });
-            if (item.Summary.Length > 0) text.Children.Add(new TextBlock { Text = item.Summary, FontSize = 12.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+            text.Children.Add(new TextBlock { Text = item.Summary.Length > 0 ? item.Summary : Explain(item), MaxHeight = 54, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = item.Details ?? item.Summary, FontSize = 12.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
             var chips = new WrapPanel();
             if (item.Official) chips.Children.Add(Chip("Official", true));
             foreach (var t in item.Tags) chips.Children.Add(Chip(t, StoreCatalog.MediaTags.Contains(t)));
             if (item.Kind == "skill" && item.Category != "other") chips.Children.Add(Chip(item.Category));
             text.Children.Add(chips);
+            // More: the full description and a link to the item's page.
+            var more = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0) };
+            if ((item.Details ?? (item.Summary.Length > 160 ? item.Summary : null)) is { } details) more.Children.Add(new TextBlock { Text = details, FontSize = 12.5, Foreground = B("Muted"), TextWrapping = TextWrapping.Wrap });
+            if (item.McpUrl is { } address) more.Children.Add(new TextBlock { Text = "MCP address: " + address, FontSize = 11.5, Foreground = B("Muted"), Margin = new Thickness(0, 4, 0, 0) });
+            if (Uri.TryCreate(item.Page, UriKind.Absolute, out var page) && page.Scheme == "https")
+            {
+                var open = new Button { Content = "Open its page", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 3, 8, 3), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0), FontSize = 12 };
+                open.Click += (_, _) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(page.ToString()) { UseShellExecute = true });
+                more.Children.Add(open);
+            }
+            if (more.Children.Count > 0)
+            {
+                var toggle = new Button { Content = "More", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 0, Margin = new Thickness(0, 4, 0, 0), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+                toggle.Click += (_, _) => { var shown = more.Visibility == Visibility.Visible; more.Visibility = shown ? Visibility.Collapsed : Visibility.Visible; toggle.Content = shown ? "More" : "Less"; };
+                chips.Children.Add(toggle);
+                text.Children.Add(more);
+            }
             text.Children.Add(note);
             card.Children.Add(text);
             return Card(card);
@@ -164,7 +185,7 @@ public partial class MainWindow
         async Task Load()
         {
             Stop();
-            using var cts = running = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var cts = running = new CancellationTokenSource(TimeSpan.FromSeconds(40)); // not disposed: a later search may still cancel it
             var mine = ++loads;
             if (tab == "packs") { Packs(); return; }
             list.Children.Clear();
@@ -175,9 +196,10 @@ public partial class MainWindow
                     ? await StoreCatalog.SkillsAsync(period.SelectedItem as string ?? "All time", category.SelectedItem as string ?? "All", search.Text, cts.Token)
                     : await StoreCatalog.ConnectorsAsync(period.SelectedItem as string ?? "Most used", search.Text, cts.Token);
                 if (mine != loads) return;
-                status.Text = items.Length == 0 ? "Nothing matched." : tab == "skills"
-                    ? $"{items.Length} skills from ClawHub. Music, video, 3D, image editing and transcription always get a spot."
-                    : $"{items.Length} connectors. Official creative servers first, then the most used on Smithery.";
+                var q = search.Text.Trim();
+                status.Text = items.Length == 0 ? $"Nothing matched \"{q}\". Try a shorter word, like video or slack." : q.Length >= 2 ? $"{items.Length} {tab} match \"{q}\"." : tab == "skills"
+                    ? $"Skills are written instructions your agents follow for a kind of job. Top {items.Length} from ClawHub; music, video, 3D, image editing and transcription always get a spot."
+                    : $"Connectors are hosted apps that give your agents new tools; Connect signs you in in your browser. Official creative servers first, then the {items.Length - StoreCatalog.Create.Length} most used on Smithery.";
                 foreach (var item in items) list.Children.Add(Row(item));
             }
             catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
@@ -193,7 +215,7 @@ public partial class MainWindow
             period.SelectedIndex = 0;
             period.Visibility = tab == "packs" ? Visibility.Collapsed : Visibility.Visible;
             category.Visibility = tab == "skills" ? Visibility.Visible : Visibility.Collapsed;
-            create.Visibility = search.Visibility = tab == "packs" ? Visibility.Collapsed : Visibility.Visible;
+            create.Visibility = ((UIElement)search.Parent).Visibility = tab == "packs" ? Visibility.Collapsed : Visibility.Visible;
             foreach (var (name, button) in tabButtons)
             {
                 button.Foreground = name == tab ? B("Text") : B("Muted");
@@ -218,7 +240,11 @@ public partial class MainWindow
             tile.Click += (_, _) => { search.Text = word; _ = Load(); };
             create.Children.Add(tile);
         }
-        search.KeyDown += (_, k) => { if (k.Key == Key.Enter) _ = Load(); };
+        // Search as you type: wait for a short pause so each keystroke does not hit the catalogs.
+        var typing = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        typing.Tick += (_, _) => { typing.Stop(); _ = Load(); };
+        search.TextChanged += (_, _) => { typing.Stop(); if (search.Text.Trim().Length is 0 or >= 2) typing.Start(); };
+        search.KeyDown += (_, k) => { if (k.Key == Key.Enter) { typing.Stop(); _ = Load(); } };
         period.SelectionChanged += (_, _) => { if (period.SelectedIndex >= 0 && period.IsLoaded) _ = Load(); };
         category.SelectionChanged += (_, _) => { if (category.IsLoaded) _ = Load(); };
         dialog.Closed += (_, _) => Stop();
@@ -227,6 +253,13 @@ public partial class MainWindow
     }
 
     /// <summary>Adds a Store connector as a custom MCP server; returns its id. An existing one with the same name is reused.</summary>
+    /// <summary>One plain line on what adding this does, so people know what they are installing.</summary>
+    internal static string Explain(StoreItem item) => item.Kind == "skill"
+        ? "Skill: written instructions (and sometimes scripts) your agents follow for this kind of job. Works in Codex, Claude and Hermes chats once installed."
+        : item.McpUrl is not null || item.Id.StartsWith("smithery:")
+            ? "Connector: a hosted MCP server that gives your agents new tools. Connect signs you in in your browser; nothing runs on this PC."
+            : "Connector: gives your agents new tools.";
+
     internal string AddStoreConnector(StoreItem item, string url)
     {
         var id = StoreCatalog.ConnectorId(item);

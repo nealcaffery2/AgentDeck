@@ -8,7 +8,7 @@ namespace AgentDeck;
 
 /// <summary>One thing in the Store. Count is lifetime downloads (skills) or monthly uses (connectors); 0 when the source has none.</summary>
 internal sealed record StoreItem(string Kind, string Id, string Name, string Publisher, string Summary, long Count, string Category, string[] Tags,
-    string? Icon = null, string? McpUrl = null, bool Official = false, DateTimeOffset Created = default);
+    string? Icon = null, string? McpUrl = null, bool Official = false, DateTimeOffset Created = default, string? Page = null, string? Details = null);
 
 /// <summary>An industry or job kit: skills found by search, connectors from the Store, and the role an agent built from it starts with.</summary>
 internal sealed record StorePack(string Name, string Industry, string Blurb, string[] SkillSearches, string[] Connectors, string Role);
@@ -24,12 +24,12 @@ internal static partial class StoreCatalog
     // Verified in the official MCP registry (registry.modelcontextprotocol.io), 2026-12-11. All sign in in the browser.
     internal static readonly StoreItem[] Create =
     [
-        new("connector", "runway", "Runway", "Runway (official)", "Generate and edit video, images, audio and 3D.", 0, "creative", ["Video", "3D", "Image editing"], null, "https://mcp.runwayml.com/mcp", true),
+        new("connector", "runway", "Runway", "Runway (official)", "Generate and edit video, images, audio and 3D.", 0, "creative", ["Video", "3D", "Image editing"], null, "https://mcp.runwayml.com/mcp", true, Page: "https://runwayml.com"),
         new("connector", "fal", "fal.ai", "fal (official)", "Images, video, audio and 3D from hundreds of models, with editing and upscaling.", 0, "creative", ["Video", "3D", "Image editing", "Music"],
-            "https://avatars.githubusercontent.com/u/74778219?s=400&v=4", "https://mcp.fal.ai/mcp-relay", true),
-        new("connector", "elevenlabs", "ElevenLabs", "ElevenLabs (official)", "Speech, music, sound effects and voice agents.", 0, "creative", ["Music", "Voice", "Transcription"], null, "https://api.us.elevenlabs.io/v1/mcp", true),
-        new("connector", "assemblyai", "AssemblyAI", "AssemblyAI (official)", "Transcribe, summarize and analyze audio and video.", 0, "creative", ["Transcription"], null, "https://mcp.assemblyai.com/mcp", true),
-        new("connector", "photoroom", "Photoroom", "usefulapi (third party)", "Remove backgrounds and edit product photos.", 0, "creative", ["Image editing"], null, "https://photoroom.usefulapi.io/mcp"),
+            "https://avatars.githubusercontent.com/u/74778219?s=400&v=4", "https://mcp.fal.ai/mcp-relay", true, Page: "https://fal.ai/mcp"),
+        new("connector", "elevenlabs", "ElevenLabs", "ElevenLabs (official)", "Speech, music, sound effects and voice agents.", 0, "creative", ["Music", "Voice", "Transcription"], null, "https://api.us.elevenlabs.io/v1/mcp", true, Page: "https://elevenlabs.io/mcp"),
+        new("connector", "assemblyai", "AssemblyAI", "AssemblyAI (official)", "Transcribe, summarize and analyze audio and video.", 0, "creative", ["Transcription"], null, "https://mcp.assemblyai.com/mcp", true, Page: "https://www.assemblyai.com/docs/mcp-server"),
+        new("connector", "photoroom", "Photoroom", "usefulapi (third party)", "Remove backgrounds and edit product photos.", 0, "creative", ["Image editing"], null, "https://photoroom.usefulapi.io/mcp", Page: "https://usefulapi.io/photoroom/"),
     ];
 
     internal static readonly StorePack[] Packs =
@@ -96,7 +96,9 @@ internal static partial class StoreCatalog
         var downloads = stats.ValueKind == JsonValueKind.Object ? stats.Get("downloads").Long() : s.Get("downloads").Long();
         var category = s.Get("categories").Items().Select(c => c.GetString()).FirstOrDefault(c => c is not null) ?? "other";
         var created = s.Get("createdAt").Long() is > 0 and var ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : default;
-        return new("skill", owner + "/" + slug, name, owner, summary, downloads, category!, TagsFor(name + " " + slug + " " + summary), Created: created);
+        var details = s.Str("description") is { Length: > 0 } d && d != summary ? d : null;
+        return new("skill", owner + "/" + slug, name, owner, summary, downloads, category!, TagsFor(name + " " + slug + " " + summary), Created: created,
+            Page: $"https://clawhub.ai/{owner}/skills/{slug}", Details: details);
     }
 
     /// <summary>The top skills for a period and category, with the best music, video, 3D, image editing and transcription skills always in the list.</summary>
@@ -120,10 +122,13 @@ internal static partial class StoreCatalog
     }
 
     /// <summary>The most-used connectors (Smithery), with the official creative servers pinned first.</summary>
-    internal static async Task<StoreItem[]> ConnectorsAsync(string period, string query, CancellationToken ct, int count = 50)
+    private static (DateTime At, StoreItem[] Rows)? smithery;
+
+    private static async Task<StoreItem[]> SmitheryTop(CancellationToken ct)
     {
+        if (smithery is { } cached && DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(15)) return cached.Rows;
         var rows = new List<StoreItem>();
-        for (var page = 1; page <= 3 && rows.Count < 300; page++)
+        for (var page = 1; page <= 3; page++)
             rows.AddRange((await Get($"https://registry.smithery.ai/servers?pageSize=100&page={page}", ct)).Get("servers").Items()
                 .Where(s => s.Get("remote").ValueKind == JsonValueKind.True)
                 .Select(s =>
@@ -132,12 +137,46 @@ internal static partial class StoreCatalog
                     var about = s.Str("description") ?? "";
                     return new StoreItem("connector", "smithery:" + s.Str("qualifiedName"), name, s.Get("verified").ValueKind == JsonValueKind.True ? "Verified on Smithery" : "Smithery",
                         about.Length > 220 ? about[..220] + "…" : about, s.Get("useCount").Long(), "connector", TagsFor(name + " " + about), s.Str("iconUrl"),
-                        Created: DateTimeOffset.TryParse(s.Str("createdAt"), out var at) ? at : default);
+                        Created: DateTimeOffset.TryParse(s.Str("createdAt"), out var at) ? at : default,
+                        Page: "https://smithery.ai/server/" + s.Str("qualifiedName"), Details: about.Length > 220 ? about : null);
                 }));
-        IEnumerable<StoreItem> list = rows.DistinctBy(r => r.Id);
-        if (query.Trim().Length >= 2) list = list.Concat(Create).Where(r => (r.Name + " " + r.Summary).Contains(query.Trim(), StringComparison.OrdinalIgnoreCase));
+        var result = rows.DistinctBy(r => r.Id).ToArray();
+        smithery = (DateTime.UtcNow, result);
+        return result;
+    }
+
+    /// <summary>Hosted servers from the official MCP registry whose name matches; only ones with an https address AgentDeck can connect to.</summary>
+    private static async Task<StoreItem[]> RegistrySearch(string query, CancellationToken ct) =>
+        (await Get($"https://registry.modelcontextprotocol.io/v0.1/servers?search={Uri.EscapeDataString(query)}&limit=40&version=latest", ct)).Get("servers").Items()
+            .Select(e => e.Get("server"))
+            .Select(s => (Server: s, Url: s.Get("remotes").Items().Where(r => r.Str("type") == "streamable-http" && r.Get("headers").ValueKind != JsonValueKind.Array)
+                .Select(r => r.Str("url")).FirstOrDefault(u => u?.StartsWith("https://") == true && !u.Contains('{'))))
+            .Where(x => x.Url is not null)
+            .Select(x =>
+            {
+                var s = x.Server;
+                var name = s.Str("title") ?? s.Str("name")!.Split('/')[^1];
+                var about = s.Str("description") ?? "";
+                return new StoreItem("connector", "registry:" + s.Str("name"), name, "MCP registry · " + s.Str("name")!.Split('/')[0], about, 0, "connector", TagsFor(name + " " + about),
+                    s.Get("icons").Items().Select(i => i.Str("src")).FirstOrDefault(u => u?.StartsWith("https://") == true), x.Url, Page: s.Str("websiteUrl"));
+            }).ToArray();
+
+    /// <summary>The most-used connectors (Smithery), with the official creative servers pinned first. A search also looks in the official MCP registry.</summary>
+    internal static async Task<StoreItem[]> ConnectorsAsync(string period, string query, CancellationToken ct, int count = 50)
+    {
+        var q = query.Trim();
+        IEnumerable<StoreItem> list = await SmitheryTop(ct);
+        if (q.Length >= 2)
+        {
+            bool Hit(StoreItem r) => (r.Name + " " + r.Summary + " " + r.Id).Contains(q, StringComparison.OrdinalIgnoreCase) || r.Tags.Any(t => t.Equals(q, StringComparison.OrdinalIgnoreCase));
+            StoreItem[] more;
+            try { more = await RegistrySearch(q, ct); }
+            catch (InvalidOperationException) { more = []; } // registry down: the Smithery matches still show
+            var local = Create.Concat(list.OrderByDescending(r => r.Count)).Where(Hit).ToList();
+            return [.. local.Concat(more.Where(m => !local.Any(l => l.Name.Equals(m.Name, StringComparison.OrdinalIgnoreCase)))).Take(count)];
+        }
         list = period == "Newest" ? list.OrderByDescending(r => r.Created) : list.OrderByDescending(r => r.Count);
-        return query.Trim().Length >= 2 ? [.. list.Take(count)] : [.. Create.Concat(list.Take(count - Create.Length))];
+        return [.. Create.Concat(list.Take(count - Create.Length))];
     }
 
     /// <summary>The MCP URL for a Smithery connector, read from its registry entry.</summary>
