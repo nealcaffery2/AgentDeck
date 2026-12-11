@@ -19,7 +19,7 @@
           <Button Style="{StaticResource QuietButton}" Content="Projects" Click="ToggleProjects"/>
           <Button Style="{StaticResource QuietButton}" Content="Monitor" Click="ToggleMonitor"/>
           <Button x:Name="SkillsButton" Style="{StaticResource QuietButton}" Content="Skills" Click="ShowSkills"/>
-          <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsage" AutomationProperties.Name="Usage limits"/>
+          <Button x:Name="UsageButton" Style="{StaticResource QuietButton}" Content="Usage" Click="ToggleUsageText" AutomationProperties.Name="Usage limits"/>
           <Popup x:Name="UsagePopup" PlacementTarget="{Binding ElementName=UsageButton}" Placement="Bottom" HorizontalOffset="-260" VerticalOffset="6"
                  StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" KeyDown="UsageKeyDown">
             <Border Width="380" Margin="0,0,12,16" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="18,16">
@@ -76,18 +76,20 @@
             </DockPanel>
             <TextBox x:Name="SidebarSearch" Visibility="Collapsed" TextChanged="SidebarFilter" MinHeight="32" VerticalContentAlignment="Center" Margin="0,0,0,10" AutomationProperties.Name="Search chats and agents"/>
           </StackPanel>
-          <ScrollViewer x:Name="SidebarBottom" DockPanel.Dock="Bottom" VerticalScrollBarVisibility="Auto"><StackPanel>
-            <Button Content="Project tools" Click="ShowProjectTools" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,0"/>
-            <Button Content="Project settings" Click="ShowProjectSettings" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,0"/>
-            <Button Content="Project file sync" Click="ShowFolderSync" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left"/>
-            <Button Content="Attach project file" Click="AttachProjectFile" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" Margin="0,0,0,20"/>
-            <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,20"/>
+          <ScrollViewer x:Name="SidebarBottom" DockPanel.Dock="Bottom" MaxHeight="300" VerticalScrollBarVisibility="Auto"><StackPanel>
+            <UniformGrid Columns="2" Margin="0,0,0,10">
+              <Button Content="Tools" Click="ShowProjectTools" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="0,0,4,4" ToolTip="Project tools"/>
+              <Button Content="Settings" Click="ShowProjectSettings" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="4,0,0,4" ToolTip="Project settings"/>
+              <Button Content="File sync" Click="ShowFolderSync" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="0,0,4,0" ToolTip="Project file sync"/>
+              <Button Content="Attach file" Click="AttachProjectFile" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="4,0,0,0" ToolTip="Attach project file"/>
+            </UniformGrid>
+            <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,12"/>
             <DockPanel Margin="8,0,0,8"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="+ New" Click="NewAgent" ToolTip="Create an agent with its own picture, soul, memory and models" AutomationProperties.Name="New agent"/><TextBlock Text="Agents" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
             <StackPanel x:Name="AgentProfiles" Margin="0,0,0,12"/>
             <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
-            <DockPanel Margin="4,0,0,12"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
+            <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#91E6BC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="O" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="LocalHealth" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <TextBlock x:Name="SyncStatus" TextWrapping="Wrap" FontSize="11" LineHeight="16" Foreground="{DynamicResource Muted}" Margin="4,0,0,8" Cursor="Hand" ToolTip="Codex and Claude Code found on this PC. Click to see their recent sessions and follow a folder." MouseLeftButtonUp="ShowSync"/>
             <Button Content="Refresh health" Click="RefreshHealth" Style="{StaticResource QuietButton}" Foreground="{DynamicResource Muted}" HorizontalContentAlignment="Left"/>
           </StackPanel></ScrollViewer>
@@ -153,7 +155,7 @@
                 </Grid>
               </DockPanel>
               <DockPanel Margin="4,4,2,0">
-                <Button x:Name="UsageRing" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ToggleUsage" Padding="6" MinWidth="30" MinHeight="30" Margin="0" AutomationProperties.Name="Usage limits" ToolTip="Usage limits">
+                <Button x:Name="UsageRing" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ToggleUsageText" Padding="6" MinWidth="30" MinHeight="30" Margin="0" AutomationProperties.Name="Usage limits" ToolTip="Usage limits">
                   <Grid Width="18" Height="18"><Ellipse Stroke="{DynamicResource Line}" StrokeThickness="2.5" Margin="1.25"/><Path x:Name="UsageArc" Stroke="{DynamicResource Mint}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/></Grid>
                 </Button>
                 <WrapPanel>
@@ -194,7 +196,10 @@
           </Grid>
           <Grid x:Name="ToolHost">
             <DockPanel x:Name="ActivityView" Margin="8,0,4,0">
-              <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,16,0,0"><TextBlock x:Name="UsageText" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="12" LineHeight="20"/></Border>
+              <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource GlassRim}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,6,0,0"><StackPanel>
+                <Button x:Name="UsageToggle" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" FontSize="12" Foreground="{DynamicResource Muted}" Padding="4,5" Content="7-day usage  ›" Click="ToggleUsageText"/>
+                <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"><TextBlock x:Name="UsageText" Visibility="Collapsed" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" FontSize="11.5" LineHeight="18" Margin="4,2,4,4"/></ScrollViewer>
+              </StackPanel></Border>
               <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,6,0"><StackPanel x:Name="OverviewBody"/>
                 <TextBlock Text="Execution" FontSize="13" FontWeight="SemiBold" Margin="2,18,0,6"/>
                 <TextBlock x:Name="ExecutionStatus" Text="Ready" FontSize="15" Foreground="{DynamicResource Muted}" Margin="2,0,0,10" TextWrapping="Wrap"/>
