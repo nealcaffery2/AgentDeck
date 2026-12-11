@@ -60,6 +60,15 @@ internal static class Appearance
     /// <summary>The seven theme colors: canvas, panel, control, line, text, muted, accent.</summary>
     public static string[] Palette(string theme) => Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"];
 
+    /// <summary>A theme brush that never fails: the app dictionary, else the AgentDeck palette. A miss is logged.</summary>
+    public static Brush Brush(string key)
+    {
+        if (Application.Current?.Resources[key] is Brush found) { App.LogError(new InvalidOperationException($"Theme lookup for '{key}' missed but the app dictionary has it.")); return found; }
+        App.LogError(new InvalidOperationException($"Theme brush '{key}' is missing from the app dictionary."));
+        var i = Array.IndexOf(Keys, key);
+        return new SolidColorBrush((Color)ColorConverter.ConvertFromString(Palettes["AgentDeck"][i < 0 ? 4 : i]));
+    }
+
     public static Color? Parse(string? hex)
     {
         try { return string.IsNullOrWhiteSpace(hex) ? null : (Color)ColorConverter.ConvertFromString(hex.Trim()); }

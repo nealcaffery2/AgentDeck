@@ -8,6 +8,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Windows.Interop;
 
 internal static class FeatureChecks
 {
@@ -99,9 +100,28 @@ internal static class FeatureChecks
         var list = (ListBox)typeof(MainWindow).GetField("changeList", Flags)!.GetValue(window)!;
         filter.Text = "notes.md";
         await (Task)typeof(MainWindow).GetMethod("ShowSelectedDiff", Flags)!.Invoke(window, null)!;
-        var diff = (RichTextBox)typeof(MainWindow).GetField("changeView", Flags)!.GetValue(window)!;
-        Check(list.Items.Count == 1 && new TextRange(diff.Document.ContentStart, diff.Document.ContentEnd).Text.Contains("+later") && diff.Document.Blocks.OfType<Paragraph>().Any(p => p.Background is not null),
-            "Changes filter and file selection render real added/removed lines with colored backgrounds");
+        var codeLines = (ListBox)typeof(MainWindow).GetField("changeLines", Flags)!.GetValue(window)!;
+        var shown = codeLines.Items.OfType<ListBoxItem>().Select(i => i.Tag).OfType<MainWindow.DiffLine>().ToList();
+        Check(list.Items.Count == 1 && shown.Any(l => l is { Kind: '+', Text: "later", New: 4 }) && shown.Any(l => l is { Kind: '-', Text: "old", Old: 2 })
+            && shown.Any(l => l is { Kind: ' ', Text: "keep", Old: 1, New: 1 }) && codeLines.Items.OfType<ListBoxItem>().Any(i => i.Background is SolidColorBrush),
+            "Changes shows the whole file as numbered code lines with added and removed lines colored");
+        var keepRow = codeLines.Items.OfType<ListBoxItem>().First(i => i.Tag is MainWindow.DiffLine { Text: "keep" });
+        typeof(MainWindow).GetMethod("OpenLineActions", Flags)!.Invoke(window, [keepRow]);
+        Capture(window, "changes-line-actions");
+        var box = codeLines.Items.OfType<ListBoxItem>().Where(i => i.Tag as string == "line-actions").SelectMany(Children).OfType<TextBox>().Single();
+        Check(codeLines.Items.IndexOf(keepRow) + 1 == codeLines.Items.IndexOf(codeLines.Items.OfType<ListBoxItem>().Single(i => i.Tag as string == "line-actions")), "Clicking a code line opens a comment and edit box right under it");
+        box.Text = "Explain why this stays";
+        box.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, PresentationSource.FromVisual(window) ?? new HwndSource(0, 0, 0, 0, 0, "smoke", IntPtr.Zero), 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.PreviewKeyDownEvent });
+        var prompt = ((TextBox)window.FindName("Prompt")).Text;
+        Check(prompt.Contains("notes.md:1") && prompt.Contains("`keep`") && prompt.Contains("Explain why this stays") && !codeLines.Items.OfType<ListBoxItem>().Any(i => i.Tag as string == "line-actions"),
+            "A line comment goes into the chat message with the file, line number and code");
+        var notesPath = Path.Combine(repo, "notes.md");
+        MainWindow.ReplaceLine(notesPath, 4, "later", "later, edited");
+        Check(await File.ReadAllTextAsync(notesPath) == "keep\nnew\nextra\nlater, edited\n", "Editing a line rewrites only that line of the file");
+        var crlf = Path.Combine(folder, "crlf.txt"); await File.WriteAllBytesAsync(crlf, [0xEF, 0xBB, 0xBF, .. System.Text.Encoding.UTF8.GetBytes("a\r\nb\r\n")]);
+        MainWindow.ReplaceLine(crlf, 2, "b", "B");
+        var refused = false; try { MainWindow.ReplaceLine(crlf, 1, "stale", "x"); } catch (InvalidOperationException) { refused = true; }
+        Check(System.Text.Encoding.UTF8.GetString(await File.ReadAllBytesAsync(crlf)) == "\uFEFFa\r\nB\r\n" && refused, "Line edits keep the BOM and CRLF endings and refuse when the file changed since it was shown");
         filter.Text = "";
         typeof(MainWindow).GetMethod("ToggleChangesExpanded", Flags)!.Invoke(window, null);
         Capture(window, "changes-expanded");

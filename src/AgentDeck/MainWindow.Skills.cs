@@ -37,7 +37,9 @@ public partial class MainWindow
         finally { SkillsButton.IsEnabled = true; }
         items = items.DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToArray();
 
-        Brush B(string key) => (Brush)FindResource(key);
+        // FindResource has intermittently come back empty right here (the first lookup after the scan), which crashed Skills.
+        // ponytail: falls back to the dictionary, then the theme palette; the log line says which, to find the real cause.
+        Brush B(string key) => TryFindResource(key) as Brush ?? Appearance.Brush(key);
         var dialog = new Window { Owner = LiveOwner(this), Title = "Skills", Width = 980, Height = 700, MinWidth = 640, MinHeight = 460,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B("Canvas"), Foreground = B("Text"), Icon = Icon };
         var page = new DockPanel { Margin = new Thickness(24, 20, 24, 18) };

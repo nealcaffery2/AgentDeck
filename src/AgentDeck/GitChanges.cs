@@ -108,6 +108,6 @@ internal static class GitChanges
             var preview = NewFile(snapshot.Root, file.Path);
             return preview.Binary ? preview.Text : "--- /dev/null\n+++ " + file.Path + "\n@@ -0,0 +1," + preview.Lines + " @@\n" + string.Join('\n', preview.Text.TrimEnd('\n').Split('\n').Select(line => "+" + line));
         }
-        return await Required(snapshot.Root, ct, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", snapshot.Base, "--", .. (file.Previous is { } previous ? new[] { previous, file.Path } : [file.Path])]);
+        return await Required(snapshot.Root, ct, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=100000", snapshot.Base, "--", .. (file.Previous is { } previous ? new[] { previous, file.Path } : [file.Path])]);
     }
 }
