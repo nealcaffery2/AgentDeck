@@ -57,7 +57,7 @@ public partial class MainWindow
         RefreshOverview();
         store.Save("active-agent", name);
         foreach (var row in AgentProfiles.Children.OfType<Button>())
-            row.Background = (Brush)FindResource((string)row.Tag == name ? "Control" : "Panel");
+            row.Background = (string)row.Tag == name ? (Brush)FindResource("Control") : Brushes.Transparent;
         ComposerStatus.Text = ActiveAgent is { } agent ? agent.Thinker == AgentKit.Auto ? $"Smart routing for {agent.Name}: models are chosen for each task." : agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
     }
 
@@ -109,7 +109,7 @@ public partial class MainWindow
     private Button AgentRow(AgentProfile agent)
     {
         var line = new DockPanel();
-        var avatar = Avatar(agent, 30);
+        var avatar = Avatar(agent, 44);
         avatar.Margin = new Thickness(0, 0, 12, 0);
         DockPanel.SetDock(avatar, Dock.Left);
         line.Children.Add(avatar);
@@ -118,9 +118,9 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new TextBlock { Text = agent.Name, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = agent.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock { Text = entries.LastOrDefault(x => x.Author.StartsWith(agent.Name + " ·")) is { } said ? PreviewOf(said) : Stack(agent),
-                    Foreground = (Brush)FindResource("Muted"), FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
+                    Foreground = (Brush)FindResource("Muted"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis },
             },
         });
         if (SidebarState.UnreadAgents.Contains(agent.Id))
@@ -132,8 +132,8 @@ public partial class MainWindow
         var row = new Button
         {
             Content = line, Tag = agent.Name, Style = (Style)FindResource("QuietButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(0, 0, 0, 2),
-            Background = (Brush)FindResource(ActiveAgent?.Id == agent.Id ? "Control" : "Panel"),
+            Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 2),
+            Background = ActiveAgent?.Id == agent.Id ? (Brush)FindResource("Control") : Brushes.Transparent,
             ToolTip = $"Chat with {agent.Name}. Click again for smart routing. Right-click to edit.",
         };
         System.Windows.Automation.AutomationProperties.SetName(row, $"Agent {agent.Name}, {Stack(agent)}");

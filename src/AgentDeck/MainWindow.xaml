@@ -88,8 +88,6 @@
               <Button Content="Attach file" Click="AttachProjectFile" Style="{StaticResource QuietButton}" FontSize="12" Padding="8,5" Margin="4,0,0,0" ToolTip="Attach project file"/>
             </UniformGrid>
             <Border Height="1" Background="{DynamicResource Line}" Margin="0,0,0,12"/>
-            <DockPanel Margin="8,0,0,8"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="+ New" Click="NewAgent" ToolTip="Create an agent with its own picture, soul, memory and models" AutomationProperties.Name="New agent"/><TextBlock Text="Agents" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-            <StackPanel x:Name="AgentProfiles" Margin="0,0,0,12"/>
             <DockPanel Margin="8,0,0,10"><Button DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Padding="10,6" Margin="0" Content="Find" Click="FindModels" ToolTip="Search Hugging Face for models that fit this PC" AutomationProperties.Name="Find models"/><TextBlock Text="Models" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E7EFEC" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cx" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="CodexHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
             <DockPanel Margin="4,0,0,6"><Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Background="#E8A27C" Margin="0,0,10,0" VerticalAlignment="Top"><TextBlock Text="Cl" FontSize="11" Foreground="{DynamicResource Canvas}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock x:Name="ClaudeHealth" MouseLeftButtonUp="SignInProvider" TextWrapping="Wrap" FontSize="12" LineHeight="18" VerticalAlignment="Center"/></DockPanel>
@@ -107,7 +105,12 @@
             <TextBlock x:Name="SyncStatus" TextWrapping="Wrap" FontSize="11" LineHeight="16" Foreground="{DynamicResource Muted}" Margin="4,0,0,8" Cursor="Hand" ToolTip="Codex and Claude Code found on this PC. Click to see their recent sessions and follow a folder." MouseLeftButtonUp="ShowSync"/>
             <Button Content="Refresh health" Click="RefreshHealth" Style="{StaticResource QuietButton}" Foreground="{DynamicResource Muted}" HorizontalContentAlignment="Left"/>
           </StackPanel></ScrollViewer>
-          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,4,0,16" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
+          <ScrollViewer x:Name="SidebarScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,8"><StackPanel>
+            <DockPanel Margin="4,0,0,6"><Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="28" Height="28" Click="NewAgent" ToolTip="New agent: its own picture, soul, memory and models" AutomationProperties.Name="New agent"><TextBlock Text="&#xE710;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11"/></Button>
+              <TextBlock Text="Agents" FontSize="13" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/></DockPanel>
+            <StackPanel x:Name="AgentProfiles" Margin="0,0,0,8"/>
+          <ListBox x:Name="ProjectsList" Background="Transparent" SelectionChanged="ProjectChanged" ContextMenuOpening="ProjectMenu" Margin="0,0,0,8" AutomationProperties.Name="Chats" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ToolTip="Right-click to choose agents or rename">
+            <ListBox.Template><ControlTemplate TargetType="ListBox"><Border Background="{TemplateBinding Background}"><ItemsPresenter/></Border></ControlTemplate></ListBox.Template>
             <ListBox.ContextMenu><ContextMenu/></ListBox.ContextMenu>
             <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
               <Setter Property="Padding" Value="8,1"/><Setter Property="Margin" Value="0,0,0,1"/>
@@ -137,6 +140,7 @@
               </StackPanel>
             </DataTemplate></ListBox.ItemTemplate>
           </ListBox>
+          </StackPanel></ScrollViewer>
         </DockPanel>
       </Border>
       <GridSplitter x:Name="ProjectsSplitter" Grid.Column="1" HorizontalAlignment="Stretch" Background="{DynamicResource Canvas}"/>
