@@ -79,7 +79,7 @@ public partial class MainWindow
                 }
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception) { /* no usable saved login: sign in below */ }
-            var start = new ProcessStartInfo(ToolPath.Find("gh") ?? throw new InvalidOperationException("Install GitHub CLI from cli.github.com, then retry, or add an access token below."))
+            var start = new ProcessStartInfo(ToolPath.Find("gh") ?? throw new InvalidOperationException("Browser sign-in needs the GitHub CLI (winget install GitHub.cli). Or paste an access token below. GitHub is optional: chats, agents and the second brain work without it."))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             foreach (var key in new[] { "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST" }) start.Environment.Remove(key);
             foreach (var arg in new[] { "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key" }) start.ArgumentList.Add(arg);

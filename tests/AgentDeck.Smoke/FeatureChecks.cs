@@ -179,11 +179,25 @@ internal static class FeatureChecks
         window.Close();
     }
 
+    private static void SecondBrain(string folder)
+    {
+        var vault = Path.Combine(folder, "brain"); var old = Path.Combine(folder, "old-library"); var config = Path.Combine(folder, "obsidian", "obsidian.json");
+        Directory.CreateDirectory(old); File.WriteAllText(Path.Combine(old, "MAIN.md"), "keep me");
+        Directory.CreateDirectory(Path.GetDirectoryName(config)!); File.WriteAllText(config, "{\"vaults\":{\"a1\":{\"path\":\"C:\\\\other\",\"ts\":1,\"open\":true}}}");
+        MainWindow.CreateVault(vault, old); MainWindow.RegisterVault(vault, config); MainWindow.RegisterVault(vault, config);
+        var vaults = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(config))!["vaults"]!.AsObject();
+        Check(Directory.Exists(Path.Combine(vault, ".obsidian")) && Directory.Exists(Path.Combine(vault, "wiki")) && File.ReadAllText(Path.Combine(vault, "MAIN.md")) == "keep me",
+            "The second brain vault is created as an Obsidian vault and keeps the old Library notes");
+        Check(vaults.Count == 2 && vaults.Single(v => v.Value!["path"]!.GetValue<string>() == vault).Value!["open"]!.GetValue<bool>() && vaults["a1"]!["open"] is null,
+            "The vault is registered in Obsidian once, opens by default, and other vaults are kept");
+    }
+
     private static async Task RunAsync(string folder)
     {
         await GeneralWorkspaceChecks.UiAsync(folder);
         ProjectSessions(folder);
         ModelPickers(folder);
+        SecondBrain(folder);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var repo = Path.Combine(folder, "review-repo"); Directory.CreateDirectory(repo);
         await Git(repo, "init", "-b", "main");
