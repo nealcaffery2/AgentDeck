@@ -1,3 +1,4 @@
+using System.IO;
 using AgentDeck;
 
 internal static class CapabilityChecks
@@ -38,6 +39,23 @@ internal static class CapabilityChecks
         var available = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, Routines: true);
         Check(CapabilityRouter.Select(settings, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "Browser work excludes a cheaper text-only model");
         Check(CapabilityRouter.Select(settings, roster, TaskNeeds.Analyze("Translate hello", null, false), available, [], DateTimeOffset.Now).Model == text, "Routine text uses the smaller eligible model");
+        foreach (var prompt in new[] { "Download the SMAPI installer", "download the latest release of ripgrep" })
+        {
+            var fetch = TaskNeeds.Analyze(prompt, null, false);
+            Check(fetch is { Browser: true, Download: true, Edits: false } && WorkspaceSession.Names(fetch, null) is var names && names.Contains("browser_download") && names.Contains("download_file")
+                && CapabilityRouter.Select(settings, roster, fetch, available, [], DateTimeOffset.Now).Model == tool, "A download without a link gets the browser, both download tools and a tool model: " + prompt);
+        }
+        var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 2_500_000_000, Parameters: 8);
+        var browsing = roster with { Models = [text, small, tool] };
+        Check(CapabilityRouter.Select(settings, browsing, TaskNeeds.Analyze("Download the SMAPI installer", null, false), available, [], DateTimeOffset.Now).Model == tool,
+            "Browser work skips a tool model below 9B in favor of a stronger one");
+        Check(CapabilityRouter.Select(settings, browsing, TaskNeeds.Analyze("install VLC for me", null, false), available, [], DateTimeOffset.Now).Model == small,
+            "Terminal work without a browser still takes a 7B+ tool model");
+        Check(CapabilityRouter.Select(settings, roster with { Models = [text, small] }, TaskNeeds.Analyze("Download the SMAPI installer", null, false), available, [], DateTimeOffset.Now).Model == small,
+            "With no stronger model available, browser work falls back to the best small tool model");
+        Check(DeckTools.Definitions(["browser_download"]).Count == 1 && MainWindow.DownloadPath(Path.GetTempPath(), @"..\..\evil.exe") == Path.Combine(Path.GetTempPath(), "evil.exe")
+            && MainWindow.DownloadPath(Path.GetTempPath(), "").EndsWith("download"), "Download names cannot escape the download folder");
+        Check(TaskNeeds.Analyze("Write code for a download manager app", null, false) is { Edits: true, Download: false }, "Coding a downloader is an edit, not a live download");
         try { CapabilityRouter.Select(settings, roster, needs, available with { Browser = false }, [], DateTimeOffset.Now); Check(false, "browser permission"); }
         catch (InvalidOperationException ex) { Check(ex.Message.Contains("browser", StringComparison.OrdinalIgnoreCase), "Missing browser permission produces an actionable routing error"); }
         var vision = new LocalModel("vision", ["completion", "vision"], Bytes: 6_000_000_000, Parameters: 8);
