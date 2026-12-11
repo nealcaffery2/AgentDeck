@@ -94,30 +94,30 @@ internal sealed class ObjectiveWorkflow(
 
     private async Task ExecuteStepsAsync(CancellationToken ct)
     {
-        while (true)
+        // Work-conserving: the moment a step finishes, its slot takes the next ready step, instead of waiting for the
+        // slowest step of a wave. A step goes to the best provider that is not already working; if all are busy it waits.
+        var jobs = new Dictionary<Task<(ObjectiveStep Step, Agent Agent, Outcome Outcome)>, Agent>();
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var tasks = run.Steps.Select(s => s.Task).ToArray();
-            foreach (var step in run.Steps.Where(s => s.Task.Status == "Pending" && s.Attempts >= MaxAttempts).ToArray())
-                SetStep(step, "Failed", "Attempt limit reached.");
-            var ready = run.Steps.Where(s => s.Task.Status == "Pending" && s.Task.DependsOn.All(
-                id => tasks.Any(t => t.Id == id && t.Status == "Done"))).ToArray();
-            if (ready.Length == 0) return;
-            var jobs = new List<Task<(ObjectiveStep Step, Agent Agent, Outcome Outcome)>>();
-            var busy = new HashSet<Agent>();
-            try
+            while (true)
             {
+                ct.ThrowIfCancellationRequested();
+                foreach (var step in run.Steps.Where(s => s.Task.Status == "Pending" && s.Attempts >= MaxAttempts).ToArray())
+                    SetStep(step, "Failed", "Attempt limit reached.");
+                var tasks = run.Steps.Select(s => s.Task).ToArray();
+                var ready = run.Steps.Where(s => s.Task.Status == "Pending" && s.Task.DependsOn.All(
+                    id => tasks.Any(t => t.Id == id && t.Status == "Done"))).ToArray();
                 foreach (var step in ready)
                 {
-                    if (jobs.Count == concurrency || run.Calls >= MaxCalls || run.ReportedTokens >= MaxReportedTokens)
+                    if (jobs.Count >= concurrency || run.Calls >= MaxCalls || run.ReportedTokens >= MaxReportedTokens)
                         break;
-                    var provider = Rank(step.Role, step.Tried ?? [], run.Context.Length + step.Task.Objective.Length).FirstOrDefault();
-                    if (provider is null)
+                    var ranked = Rank(step.Role, step.Tried ?? [], run.Context.Length + step.Task.Objective.Length).ToArray();
+                    if (ranked.Length == 0)
                     {
                         SetStep(step, "Failed", "No eligible provider remains.");
                         continue;
                     }
-                    if (busy.Contains(provider.Agent)) continue;
+                    if (ranked.FirstOrDefault(p => !jobs.ContainsValue(p.Agent)) is not { } provider) continue;
                     var dependencies = string.Join("\n\n", run.Steps.Where(s => step.Task.DependsOn.Contains(s.Task.Id))
                         .Select(s => $"Handoff from {s.Task.Id} ({s.Provider}):\n{Bound(s.Task.Result ?? "", 900)}"));
                     var prompt = $"""
@@ -137,35 +137,32 @@ internal sealed class ObjectiveWorkflow(
                     var running = step with { Attempts = step.Attempts + 1, Provider = provider.Agent };
                     SetStep(running, "Running");
                     Reserve(provider, step.Task.Id, step.Role, ct);
-                    busy.Add(provider.Agent);
-                    jobs.Add(ExecuteStepAsync(running, provider.Agent, prompt, ct));
+                    jobs.Add(ExecuteStepAsync(running, provider.Agent, prompt, ct), provider.Agent);
                 }
                 if (jobs.Count == 0)
                 {
+                    if (ready.Length == 0) return;
                     CheckBudget(ct);
                     continue;
                 }
-                while (jobs.Count > 0)
+                var finished = await Task.WhenAny(jobs.Keys);
+                jobs.Remove(finished);
+                var (done, agent, outcome) = await finished;
+                Observe(done.Task.Id, agent, outcome);
+                if (outcome.Result is { } output && !string.IsNullOrWhiteSpace(output.Text))
+                    SetStep(done, "Done", Bound(output.Text, 3200));
+                else
                 {
-                    var finished = await Task.WhenAny(jobs);
-                    jobs.Remove(finished);
-                    var (step, provider, outcome) = await finished;
-                    Observe(step.Task.Id, provider, outcome);
-                    if (outcome.Result is { } output && !string.IsNullOrWhiteSpace(output.Text))
-                        SetStep(step, "Done", Bound(output.Text, 3200));
-                    else
-                    {
-                        var tried = (step.Tried ?? []).Append(provider).ToArray();
-                        SetStep(step with { Tried = tried }, step.Attempts < MaxAttempts ? "Pending" : "Failed",
-                            outcome.Error ?? "Empty response.");
-                    }
+                    var tried = (done.Tried ?? []).Append(agent).ToArray();
+                    SetStep(done with { Tried = tried }, done.Attempts < MaxAttempts ? "Pending" : "Failed",
+                        outcome.Error ?? "Empty response.");
                 }
             }
-            finally
-            {
-                // Drain in-flight calls before a stopped run can be resumed.
-                await Task.WhenAll(jobs);
-            }
+        }
+        finally
+        {
+            // Drain in-flight calls before a stopped run can be resumed.
+            await Task.WhenAll(jobs.Keys);
         }
     }
 

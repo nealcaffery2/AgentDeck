@@ -32,7 +32,8 @@ public partial class MainWindow
                     "Start a new objective", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
             var snapshot = settings;
-            var (providers, model) = SelectObjectiveProviders(snapshot, roster);
+            var (providers, model) = SelectObjectiveProviders(snapshot, roster,
+                !LocalOnly && ToolPath.Find("gemini") is not null, !LocalOnly && ToolPath.Find("grok") is not null);
             if (providers.Length == 0)
             {
                 ComposerStatus.Text = "No eligible providers. Check Settings and refresh provider health.";
@@ -101,7 +102,8 @@ public partial class MainWindow
         catch (Exception ex) { ComposerStatus.Text = ShortError(ex); }
     }
 
-    internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster)
+    // Gemini CLI and Grok Build join when installed: read-only, one-shot agents that suit research and drafting steps.
+    internal static (ObjectiveProvider[] Providers, LocalModel? Model) SelectObjectiveProviders(Settings settings, Roster roster, bool gemini = false, bool grok = false)
     {
         var model = settings.LocalPaused ? null : roster.Models.FirstOrDefault(m => m.Completion &&
             (m.Id == (settings.LocalModel ?? "qwen3.5:9b") || m.Name == (settings.LocalModel ?? "qwen3.5:9b")));
@@ -109,6 +111,8 @@ public partial class MainWindow
         if (roster.Codex && !settings.CodexPaused) providers.Add(new(Agent.Codex, "Codex"));
         if (roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) providers.Add(new(Agent.Claude, "Claude Code"));
         if (model is not null) providers.Add(new(Agent.Ollama, model.Name));
+        if (gemini) providers.Add(new(Agent.Gemini, "Gemini CLI"));
+        if (grok) providers.Add(new(Agent.Grok, "Grok Build"));
 
         return (providers.Where(p => settings.Mode switch
         {
