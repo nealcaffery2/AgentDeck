@@ -345,7 +345,7 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            AddEntry(new Entry("You", prompt, draft.ToArray()));
+            if (!silentPrompt) AddEntry(new Entry("You", prompt, draft.ToArray()));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);

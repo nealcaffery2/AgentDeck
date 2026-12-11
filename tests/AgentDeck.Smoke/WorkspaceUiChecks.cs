@@ -626,6 +626,17 @@ internal static class WorkspaceUiChecks
             && ((FrameworkElement)window.FindName("LegacyControls")).Visibility == Visibility.Collapsed, "Composer shows agent and mode as compact chips instead of dropdown boxes");
         window.UpdateRing(50);
         Require(((FrameworkElement)window.FindName("UsageArc")).Visibility == Visibility.Visible && ((FrameworkElement)window.FindName("UsageRing")).ToolTip is string ring && ring.Contains("50%"), "Usage ring in the composer shows the tightest limit");
+        var usageFlags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(MainWindow).GetField("codexUsage", usageFlags)!.SetValue(window, ((string, LimitWindow[], DateTimeOffset)?)("Plus", new[] { new LimitWindow("5-hour limit", 42, DateTimeOffset.Now.AddHours(2)), new LimitWindow("Weekly limit", 71, DateTimeOffset.Now.AddDays(3)) }, DateTimeOffset.Now));
+        var usageRing = (Button)window.FindName("UsageRing");
+        typeof(MainWindow).GetMethod("ToggleUsage", usageFlags)!.Invoke(window, [usageRing, new RoutedEventArgs()]);
+        var usagePopup = (System.Windows.Controls.Primitives.Popup)window.FindName("UsagePopup");
+        static IEnumerable<object> Logical(object node) => node is DependencyObject d ? LogicalTreeHelper.GetChildren(d).Cast<object>().SelectMany(c => Logical(c).Prepend(c)) : [];
+        var usageText = string.Join("|", Logical(window.FindName("UsageRows")).OfType<TextBlock>().Select(t => t.Text));
+        // An unshown test window cannot open a popup (WPF keeps IsOpen false), so check where it anchors and what it shows.
+        Require(usagePopup.PlacementTarget == usageRing && usageText.Contains("5-hour limit") && usageText.Contains("42%") && usageText.Contains("Weekly limit") && usageText.Contains("71%"),
+            "Clicking the usage ring opens the limits window with 5-hour and weekly bars and percentages");
+        usagePopup.IsOpen = false;
         var conversation = (StackPanel)window.FindName("Conversation");
         var rowsBefore = conversation.Children.Count;
         window.ShowActivity(new ActivityItem("c1", "git log -4 --oneline", null, null, false));

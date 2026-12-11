@@ -285,12 +285,25 @@ public partial class MainWindow
     }
 
     // "I'm done": the person finished a step in the browser (a sign-in, a captcha, a choice); the agent continues from the page as it is now.
+    // Sent silently (no chat bubble); if the agent is still finishing its step, it goes as soon as that step ends.
     private async void HandBrowserBack()
     {
-        if (activeRun is not null) return;
-        var page = BrowserWeb?.Source?.AbsoluteUri;
-        Prompt.Text = page is null ? "I'm done in the browser. Take back over and continue." : $"I'm done in the browser (now on {page}). Take back over and continue.";
-        if (browserWindow is { } window) window.WindowState = WindowState.Minimized;
-        await SubmitAsync();
+        if (handingBack) return;
+        handingBack = true;
+        try
+        {
+            ComposerStatus.Text = "Handing control back to the agent…";
+            while (activeRun is not null || preparing) await Task.Delay(250);
+            var page = BrowserWeb?.Source?.AbsoluteUri;
+            var typed = Prompt.Text;
+            Prompt.Text = page is null ? "I'm done in the browser. Take back over and continue." : $"I'm done in the browser (now on {page}). Take back over and continue.";
+            if (browserWindow is { } window) window.WindowState = WindowState.Minimized;
+            silentPrompt = true;
+            await SubmitAsync();
+            silentPrompt = false;
+            Prompt.Text = typed; // keep whatever the person had typed in the composer
+        }
+        finally { handingBack = false; }
     }
+    private bool handingBack, silentPrompt;
 }

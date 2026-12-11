@@ -14,6 +14,12 @@ public partial class MainWindow
     private void ToggleUsage(object sender, RoutedEventArgs e)
     {
         RenderUsage();
+        // The composer ring opens the same limits window (5-hour and weekly bars) above itself; the header button drops it below.
+        var ring = sender == UsageRing;
+        UsagePopup.PlacementTarget = ring ? UsageRing : UsageButton;
+        UsagePopup.Placement = ring ? System.Windows.Controls.Primitives.PlacementMode.Top : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        UsagePopup.HorizontalOffset = ring ? -350 : -260;
+        UsagePopup.VerticalOffset = ring ? -6 : 6;
         UsagePopup.IsOpen = !UsagePopup.IsOpen;
         if (UsagePopup.IsOpen)
             Dispatcher.BeginInvoke(() => UsageRefresh.Focus(), System.Windows.Threading.DispatcherPriority.Input);
@@ -31,7 +37,7 @@ public partial class MainWindow
     {
         if (e.Key != System.Windows.Input.Key.Escape) return;
         UsagePopup.IsOpen = false;
-        UsageButton.Focus();
+        (UsagePopup.PlacementTarget as UIElement ?? UsageButton).Focus();
         e.Handled = true;
     }
 

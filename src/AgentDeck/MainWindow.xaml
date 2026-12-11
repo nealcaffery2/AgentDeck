@@ -180,7 +180,7 @@
                 </Grid>
               </DockPanel>
               <DockPanel Margin="4,4,2,0">
-                <Button x:Name="UsageRing" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ToggleUsageText" Padding="6" MinWidth="30" MinHeight="30" Margin="0" AutomationProperties.Name="Usage limits" ToolTip="Usage limits">
+                <Button x:Name="UsageRing" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ToggleUsage" Padding="6" MinWidth="30" MinHeight="30" Margin="0" AutomationProperties.Name="Usage limits" ToolTip="Usage limits">
                   <Grid Width="18" Height="18"><Ellipse Stroke="{DynamicResource Line}" StrokeThickness="2.5" Margin="1.25"/><Path x:Name="UsageArc" Stroke="{DynamicResource Mint}" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Visibility="Collapsed"/></Grid>
                 </Button>
                 <WrapPanel>
