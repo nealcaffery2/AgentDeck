@@ -10,14 +10,16 @@ namespace AgentDeck;
 // First-run tour: six short steps, space themed. Replay it from Help or Settings.
 public partial class MainWindow
 {
-    internal sealed record TourStep(string Kicker, string Title, string Body, Func<FrameworkElement?>? Extra = null);
+    internal sealed record TourStep(string Kicker, string Title, string Body, Func<FrameworkElement?>? Extra = null, Func<bool>? Ready = null);
+    private Action? tourGate; // re-checks whether the current step lets you move on
 
     internal TourStep[] TourSteps() =>
     [
         new("WELCOME ABOARD", "Hop on deck.",
             "AgentDeck puts Codex, Claude Code, Ollama and Hermes on one bridge. You give the mission. Your crew does the work."),
         new("PRE-FLIGHT CHECK", "Engines.",
-            "You need one engine to fly. Ollama is free and runs on this PC. Add the others when you want more power.", PreflightList),
+            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex and Claude when you want more power.", PreflightList,
+            () => HermesClient.Installed(HermesSettings)),
         new("YOUR CREW", "Chats and agents live on the left.",
             "Press + to start a chat, open a project folder, or hire an agent. A blue dot means someone answered you. Right-click a chat to pick who works on it."),
         new("MISSION CONTROL", "Type the mission. Press Enter.",
@@ -37,8 +39,8 @@ public partial class MainWindow
             ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, () => Open("https://ollama.com/download")),
             ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
             ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
-            // AgentDeck installs and runs its own managed Hermes, so "Get it" opens that installer.
-            ("Hermes", HermesClient.Installed(HermesSettings) || ToolPath.Find("hermes") is not null, () => { tourWindow?.Close(); ShowHermes(this, new RoutedEventArgs()); }),
+            // Hermes is built in: its button installs and checks it right here, and the step waits for it.
+            ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
         ];
         foreach (var (name, ready, get) in engines)
         {
@@ -47,12 +49,26 @@ public partial class MainWindow
             FrameworkElement state = ready
                 ? new TextBlock { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center }
                 : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center };
-            if (state is Button button) button.Click += (_, _) => get();
+            if (state is Button button && name.StartsWith("Hermes"))
+            {
+                button.Content = "Set up";
+                var progress = new TextBlock { FontSize = 12, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(20, -4, 0, 10), Visibility = Visibility.Collapsed };
+                button.Click += async (_, _) =>
+                {
+                    button.IsEnabled = false; progress.Visibility = Visibility.Visible;
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(20));
+                    try { var done = await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token); button.Content = "Ready"; progress.Text = "Hermes is on and uses " + done.Model + "."; }
+                    catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
+                    tourGate?.Invoke();
+                };
+                list.Children.Add(row); list.Children.Add(progress);
+            }
+            else if (state is Button other) other.Click += (_, _) => get();
             DockPanel.SetDock(state, Dock.Right);
             row.Children.Add(state);
             row.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center });
             row.Children.Add(new TextBlock { Text = name, FontSize = 15, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
-            list.Children.Add(row);
+            if (!list.Children.Contains(row)) list.Children.Add(row);
         }
         return list;
     }
@@ -160,6 +176,8 @@ public partial class MainWindow
             back.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
             skip.Visibility = index == steps.Length - 1 ? Visibility.Collapsed : Visibility.Visible;
             next.Content = index == 0 ? "Let's go" : index == steps.Length - 1 ? "Launch" : "Next";
+            tourGate = () => { next.IsEnabled = steps[index].Ready?.Invoke() ?? true; next.ToolTip = next.IsEnabled ? null : "Set up Hermes first"; };
+            tourGate();
             dots.Children.Clear();
             for (var i = 0; i < steps.Length; i++)
                 dots.Children.Add(new Ellipse { Width = i == index ? 18 : 6, Height = 6, Margin = new Thickness(0, 0, 6, 0),
@@ -171,7 +189,7 @@ public partial class MainWindow
         dialog.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) dialog.Close();
-            else if (e.Key == Key.Right && index < steps.Length - 1) { index++; Show(); }
+            else if (e.Key == Key.Right && index < steps.Length - 1 && next.IsEnabled) { index++; Show(); }
             else if (e.Key == Key.Left && index > 0) { index--; Show(); }
         };
         root.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) dialog.DragMove(); };
@@ -179,6 +197,6 @@ public partial class MainWindow
         store.Save("tour-done", true);
         tourWindow = dialog;
         dialog.ShowDialog();
-        tourWindow = null;
+        tourWindow = null; tourGate = null;
     }
 }

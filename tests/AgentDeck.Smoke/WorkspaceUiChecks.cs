@@ -54,7 +54,8 @@ internal static class WorkspaceUiChecks
             var tour = window.TourSteps();
             var preflight = (Panel)tour[1].Extra!()!;
             var states = preflight.Children.OfType<DockPanel>().Select(row => row.Children[0]).ToList();
-            Require(states.Count == 4 && states.All(state => state is Button { Content: "Get it" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable Get it button");
+            Require(states.Count == 4 && states.All(state => state is Button { Content: "Get it" or "Set up" } or TextBlock { Text: "Ready" }), "Tour engine rows are Ready or a clickable button");
+            Require(tour[1].Ready is not null && tour.Count(step => step.Ready is not null) == 1 && states[^1] is Button { Content: "Set up" } or TextBlock, "Hermes is the one required tour step and sets up in place");
             var themes = (WrapPanel)((ScrollViewer)tour[^1].Extra!()!).Content;
             Require(themes.Children.Count == Appearance.Themes.Length, "Tour offers every theme");
             var pick = themes.Children.OfType<Button>().First(chip => (string)chip.Tag != "AgentDeck");
@@ -70,13 +71,17 @@ internal static class WorkspaceUiChecks
                     var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder(); encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                     using var file = File.Create(Path.Combine(png, name + ".png")); encoder.Save(file);
                 }
-            var hermes = states.OfType<Button>().LastOrDefault();
-            if (hermes is not null && ((TextBlock)((DockPanel)hermes.Parent).Children[2]).Text == "Hermes")
-            {
-                hermes.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Hermes runtime", "Tour Hermes Get it opens the managed Hermes installer");
-                ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;
-            }
+            // Hermes is a Settings page now: every older entry point opens Settings on it. (The button is not clicked here: it would run a real install.)
+            typeof(MainWindow).GetMethod("ShowHermes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(window, [window, new RoutedEventArgs()]);
+            var hermesPage = ((StackPanel)window.FindName("SettingsBody")).Children.OfType<StackPanel>().Single(page => page.Visibility == Visibility.Visible);
+            Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Settings" && hermesPage.Children.OfType<Button>().Any(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Back to settings")
+                && hermesPage.Children.OfType<Border>().Count() == 1, "Hermes opens as one simple Settings page with everything else under Advanced");
+            ((FrameworkElement)window.FindName("SettingsPanel")).Visibility = Visibility.Collapsed;
+            var small = new LocalModel("small-tools", ["completion", "tools"], Bytes: 5_000_000_000, Parameters: 8);
+            var big = new LocalModel("big-tools", ["completion", "tools"], Bytes: 17_000_000_000, Parameters: 27);
+            var chat = new LocalModel("chat-only", ["completion"], Bytes: 2_000_000_000, Parameters: 3);
+            Require(HermesClient.Pick([chat, big, small], null) == "small-tools" && HermesClient.Pick([chat, big, small], "big-tools") == "big-tools"
+                && HermesClient.Pick([chat], "missing") == "chat-only" && HermesClient.Pick([], null) is null, "Hermes picks your default tool model, else the smallest capable one");
         }
         Require(((FrameworkElement)window.FindName("WelcomePanel")).Visibility == Visibility.Visible, "New conversation has guidance");
         var submenu = new MenuItem { Header = "File", Items = { new MenuItem { Header = "Exit" } } };
@@ -664,7 +669,7 @@ internal static class WorkspaceUiChecks
         Require(MainWindow.Ago(DateTimeOffset.Now) == "Just now" && MainWindow.Ago(DateTimeOffset.Now.AddMinutes(-5)) == "5 min ago", "Reply timestamp reads Just now, then minutes");
         window.GetType().GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
         var panel = (FrameworkElement)window.FindName("SettingsPanel");
-        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 9, "Settings opens to nine category rows, devices and tools among them");
+        Require(panel.Visibility == Visibility.Visible && ((StackPanel)((StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<Button>().Count(b => b.Content is DockPanel) == 10, "Settings opens to ten category rows, devices and tools among them");
         var root = (FrameworkElement)window.Content;
         root.Measure(new Size(1320, 820));
         root.Arrange(new Rect(0, 0, 1320, 820));

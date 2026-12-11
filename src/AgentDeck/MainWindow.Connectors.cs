@@ -212,7 +212,7 @@ public partial class MainWindow
         github.Click += ShowGitHub; body.Children.Add(github);
         var native = new WrapPanel();
         var emailPhone = new Button { Content = "Email and phone setup", Margin = new Thickness(0, 0, 6, 8) }; emailPhone.Click += ShowCommunications; native.Children.Add(emailPhone);
-        var hermes = new Button { Content = "Hermes runtime", Margin = new Thickness(0, 0, 6, 8) }; hermes.Click += ShowHermes; native.Children.Add(hermes); body.Children.Add(native);
+        body.Children.Add(native);
         foreach (var def in Connectors.All)
         {
             if (def.Id is "agentmail" or "agentphone") continue; // Native account setup works across all task adapters.
