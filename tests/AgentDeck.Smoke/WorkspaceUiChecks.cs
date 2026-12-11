@@ -90,8 +90,9 @@ internal static class WorkspaceUiChecks
         var window = new MainWindow(store, folder);
         var root = (DockPanel)window.Content;
         var toolbar = (StackPanel)((DockPanel)((Border)root.Children[0]).Child).Children[0];
-        void Click(string title) => toolbar.Children.OfType<Button>()
-            .Single(button => Equals(button.Content, title)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        // The header is icon buttons now: find them by their accessible name anywhere in the title bar.
+        void Click(string title) => Descendants(root.Children[0]).OfType<Button>()
+            .First(button => Equals(button.Content, title) || System.Windows.Automation.AutomationProperties.GetName(button) == title).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         void Layout()
         {
             root.Measure(new Size(1320, 760));

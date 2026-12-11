@@ -153,7 +153,7 @@ public partial class MainWindow : Window
 
     private void ToggleToolbarPanel(object sender, RoutedEventArgs e)
     {
-        var title = (string)((Button)sender).Content;
+        var title = ((Button)sender).Tag as string ?? (string)((Button)sender).Content;
         if (SettingsPanel.Visibility == Visibility.Visible && SettingsTitle.Text == title)
         {
             CloseSettings(sender, e);

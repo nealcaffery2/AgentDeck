@@ -31,9 +31,9 @@
               </StackPanel>
             </Border>
           </Popup>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowConnectors" ToolTip="Connectors" AutomationProperties.Name="Connectors"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowGitHub" ToolTip="GitHub" AutomationProperties.Name="GitHub"><TextBlock Text="&#xE943;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
-          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ShowSettings" ToolTip="Settings" AutomationProperties.Name="Settings"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="Connectors" ToolTip="Connectors" AutomationProperties.Name="Connectors"><TextBlock Text="&#xE71B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="GitHub" ToolTip="GitHub" AutomationProperties.Name="GitHub"><TextBlock Text="&#xE943;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
+          <Button Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="0,0,6,0" Click="ToggleToolbarPanel" Tag="Settings" ToolTip="Settings" AutomationProperties.Name="Settings"><TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
           <Border Width="1" Margin="6,16,6,16" Background="{DynamicResource GlassRim}"/>
           <Button Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="MinimizeWindow" AutomationProperties.Name="Minimize"><TextBlock Text="&#xE921;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
           <Button x:Name="MaxButton" Style="{StaticResource CaptionButton}" Width="46" Height="52" Click="MaximizeWindow" AutomationProperties.Name="Maximize"><TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"/></Button>
