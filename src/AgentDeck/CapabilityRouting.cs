@@ -3,9 +3,11 @@ using System.Text.RegularExpressions;
 namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
-internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false)
+internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false)
 {
-    public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Target == ToolTarget.RemoteComputer;
+    public bool Tools => Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    /// <summary>The one word the track record is kept under.</summary>
+    public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
@@ -15,6 +17,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
         var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
+        // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
+        var download = !edit && Has(@"\b(download|fetch and save|save a copy of)\b") && !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b");
+        if (download && !Has(@"https?://")) browser = true;
         var files = edit || Has(@"\b(read|inspect|list|open|review)\b.{0,50}\b(files?|folders?|repo|directory|codebase)\b");
         var terminal = Has(@"\b(run|execute)\b.{0,50}\b(command|script|tests?|build|powershell|terminal)\b");
         var scheduledRequest = Has(@"^\s*(schedule|remind me|(?:create|make|set up) (?:a |an |the )?routine(?: to | for | that |$))");
@@ -23,19 +28,19 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
         var desktop = Has(@"\b(remote into|control my (computer|desktop)|use my (computer|desktop)|click.{0,35}desktop|open.{0,35}desktop app)\b");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
-        if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; }
+        if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
             : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(prompt).Item1;
-        if (browser || files || terminal || routines || generate || connector) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        if (browser || files || terminal || routines || generate || connector || download) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
         var communications = !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
-            management, github, communications);
+            management, github, communications, download);
     }
-    public string Describe() => string.Join(", ", new[] { Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+    public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
 internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
@@ -63,21 +68,45 @@ internal static class CapabilityRouter
         if (needs.Routines && !access.Routines) throw new InvalidOperationException("Routine tools are unavailable in this workspace.");
         if (needs.Connector && !access.Connectors) throw new InvalidOperationException("Connect the required app in Connectors before requesting actions in that app.");
     }
+    /// <summary>Why this model cannot take this task, or null when it can. The single list of hard limits.</summary>
+    internal static string? Exclusion(LocalModel m, Settings settings, TaskNeeds needs) =>
+        settings.LocalPaused ? "local models are paused"
+        : settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true ? "turned off in Settings"
+        : !m.Completion ? "cannot chat"
+        : needs.Connector ? "connected apps need Codex or Claude"
+        : needs.Vision && !m.Vision ? "cannot read images"
+        : needs.Tools && !m.Capabilities.Contains("tools") ? "missing execution tools"
+        : (m.ContextTokens == 0 ? 8192 : m.ContextTokens) < needs.ContextTokens + 2048 ? "context too small for this task"
+        : needs.Target == ToolTarget.PersonalBrowser ? "cannot drive your own browser"
+        : null;
+
+    /// <summary>Every executor and why it was left out, for the routing inspector.</summary>
+    internal static IEnumerable<(string Name, string? Excluded)> Consider(Settings settings, Roster roster, TaskNeeds needs, DateTimeOffset now)
+    {
+        yield return ("Codex", !roster.Codex ? "not signed in or not available" : settings.CodexPaused ? "paused in Settings" : null);
+        yield return ("Claude", !roster.Claude ? "not signed in or not available" : settings.ClaudePaused ? "paused in Settings" : needs.Vision ? "this adapter takes text only" : null);
+        foreach (var m in roster.Models)
+            yield return (m.Label, Exclusion(m, settings, needs) ?? (RouteStats.Current.Rested(m.Id, needs.Primary, now) ? "rested: failed this kind of task 3 times this week" : null));
+    }
+
     private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
     {
-        var local = roster.Models.Where(m => !needs.Connector && m.Completion && (!needs.Vision || m.Vision) && (!needs.Tools || m.Capabilities.Contains("tools"))
-            && (m.ContextTokens == 0 ? 8192 : m.ContextTokens) >= needs.ContextTokens + 2048
-            && (needs.Target != ToolTarget.PersonalBrowser) && (!settings.LocalPaused)
-            && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray();
+        // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
+        var able = roster.Models.Where(m => Exclusion(m, settings, needs) is null).ToArray();
+        var stats = RouteStats.Current;
+        // A model that keeps failing this kind of task sits out while something else can take it.
+        var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();
+        var local = steady.Length > 0 || roster.Codex && !settings.CodexPaused ? steady : able;
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters is 0 or >= 7).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0) capable = qualified;
-        var candidate = capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)).FirstOrDefault();
+        var candidate = capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
+            + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
         var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
-            var pinned = local.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);
+            var pinned = able.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);
             if (pinned is null) throw new InvalidOperationException("The manually selected model lacks a required capability, is disabled, or is unavailable. Choose a compatible model or Smart routing.");
             return new(Agent.Ollama, pinned, needs.Describe() + "; explicit compatible model");
         }

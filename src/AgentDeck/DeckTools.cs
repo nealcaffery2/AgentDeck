@@ -42,6 +42,7 @@ internal static class DeckTools
         Tool("browser_run_js", "Run JavaScript in the page open in AgentDeck's Browser tab and return the JSON result. Use it to click, type, scroll or query the DOM.",
             """{"type":"object","properties":{"script":{"type":"string"}},"required":["script"]}"""),
         Tool("browser_screenshot", "Capture the selected browser page as a real image artifact.", """{"type":"object","properties":{}}"""),
+        Tool("download_file", "Download a file from a direct http(s) link. AgentDeck fetches it itself, checks the transfer completed and that the content is a real file and not a web page, and returns where it was saved with its SHA-256. Use this for every download; do not claim a download without calling it. It does not open or run the file.", """{"type":"object","properties":{"url":{"type":"string"},"file_name":{"type":"string","description":"Optional name to save as."},"sha256":{"type":"string","description":"Optional published checksum to check against."}},"required":["url"]}"""),
         Tool("files_list", "List bounded project files in the active task's project, without reading private configuration.", """{"type":"object","properties":{"folder":{"type":"string"}}}"""),
         Tool("file_read", "Read a supported project text file under 20 KB. Credentials and paths outside the task project are denied.", """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"""),
         Tool("image_generate", "Generate an actual image using the user's explicitly enabled image provider. Returns the saved image artifact.", """{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}"""),
@@ -56,7 +57,7 @@ internal static class DeckTools
         var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
             ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications",
-                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "image_generate" or "github_sync" or "communications" } };
+                ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };
     }
 
     // ---- window side ----

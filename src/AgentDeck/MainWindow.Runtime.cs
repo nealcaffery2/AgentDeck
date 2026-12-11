@@ -27,6 +27,7 @@ public partial class MainWindow
     private void InitializeRuntime()
     {
         usage = store.Load<List<Assignment>>("assignments", []);
+        InitializeRouting();
         runs = store.Load<List<RunRecord>>("runs", []);
         for (var i = 0; i < runs.Count; i++)
         {
@@ -160,6 +161,10 @@ public partial class MainWindow
         if (!AskForFolder(prompt)) return;
         var images = draft.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
+        routeTrace = new RouteTrace(prompt); downloadVerified = false;
+        routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
+        // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
+        if (!routineRunning && draft.Count == 0 && NativeTools.DirectDownload(prompt) is { } link && await TryNativeDownloadAsync(prompt, link)) return;
         var mode = ChatMode(RunMode.SelectedItem as string ?? "Ask", project.Root, needs.Edits);
         if (needs.Routines && !needs.Edits) mode = "Ask"; // One scheduler operation, including when a multi-agent mode was selected.
         var orchestrate = mode == "Orchestrate";
@@ -270,6 +275,9 @@ public partial class MainWindow
                     }
                 }
                 ComposerStatus.Text = routeLine;
+                foreach (var (name, excluded) in CapabilityRouter.Consider(Effective(), inventory, needs, DateTimeOffset.Now))
+                    if (excluded is not null) routeTrace.Skip($"{name} excluded: {excluded}");
+                routeTrace.Ok("Selected: " + routeLine);
                 if (needs.Tools || route.Agent is Agent.Ollama or Agent.Hermes || strict) delegated = false;
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n";
             }
@@ -310,6 +318,9 @@ public partial class MainWindow
         RefreshOverview();
         TextBox? streaming = null;
         var status = "Completed";
+        var failure = FailureKind.None;
+        var runClock = System.Diagnostics.Stopwatch.StartNew();
+        var runStart = DateTimeOffset.Now;
         ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => ShowActivity(item));
         try
         {
@@ -398,30 +409,49 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
-                    (ex is UnexecutedToolTaskException || ex is System.Net.Http.HttpRequestException))
+                    RouteFailure.Next(RouteFailure.Classify(ex), 0) != NextStep.Stop)
                 {
-                    // Small local models often say they did something without calling a tool. Try up to three other models
+                    // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing
+                    // network problem gets one more try on the same model; anything else moves to another route. At most three moves
                     // (Codex or Claude first when they are on), then say plainly what would work instead of a dead end.
+                    // Nothing has run yet (session.Calls == 0), so a retry cannot repeat a side effect.
                     var tried = new HashSet<string> { route.Model.Id };
                     var error = ex;
+                    var retried = 0;
                     for (var attempt = 0; ; attempt++)
                     {
                         var failed = route.Model;
+                        var kind = RouteFailure.Classify(error);
+                        routeTrace.Fail($"{failed?.Label ?? route.Agent.ToString()} failed: {RouteFailure.Label(kind)}");
+                        if (RouteFailure.Next(kind, retried) == NextStep.RetrySame)
+                        {
+                            retried++;
+                            routeTrace.Ok("Retrying the same route once after a short wait");
+                            await Task.Delay(1500, cancellation.Token);
+                            try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                            catch (Exception again) when (RouteFailure.Next(RouteFailure.Classify(again), retried) != NextStep.Stop) { error = again; attempt--; continue; }
+                        }
+                        RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
-                        if (error is UnexecutedToolTaskException && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        if (kind is FailureKind.FalseClaim or FailureKind.MissingTool && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
                         CapabilityRoute? fallback;
                         try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
                         if (fallback is null || attempt >= 3)
-                            throw new InvalidOperationException("None of your local models could do this with real tools (they answered without acting). " +
+                        {
+                            routeTrace.Fail(fallback is null ? "No other route can take this task" : "Retry budget for this task is used up");
+                            throw new InvalidOperationException(kind == FailureKind.Network
+                                ? "The local model service could not be reached and no other route is available. Check that Ollama is running, or turn on Codex or Claude Code in Settings."
+                                : "None of your local models could do this with real tools (they answered without acting). " +
                                 "Turn on Codex or Claude Code in Settings, or use a larger local model that supports tools.");
+                        }
                         route = fallback.Choice;
                         if (route.Model is { } next) tried.Add(next.Id);
-                        routeLine = "Fallback: " + fallback.Describe() + " · prior model did not run any tool";
-                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
-                        if (streaming is not null) { ShowAnswer(streaming, "That model answered without acting. Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
+                        routeLine = "Fallback: " + fallback.Describe() + " · prior model: " + RouteFailure.Label(kind);
+                        ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                        if (streaming is not null) { ShowAnswer(streaming, (kind == FailureKind.FalseClaim ? "That model answered without acting." : "That model could not do this.") + " Retrying with " + (route.Model?.Label ?? route.Agent.ToString()) + "."); streaming = null; }
                         try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                        catch (Exception again) when (route.Model is not null && (again is UnexecutedToolTaskException || again is System.Net.Http.HttpRequestException)) { error = again; }
+                        catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
                     }
                 }
             }
@@ -434,6 +464,8 @@ public partial class MainWindow
         catch (Exception ex)
         {
             status = "Failed";
+            failure = RouteFailure.Classify(ex);
+            routeTrace.Fail($"Stopped: {RouteFailure.Label(failure)}. {ShortError(ex)}");
             AddEntry(new Entry("AgentDeck", ShortError(ex), []));
             Log($"{run.Id[..8]} · {ShortError(ex)}");
         }
@@ -443,6 +475,22 @@ public partial class MainWindow
             {
                 if (streaming is not null && streaming.Text.Length == 0)
                     streaming.Text = status;
+                if (capabilityRoster is not null && status != "Cancelled or timed out")
+                {
+                    // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
+                    var completed = status == "Completed";
+                    var verified = completed && (needs.Download ? downloadVerified : needs.Tools && session.SuccessfulCalls > 0);
+                    var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
+                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
+                    if (completed && needs.Download && !downloadVerified)
+                    {
+                        routeTrace.Fail("No download was verified in this run");
+                        AddEntry(new Entry("AgentDeck", "Heads up: AgentDeck did not verify any download in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
+                    }
+                    else if (completed) routeTrace.Ok(verified ? $"Verified: {session.SuccessfulCalls} tool call(s) really ran" : needs.Tools ? "No tool ran, so nothing could be verified" : "Text answer: nothing to verify independently");
+                    routeTrace.Finish(!completed ? "NOT COMPLETED" : verified ? "COMPLETED and verified" : "COMPLETED, unverified", spent);
+                }
+                else routeTrace.Finish(status.ToUpperInvariant());
                 UpdateRun(run with { Status = status, Updated = DateTimeOffset.Now });
                 var lastText = entries.Count > 0 ? entries[^1].Text : "";
                 Notify(lastText.Contains("```question") || status.StartsWith("Plan") ? NotifyEvent.Question : status == "Completed" ? NotifyEvent.Response : NotifyEvent.Notification,

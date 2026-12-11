@@ -1,0 +1,127 @@
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using AgentDeck;
+
+// Adaptive router: hard capability limits, bounded retries, the per-PC track record and the verified built-in download.
+internal static class AdaptiveRoutingChecks
+{
+    private static void Check(bool ok, string message) { if (!ok) throw new InvalidOperationException(message); Console.WriteLine("PASS: " + message); }
+
+    public static async Task RunAsync()
+    {
+        var before = RouteStats.Current;
+        try { Routing(); await DownloadsAsync(); }
+        finally { RouteStats.Current = before; NativeTools.AllowPrivateHosts = false; }
+    }
+
+    private static void Routing()
+    {
+        var now = DateTimeOffset.Now;
+        var settings = new Settings(CodexPaused: true, ClaudePaused: true);
+        var access = new WorkspaceAccess(Browser: true, Files: true, Terminal: true, Routines: true);
+        // The reported failure: a download kept going to a Qwen model that has no execution tools.
+        var qwen = new LocalModel("qwen-chat", ["completion"], Bytes: 2_000_000_000, Parameters: 9);
+        var worker = new LocalModel("worker", ["completion", "tools"], Bytes: 9_000_000_000, Parameters: 14);
+        var second = new LocalModel("second", ["completion", "tools"], Bytes: 12_000_000_000, Parameters: 14);
+        var needs = TaskNeeds.Analyze("Download the installer from https://example.com/setup.exe and tell me how big it is", null, false);
+        Check(needs is { Download: true, Tools: true } && needs.Primary == "download", "A download request is classified as real execution, not text");
+        Check(!TaskNeeds.Analyze("Write code to download a file in this app", null, false).Download && !TaskNeeds.Analyze("How do I download a file with curl?", null, false).Download, "Coding about downloads and questions about downloads are not download tasks");
+        Check(TaskNeeds.Analyze("Download the latest 7-Zip installer", null, false) is { Download: true, Browser: true }, "A download with no link also needs a browser to find the file");
+        RouteStats.Current = new([]);
+        Check(CapabilityRouter.Exclusion(qwen, settings, needs) == "missing execution tools", "A model without execution tools is excluded from a download, with the reason");
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [qwen, worker]), needs, access, [], now).Model == worker, "A download never routes to the cheaper model that lacks tools");
+        try { CapabilityRouter.Select(settings, new Roster(false, false, [qwen]), needs, access, [], now); Check(false, "no eligible route"); }
+        catch (InvalidOperationException) { Check(true, "With no capable route the blocker is reported instead of sending the task to an incapable model"); }
+        Check(WorkspaceSession.Names(needs, null).Contains("download_file"), "Download tasks are given the verified download tool");
+
+        Check(NativeTools.DirectDownload("download https://example.com/a/file.zip")?.AbsolutePath == "/a/file.zip" && NativeTools.DirectDownload("Please download https://example.com/x.pdf for me.") is not null, "A bare download request with one link uses the built-in route");
+        Check(NativeTools.DirectDownload("Download https://a.example/x and https://b.example/y") is null && NativeTools.DirectDownload("Summarize https://example.com/page") is null
+            && NativeTools.DirectDownload("download https://example.com/x.zip then unzip it and install it") is null, "Anything more than one plain download stays with an agent");
+
+        // Failure classes decide the next step.
+        Check(RouteFailure.Classify(new UnexecutedToolTaskException("claimed")) == FailureKind.FalseClaim && RouteFailure.Next(FailureKind.FalseClaim, 0) == NextStep.SwitchRoute, "A false completion claim switches route");
+        Check(RouteFailure.Classify(new HttpRequestException("refused")) == FailureKind.Network && RouteFailure.Next(FailureKind.Network, 0) == NextStep.RetrySame && RouteFailure.Next(FailureKind.Network, 1) == NextStep.SwitchRoute, "A passing network error gets exactly one retry on the same route");
+        Check(RouteFailure.Classify(new HttpRequestException("bad", null, HttpStatusCode.BadRequest)) == FailureKind.MissingTool && Enumerable.Range(0, 5).All(n => RouteFailure.Next(FailureKind.MissingTool, n) == NextStep.SwitchRoute), "A missing capability can never trigger an identical retry");
+        Check(RouteFailure.Next(RouteFailure.Classify(new UnauthorizedAccessException("no")), 0) == NextStep.Stop && RouteFailure.Next(FailureKind.Cancelled, 0) == NextStep.Stop, "Permission refusals and cancellations stop; they are never worked around");
+        Check(RouteFailure.Classify(new InvalidOperationException("You have hit your usage limit")) == FailureKind.UsageLimit && RouteFailure.Classify(new InvalidOperationException("The local model reached its output limit before finishing this step.")) == FailureKind.ContextLimit, "Usage and context limits are told apart from other errors");
+
+        // The track record.
+        var stats = new RouteStats([]);
+        Check(Math.Abs(stats.Score("worker", "download", now) - 0.5) < 1e-9, "A model with no history starts at a neutral score");
+        for (var i = 0; i < 4; i++) stats.Add(new RouteOutcome(now, "worker", "download", false, false, FailureKind.Network, 1, null));
+        Check(Math.Abs(stats.Score("worker", "download", now) - 0.5) < 1e-9 && !stats.Rested("worker", "download", now), "Outages are not held against a model");
+        for (var i = 0; i < 3; i++) stats.Add(new RouteOutcome(now, "worker", "download", false, false, FailureKind.FalseClaim, 1, null));
+        Check(stats.Rested("worker", "download", now) && !stats.Rested("worker", "browser", now) && stats.Score("worker", "download", now) < 0.3, "Three false claims rest a model for that kind of task only");
+        RouteStats.Current = stats;
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker, second]), needs, access, [], now).Model == second, "A rested model is skipped while another can take the task, even when it is smaller");
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker]), needs, access, [], now).Model == worker, "The only capable model is still used rather than leaving no route");
+        Check(CapabilityRouter.Consider(settings, new Roster(false, false, [qwen, worker]), needs, now).Count(c => c.Excluded is not null) == 4, "The inspector lists every executor left out and why");
+        stats.Add(new RouteOutcome(now, "worker", "download", true, true, FailureKind.None, 1, 10));
+        Check(!stats.Rested("worker", "download", now), "One verified success ends the rest");
+        stats.Add(new RouteOutcome(now.AddDays(-40), "second", "download", false, false, FailureKind.FalseClaim, 1, null));
+        Check(stats.Count("second", "download", now) == (0, 0), "Results older than 30 days no longer count");
+        var learned = new RouteStats([]);
+        for (var i = 0; i < 5; i++) { learned.Add(new RouteOutcome(now, "second", "text", true, false, FailureKind.None, 1, 10)); learned.Add(new RouteOutcome(now, "worker", "text", false, false, FailureKind.InvalidOutput, 1, null)); }
+        RouteStats.Current = learned;
+        Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker, second]), TaskNeeds.Analyze("Translate hello", null, false), access, [], now).Model == second, "Past results on this PC outweigh a smaller download size");
+
+        var trace = new RouteTrace("Download requested file");
+        trace.Ok("Task classified: DOWNLOAD"); trace.Skip("qwen excluded: missing execution tools"); trace.Finish("COMPLETED and verified", 0);
+        Check(trace.ToString().Contains("[--] qwen excluded") && trace.ToString().Contains("Model tokens used: 0") && trace.Result == "COMPLETED and verified", "The routing trace records exclusions, tokens and the final result");
+        Check(NativeTools.SafeName("..\\..\\evil.exe", null) == "evil.exe" && NativeTools.SafeName("CON", null) == "download" && NativeTools.SafeName("a/b/report", "application/pdf") == "report.pdf", "Download names cannot leave the folder or use reserved names");
+        Check(NativeTools.Private(IPAddress.Parse("192.168.1.1")) && NativeTools.Private(IPAddress.Parse("100.87.144.23")) && NativeTools.Private(IPAddress.Loopback) && !NativeTools.Private(IPAddress.Parse("8.8.8.8")), "Private, loopback and tailnet addresses are recognized");
+    }
+
+    private static async Task DownloadsAsync()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "AgentDeck-smoke", "dl-" + Guid.NewGuid().ToString("N")[..8]);
+        var payload = new byte[300_000]; Random.Shared.NextBytes(payload);
+        var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        _ = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                var stream = client.GetStream();
+                var request = new StringBuilder(); var one = new byte[1];
+                while (!request.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal) && await stream.ReadAsync(one, stop.Token) == 1) request.Append((char)one[0]);
+                var path = request.ToString().Split(' ')[1];
+                async Task Send(string head, byte[] body) { await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nConnection: close\r\n" + head + "\r\n\r\n"), stop.Token); await stream.WriteAsync(body, stop.Token); }
+                if (path == "/file.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload);
+                else if (path == "/named") await Send($"Content-Type: application/zip\r\nContent-Disposition: attachment; filename=\"..\\\\up\\\\tool.zip\"\r\nContent-Length: {payload.Length}", payload);
+                else if (path == "/login.zip") await Send("Content-Type: text/html", Encoding.ASCII.GetBytes("<!DOCTYPE html><html><body>Sign in</body></html>"));
+                else if (path == "/sneaky.zip") await Send("Content-Type: application/zip", Encoding.ASCII.GetBytes("  <html><body>Error 403</body></html>"));
+                else if (path == "/short.bin") await Send($"Content-Type: application/octet-stream\r\nContent-Length: {payload.Length}", payload[..1000]);
+                else await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"), stop.Token);
+            }
+        });
+        Uri Link(string path) => new($"http://127.0.0.1:{port}{path}");
+        async Task<Exception?> Fails(string path) { try { await NativeTools.DownloadAsync(Link(path), folder, null, stop.Token); return null; } catch (Exception ex) { return ex; } }
+        try
+        {
+            NativeTools.AllowPrivateHosts = false;
+            Check(await Fails("/file.bin") is HttpRequestException && !Directory.EnumerateFiles(folder).Any(), "Downloads may not reach this PC or the private network");
+            NativeTools.AllowPrivateHosts = true;
+            var lines = new List<string>();
+            var saved = await NativeTools.DownloadAsync(Link("/file.bin"), folder, lines.Add, stop.Token);
+            Check(File.Exists(saved.Path) && saved.Bytes == payload.Length && saved.Sha256 == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)).ToLowerInvariant()
+                && (await File.ReadAllBytesAsync(saved.Path)).AsSpan().SequenceEqual(payload), "A download is saved in the requested folder with matching size and SHA-256");
+            Check((await NativeTools.DownloadAsync(Link("/file.bin"), folder, null, stop.Token)).Path.EndsWith("file (2).bin", StringComparison.Ordinal), "A second download does not overwrite the first");
+            var named = await NativeTools.DownloadAsync(Link("/named"), folder, null, stop.Token);
+            Check(Path.GetDirectoryName(named.Path) == folder && Path.GetFileName(named.Path) == "tool.zip", "A server-supplied file name cannot escape the download folder");
+            Check(await Fails("/login.zip") is DownloadVerificationException page && page.Message.Contains("web page"), "A sign-in page served in place of the file is rejected");
+            Check(await Fails("/sneaky.zip") is DownloadVerificationException, "An HTML error page labelled as a zip is rejected by its content");
+            Check(await Fails("/short.bin") is not null, "A transfer that ends early is not reported as a completed download");
+            Check(await Fails("/missing") is HttpRequestException { StatusCode: HttpStatusCode.NotFound }, "A missing file reports the server's answer");
+            try { await NativeTools.DownloadAsync(Link("/file.bin"), folder, null, stop.Token, expectedSha256: new string('0', 64)); Check(false, "checksum"); }
+            catch (DownloadVerificationException) { Check(true, "A file that does not match its published checksum is not kept"); }
+            Check(Directory.GetFiles(folder).Select(Path.GetFileName).Order().SequenceEqual(new[] { "file (2).bin", "file.bin", "tool.zip" }), "Rejected and partial downloads leave nothing behind");
+        }
+        finally { stop.Cancel(); listener.Stop(); try { Directory.Delete(folder, true); } catch (IOException) { } }
+    }
+}

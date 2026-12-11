@@ -24,6 +24,7 @@ public partial class MainWindow
         ("/workers", "Open the shared mesh job queue"),
         ("/connectors", "Open Connectors"),
         ("/settings", "Open Settings"),
+        ("/routing", "See why the last message went where it did"),
     ];
 
     private Popup? suggest;
@@ -153,6 +154,7 @@ public partial class MainWindow
                 break;
             case "/connectors": ShowConnectors(this, new RoutedEventArgs()); break;
             case "/settings": ShowSettings(this, new RoutedEventArgs()); break;
+            case "/routing": ShowRouting(); break;
         }
         return true;
     }

@@ -20,6 +20,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
+            await AdaptiveRoutingChecks.RunAsync();
             await GeneralWorkspaceChecks.RunAsync();
             await ComputeChecks.RunAsync();
             return 0;
@@ -35,6 +36,7 @@ static async Task<int> RunAsync(string[] args)
         LocalSkillChecks.Run();
         SmartChecks.Run();
         CapabilityChecks.Run();
+        await AdaptiveRoutingChecks.RunAsync();
         await GeneralWorkspaceChecks.RunAsync();
         await ComputeChecks.RunAsync();
         VaultChecks.Run();
