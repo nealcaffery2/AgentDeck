@@ -66,12 +66,27 @@ public partial class MainWindow
         Func<CancellationToken, Task> afterSignIn = _ => Task.CompletedTask; // set to AutoLink once the repository controls exist
         var signIn = Action("Sign in with browser", async ct =>
         {
+            // Already signed in to GitHub on this PC (GitHub CLI): use that, no code to type. A second account still goes through the browser.
+            try
+            {
+                var known = GitAccounts.Select(a => a.Login).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var fresh = (await GitHubSync.Import(ct)).Where(a => !known.Contains(a.Login)).ToArray();
+                if (fresh.Length > 0)
+                {
+                    foreach (var saved in fresh) SaveGitAccount(saved);
+                    Accounts(fresh[0].Login); status.Text = $"Connected {string.Join(", ", fresh.Select(a => a.Login))} from this PC's GitHub login. No code needed.";
+                    await afterSignIn(ct); return;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.Net.Http.HttpRequestException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception) { /* no usable saved login: sign in below */ }
             var start = new ProcessStartInfo(ToolPath.Find("gh") ?? throw new InvalidOperationException("Install GitHub CLI from cli.github.com, then retry, or add an access token below."))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             foreach (var key in new[] { "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST" }) start.Environment.Remove(key);
             foreach (var arg in new[] { "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key" }) start.ArgumentList.Add(arg);
             using var cli = Process.Start(start) ?? throw new InvalidOperationException("Could not start GitHub sign-in.");
             using var stop = ct.Register(() => { try { if (!cli.HasExited) cli.Kill(true); } catch (InvalidOperationException) { } });
+            Window? codeWindow = null;
+            using var closeCode = new Disposer(() => codeWindow?.Close());
             cli.StandardInput.Close();
             var output = cli.StandardOutput.ReadToEndAsync(ct);
             status.Text = "Starting GitHub sign-in…";
@@ -82,9 +97,26 @@ public partial class MainWindow
                 if (System.Text.RegularExpressions.Regex.Match(line, @"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b") is { Success: true } found) code = found.Value;
                 if (line.Contains("https://github.com/login/device", StringComparison.Ordinal) && code is not null)
                 {
-                    try { Clipboard.SetText(code); } catch (System.Runtime.InteropServices.ExternalException) { }
+                    var copied = TryCopy(code);
+                    status.Text = $"Your code: {code}{(copied ? "  (copied)" : "")}\nEnter it on the GitHub page and approve. This screen updates when you finish.";
+                    // The browser covers AgentDeck, so the code also sits in a small window that stays on top until sign-in ends.
+                    var shown = code;
+                    var copy = new Button { Content = "Copy code", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 12, 8, 0) };
+                    copy.Click += (_, _) => copy.Content = TryCopy(shown) ? "Copied" : "Copy failed, type it";
+                    var open = new Button { Content = "Open GitHub", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 12, 0, 0), IsDefault = true };
+                    open.Click += (_, _) => Process.Start(new ProcessStartInfo("https://github.com/login/device") { UseShellExecute = true });
+                    codeWindow = new Window
+                    {
+                        Title = "GitHub sign-in code", Topmost = true, SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
+                        Owner = LiveOwner(this), WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = (Brush)FindResource("Panel"),
+                        Content = new StackPanel { Margin = new Thickness(24), Children = {
+                            new TextBlock { Text = "Type this code on the GitHub page", Foreground = (Brush)FindResource("Muted") },
+                            new TextBox { Text = shown, IsReadOnly = true, BorderThickness = new Thickness(0), Background = Brushes.Transparent, Foreground = (Brush)FindResource("Text"), FontFamily = new FontFamily("Consolas"), FontSize = 34, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) },
+                            new TextBlock { Text = (copied ? "It is copied, so you can paste it. " : "Copying did not work, so type it in. ") + "This closes when you finish.", Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0) },
+                            new StackPanel { Orientation = Orientation.Horizontal, Children = { copy, open } } } },
+                    };
+                    codeWindow.Show();
                     Process.Start(new ProcessStartInfo("https://github.com/login/device") { UseShellExecute = true });
-                    status.Text = $"Your code: {code}  (copied)\nPaste it on the GitHub page that just opened and approve. This screen updates when you finish.";
                 }
             }
             await cli.WaitForExitAsync(ct); await output;
@@ -213,4 +245,18 @@ public partial class MainWindow
             await AutoLink(ct);
         });
     }
+
+    /// <summary>Copies text and says whether it really landed. The clipboard is often held by another app for a moment, and the old code said "copied" either way.</summary>
+    internal static bool TryCopy(string text)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try { Clipboard.SetDataObject(text, true); if (Clipboard.GetText() == text) return true; }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            Thread.Sleep(60);
+        }
+        return false;
+    }
+
+    private sealed class Disposer(Action done) : IDisposable { public void Dispose() => done(); }
 }
