@@ -587,7 +587,8 @@ internal static class WorkspaceUiChecks
             "Swarm chat keeps a per-project thread that the next agent reads");
         File.Delete(window.SwarmFile("swarm-test"));
         Require(window.NoAgentReason().StartsWith("No agent") && window.NoAgentReason().Contains("Settings"), "With no agent available the composer says which providers are out and why");
-        Require(((System.Windows.Controls.TextBlock)window.FindName("VersionText")).Text.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · "), "The header shows the installed version and build");
+        Require(window.FindName("VersionText") is null && MainWindow.BuildLabel.StartsWith("v0.") && MainWindow.BuildLabel.Contains(" · ")
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Settings.cs")).Contains("$\"{BuildLabel}, update notices"), "The version and build live in Settings, Updates, not the top bar");
         window.StartRemote();
         using (var http = new System.Net.Http.HttpClient())
         {

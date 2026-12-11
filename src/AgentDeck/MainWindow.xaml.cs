@@ -38,7 +38,6 @@ public partial class MainWindow : Window
         Vault.ReloadKeys(store);
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
-        VersionText.Text = BuildLabel;
         ProjectsColumn.MinWidth = ProjectsMinimumWidth;
         InitWorkspace();
         InitCompute();

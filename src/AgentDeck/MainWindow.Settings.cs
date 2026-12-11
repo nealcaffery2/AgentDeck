@@ -138,10 +138,9 @@ public partial class MainWindow
         var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
 
         // Updates
-        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString(3);
         var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify, Margin = new Thickness(0, 0, 0, 8) };
         var updateFolder = new TextBox { Text = settings.UpdateFolder, Margin = new Thickness(0, 4, 0, 8), ToolTip = "The AgentDeck source folder to look in. Empty finds it automatically from this app's own folder." };
-        var updateStatus = Note($"Running AgentDeck {version}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
+        var updateStatus = Note($"Running AgentDeck {BuildLabel}, built {File.GetLastWriteTime(RunningExe):MMM d, h:mm tt}.");
         var checkNow = new Button { Content = "Check now", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left };
         var restartNow = new Button { Content = "Refresh (restart AgentDeck)", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         checkNow.Click += async (_, _) =>
@@ -359,7 +358,7 @@ public partial class MainWindow
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
-        Section(Page("Updates", "", () => $"Version {version}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
+        Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");
         loginsPage.Children.Add(Note("Every model can sign in, in AgentDeck's Browser tab or in Chrome. AgentDeck types the password and 2FA code itself, only on the saved site, and removes them from anything the model reads. " +
