@@ -208,7 +208,7 @@ public partial class MainWindow
         }
         body.Children.Add(Muted("Codex and Claude receive the services you turn on. Sign in separately for each (no key) or paste an API key. Local models do not use these hosted MCP servers. Keys stay encrypted for your Windows account."));
         var rows = new List<(ConnectorDef Def, CheckBox On, PasswordBox Key)>();
-        var github = new Button { Content = "Manage GitHub accounts and repository sync…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12) };
+        var github = new Button { Content = "GitHub accounts and sync…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 12) };
         github.Click += ShowGitHub; body.Children.Add(github);
         var native = new WrapPanel();
         var emailPhone = new Button { Content = "Email and phone setup", Margin = new Thickness(0, 0, 6, 8) }; emailPhone.Click += ShowCommunications; native.Children.Add(emailPhone);

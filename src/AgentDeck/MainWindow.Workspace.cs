@@ -38,7 +38,7 @@ public partial class MainWindow
         Closed += (_, _) => toolsStop.Cancel();
         taskToolPipe = DeckTools.Host((name, args, session) => Dispatcher.InvokeAsync(() => SessionTool(name, args, session)).Task.Unwrap(), toolsStop.Token);
         // Projects keep at least ~3 rows; tools, agents and models scroll below them.
-        ProjectsPanel.SizeChanged += (_, _) => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 330);
+        ProjectsPanel.SizeChanged += (_, _) => SizeSidebar();
         Loaded += (_, _) => Dispatcher.InvokeAsync(() => ShowTool("Activity", false), System.Windows.Threading.DispatcherPriority.Loaded);
         Closed += (_, _) =>
         {
@@ -216,7 +216,8 @@ public partial class MainWindow
         FitWorkspace(((FrameworkElement)Content).ActualWidth);
         ActivityView.Visibility = name == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, view) in tools)
-            view.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
+            if (view.Parent == ToolHost) view.Visibility = key == name ? Visibility.Visible : Visibility.Collapsed;
+        if (name == "Browser" && browserWindow is { } popped) { popped.WindowState = WindowState.Normal; popped.Activate(); name = tool = "Activity"; ActivityView.Visibility = Visibility.Visible; }
         if (animate) Motion.Fade(name == "Activity" ? ActivityView : tools[name]);
         UpdateLayout();
         foreach (var tab in ToolTabs.Children.OfType<Button>())

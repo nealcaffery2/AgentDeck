@@ -71,6 +71,14 @@ public partial class MainWindow
         });
         DockPanel.SetDock(outside, Dock.Right);
         bar.Children.Add(outside);
+        var popOut = BrowserButton("\uE8A7", "Pop out or dock the browser", ToggleBrowserWindow);
+        DockPanel.SetDock(popOut, Dock.Right);
+        bar.Children.Add(popOut);
+        var done = new Button { Content = "I'm done", Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(12, 4, 12, 4), BorderBrush = (Brush)FindResource("Mint"),
+            Foreground = (Brush)FindResource("Mint"), Background = Brushes.Transparent, ToolTip = "Tell the agent you finished in the browser so it takes back over" };
+        done.Click += (_, _) => HandBrowserBack();
+        DockPanel.SetDock(done, Dock.Right);
+        bar.Children.Add(done);
         bar.Children.Add(browserAddress);
 
         browserPages = new Grid();
@@ -251,5 +259,38 @@ public partial class MainWindow
         if (!text.Any(char.IsWhiteSpace) && text.Contains('.') &&
             Uri.TryCreate("https://" + text, UriKind.Absolute, out url)) return url;
         return new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
+    }
+
+    private Window? browserWindow;
+
+    // Moves the browser into its own resizable window (maximize, minimize, snap) and back into the side panel.
+    private void ToggleBrowserWindow()
+    {
+        if (!tools.TryGetValue("Browser", out var view)) return;
+        if (browserWindow is { } open) { open.Close(); return; }
+        ToolHost.Children.Remove(view);
+        view.Visibility = Visibility.Visible;
+        var host = new Border { Background = (Brush)FindResource("Panel"), Padding = new Thickness(12), Child = view };
+        browserWindow = new Window { Title = "AgentDeck browser", Owner = this, Width = Math.Max(900, ActualWidth * 0.7), Height = Math.Max(640, ActualHeight * 0.8),
+            Content = host, Background = (Brush)FindResource("Panel"), WindowStartupLocation = WindowStartupLocation.CenterOwner, Icon = Icon };
+        browserWindow.Closed += (_, _) =>
+        {
+            host.Child = null;
+            browserWindow = null;
+            if (!ToolHost.Children.Contains(view)) ToolHost.Children.Add(view);
+            view.Visibility = tool == "Browser" ? Visibility.Visible : Visibility.Collapsed;
+        };
+        browserWindow.Show();
+        ShowTool("Activity", false);
+    }
+
+    // "I'm done": the person finished a step in the browser (a sign-in, a captcha, a choice); the agent continues from the page as it is now.
+    private async void HandBrowserBack()
+    {
+        if (activeRun is not null) return;
+        var page = BrowserWeb?.Source?.AbsoluteUri;
+        Prompt.Text = page is null ? "I'm done in the browser. Take back over and continue." : $"I'm done in the browser (now on {page}). Take back over and continue.";
+        if (browserWindow is { } window) window.WindowState = WindowState.Minimized;
+        await SubmitAsync();
     }
 }

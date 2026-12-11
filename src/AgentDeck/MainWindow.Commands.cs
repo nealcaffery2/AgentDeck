@@ -204,9 +204,15 @@ public partial class MainWindow
         WelcomeGoal.Children.Clear();
         AddEntry(new Entry("AgentDeck", goal.Kind == "recurring" ? "Recurring agent: it keeps this chat and can run routines on a schedule." : $"End goal: {goal.EndGoal}", []));
         RefreshOverview();
+        // The agent opens the conversation about the goal right away instead of waiting for a first message.
+        if (goal is { Kind: "one-off", EndGoal: { Length: > 0 } end } && activeRun is null)
+        {
+            Prompt.Text = end;
+            Dispatcher.BeginInvoke(async () => await SubmitAsync(), System.Windows.Threading.DispatcherPriority.Background);
+        }
     }
 
-    internal string GoalContext() => Goal is { Kind: "one-off", EndGoal: { Length: > 0 } end } ? $"The user's end goal for this chat: {end}. Work toward it and say plainly when it is done.\n" : "";
+    internal string GoalContext() => Goal is { Kind: "one-off", EndGoal: { Length: > 0 } end } ? $"The user's end goal for this chat: {end}. Work toward it and say plainly when it is done. On your first reply, say in a line how you will approach it, then ask the few questions you need answered before doing long work.\n" : "";
 
     // Asked once per new chat: one-off task (with an end goal) or a recurring agent.
     internal void AskGoal()

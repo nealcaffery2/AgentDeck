@@ -19,8 +19,12 @@ public partial class MainWindow
     internal static string PreviewOf(Entry entry) =>
         (entry.Author == "You" ? "You: " : "") + Cap(TextSafety.Answer(entry.Text).Replace('\n', ' ').Trim(), 90);
 
+    // Chats keep room for up to six rows; with fewer chats the agents and models below get the space.
+    private void SizeSidebar() => SidebarBottom.MaxHeight = Math.Max(140, ProjectsPanel.ActualHeight - 112 - Math.Clamp(ProjectsList.Items.Count * 48, 64, 288));
+
     internal void RefreshSidebar()
     {
+        Dispatcher.BeginInvoke(SizeSidebar, System.Windows.Threading.DispatcherPriority.Loaded);
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
