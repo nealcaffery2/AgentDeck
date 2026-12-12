@@ -154,6 +154,20 @@ public partial class MainWindow
         };
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
+        // Jarvis
+        var jarvisOn = new CheckBox { Content = Wrapped("Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D (or click the Jarvis button), then ask for anything"), IsChecked = settings.Jarvis };
+        var jarvisVoice = Pick(JarvisVoices.Select(JarvisVoiceName).ToArray(), JarvisVoiceName(settings.JarvisVoice));
+        var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CJarvis, stop\u201D to cut him off or cancel a run.");
+        var jarvisTest = new Button { Content = "Hear this voice", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        jarvisTest.Click += async (_, _) =>
+        {
+            jarvisTest.IsEnabled = false;
+            if (!File.Exists(KokoroModel)) jarvisTest.Content = "Downloading the voice once (164 MB)\u2026";
+            await LoadVoiceAsync(null);
+            jarvisTest.Content = "Hear this voice"; jarvisTest.IsEnabled = true;
+            await SayAsync("Good evening. All systems are online. What shall we work on?", JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)]);
+        };
+
         void Save()
         {
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
@@ -171,12 +185,14 @@ public partial class MainWindow
                 LocalModel = model.SelectedItem is string name ? name == "Automatic" ? null : roster.Models.FirstOrDefault(m => m.Label == name)?.Id ?? name : settings.LocalModel,
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
                 CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
+                Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
             this.notify = readNotify();
             store.Save("notify", this.notify);
             store.Save("settings", settings);
+            ApplyJarvis();
             if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
@@ -358,6 +374,7 @@ public partial class MainWindow
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
+        Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote);
         Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");
