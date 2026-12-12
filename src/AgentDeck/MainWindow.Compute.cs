@@ -51,6 +51,9 @@ public partial class MainWindow
     {
         var detail = TextSafety.Clean(args.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (detail.Length > 32000) return false;
+        // In the task's own chat the request is a card in the conversation (an editable draft for an email or text), like Grok's;
+        // anywhere else it stays a dialog so it is never missed.
+        if (WorkspaceSession.Current.Value is { } asking && project?.Id == asking.ProjectId && IsVisible) return ReviewInline(title, prompt, args, detail, ct);
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, FontSize = 15, Margin = new Thickness(0, 0, 0, 12) });
         body.Children.Add(new TextBox { Text = detail, IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
@@ -58,10 +61,60 @@ public partial class MainWindow
         var allow = new Button { Content = "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Decline", Style = (Style)FindResource("QuietButton"), IsCancel = true };
         buttons.Children.Add(allow); buttons.Children.Add(deny); body.Children.Add(buttons);
-        var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize, Background = (Brush)FindResource("Panel") };
+        var dialog = new Window { Owner = LiveOwner(this), Title = title, Content = body, Width = 600, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         allow.Click += (_, _) => dialog.DialogResult = true; deny.Click += (_, _) => dialog.DialogResult = false;
         using var cancelled = ct.Register(() => Dispatcher.BeginInvoke(() => { if (dialog.IsVisible) dialog.Close(); }));
         return !ct.IsCancellationRequested && dialog.ShowDialog() == true;
+    }
+
+    // Waits on a nested frame, as ShowDialog does, so every caller keeps its yes/no answer.
+    private bool ReviewInline(string title, string prompt, JsonObject args, string detail, CancellationToken ct)
+    {
+        var draft = args["to"] is not null && args["text"] is not null;
+        var body = new StackPanel();
+        body.Children.Add(new TextBlock { Text = draft ? (args["service"]?.ToString() == "phone" ? "Text message" : "Email") : title, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        var fields = new Dictionary<string, TextBox>();
+        TextBox Field(string label, string key, bool multi = false)
+        {
+            var box = new TextBox { Text = args[key]?.ToString() ?? "", AcceptsReturn = multi, TextWrapping = TextWrapping.Wrap, MinHeight = multi ? 140 : 30, MaxHeight = multi ? 360 : 60,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 2, 0, 8) };
+            System.Windows.Automation.AutomationProperties.SetName(box, label);
+            body.Children.Add(new TextBlock { Text = label, Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
+            body.Children.Add(box);
+            return fields[key] = box;
+        }
+        if (draft)
+        {
+            if (args["from_identity"] is { } from) body.Children.Add(new TextBlock { Text = "From  " + from, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
+            Field("To", "to");
+            if (args["service"]?.ToString() != "phone") Field("Subject", "subject");
+            Field(args["service"]?.ToString() == "phone" ? "Message" : "Body", "text", true);
+        }
+        else
+        {
+            body.Children.Add(new TextBlock { Text = prompt, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
+            body.Children.Add(new Expander { Header = "Details", Content = new TextBox { Text = detail, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, MaxHeight = 260,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12 }, Margin = new Thickness(0, 0, 0, 8) });
+        }
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var ok = false;
+        void Decide(bool yes) { ok = yes; frame.Continue = false; }
+        var yes = new Button { Content = draft ? (args["service"]?.ToString() == "phone" ? "Send text" : "Send") : "Allow once", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), IsDefault = false };
+        var no = new Button { Content = draft ? "Discard" : "Decline", Style = (Style)FindResource("QuietButton") };
+        yes.Click += (_, _) => Decide(true); no.Click += (_, _) => Decide(false);
+        body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { no, yes } });
+        var card = new Border { Child = body, MaxWidth = 680, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(14, 4, 0, 12), Padding = new Thickness(16, 12, 16, 12),
+            CornerRadius = new CornerRadius(14), BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
+        System.Windows.Automation.AutomationProperties.SetName(card, title);
+        ConversationContent.Children.Insert(ConversationContent.Children.IndexOf(ThinkingRow), card);
+        ConversationScroll.ScrollToEnd();
+        Notify(NotifyEvent.Question, title);
+        using (ct.Register(() => Dispatcher.BeginInvoke(() => Decide(false))))
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        ConversationContent.Children.Remove(card);
+        if (!ok || ct.IsCancellationRequested) return false;
+        foreach (var (key, box) in fields) args[key] = box.Text; // what the owner edited is what goes out
+        return true;
     }
 
     private async Task<ComputeProbe[]> RefreshComputeAsync()

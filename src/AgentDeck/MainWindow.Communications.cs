@@ -31,6 +31,7 @@ public partial class MainWindow
             session.OutboundAttempts[key] = "Error: this outbound request is awaiting an owner decision. It will not be submitted twice.";
             var review = (JsonObject)args.DeepClone(); review["from_identity"] = account.Identity;
             if (!ReviewToolAction("Approve " + service + " " + action, "Review the recipient and exact content. Provider charges may apply. Allow this action once?", review, ct)) return session.OutboundAttempts[key] = "Error: outbound communication was declined. Nothing was sent.";
+            foreach (var field in new[] { "to", "subject", "text" }) if (review[field] is { } edited) args[field] = edited.DeepClone();
             session.OutboundAttempts[key] = "Error: this outbound request was already attempted. Its outcome may be unknown; check message/call history before retrying. AgentDeck will not resend automatically.";
             var result = await Communications.Act(service, account, action, args, ct);
             AgentActivity.Report(ActivityKind.Connector, service == "email" ? "agentmail" : "agentphone");
