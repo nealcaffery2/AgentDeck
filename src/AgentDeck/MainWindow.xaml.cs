@@ -674,7 +674,7 @@ public partial class MainWindow : Window
         own.GotKeyboardFocus += (_, _) => field.BorderBrush = (Brush)FindResource("Mint");
         own.LostKeyboardFocus += (_, _) => field.BorderBrush = (Brush)FindResource("Line");
         System.Windows.Automation.AutomationProperties.SetName(own, "Your own answer");
-        var hint = new TextBlock { Text = question.Multi ? "Anything to add? (optional)" : "Or type your own answer…", Foreground = (Brush)FindResource("Muted"),
+        var hint = new TextBlock { Text = question.Multi ? "Anything to add? (optional)" : question.Options.Length == 0 ? "Type your answer…" : "Or type your own answer…", Foreground = (Brush)FindResource("Muted"),
             Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         void Hint() => hint.Visibility = own.Text.Length == 0 && !own.IsKeyboardFocused ? Visibility.Visible : Visibility.Collapsed;
         own.TextChanged += (_, _) => Hint();

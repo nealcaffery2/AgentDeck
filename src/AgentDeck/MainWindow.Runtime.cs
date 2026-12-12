@@ -878,7 +878,7 @@ public partial class MainWindow
     }
 
     // Lets any agent stop and ask; AgentDeck renders the block as a question card.
-    internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options. The user may also write their own answer. Do not ask when a sensible default exists.";
+    internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options, or an empty list to ask for a typed answer (a name, address, amount). The user may also write their own answer. Do not ask when a sensible default exists.";
 
     internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
     internal const string DeckToolsHint = "AgentDeck supplies task-specific tools through MCP server agentdeck. Use the supplied browser, project file, terminal, generation and routine tools when available. The right panel shows their actual activity. Use routine_create to save schedules; describing a schedule does not create it. Never claim a tool action without its successful result. Skills describe workflows but do not grant missing tools.";
