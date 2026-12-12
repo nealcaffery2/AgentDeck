@@ -18,6 +18,10 @@ internal static class Approvals
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
 
+    /// <summary>What "Always allow" remembers: the exact command or file, but browser control as a whole (its detail is the chat goal, which changes every message).</summary>
+    public static string AlwaysKey(string title, string detail) =>
+        title is "Control pages in AgentDeck's browser?" or "Sign in with a saved login?" ? title : title + "\n" + detail;
+
     /// <summary>Reads the reviewer's JSON reply; anything unclear is not an approval.</summary>
     public static (bool Allow, string Reason) Verdict(string reply)
     {
@@ -47,6 +51,8 @@ public partial class MainWindow
         var mode = Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId));
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
         if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");
+        var key = Approvals.AlwaysKey(title, detail);
+        if (session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
         string? note = null;
         if (mode == Approvals.AutoReview)
         {
@@ -54,8 +60,11 @@ public partial class MainWindow
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
         }
-        return await AskInChatAsync(title, detail, note) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
+        return await AskInChatAsync(title, detail, note, key) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
+
+    // "Always allow" answers, per chat, until AgentDeck closes. shortcut: in memory only; persist per chat if people want it to survive restarts.
+    private readonly Dictionary<string, HashSet<string>> alwaysAllowed = [];
 
     private async Task<(bool Allow, string Reason)> AutoReviewAsync(string goal, string title, string detail, CancellationToken stop)
     {
@@ -79,7 +88,7 @@ public partial class MainWindow
     }
 
     /// <summary>Allow / Deny card inside the chat that asked, like Grok Bot's inline approvals. It stays with the chat when you switch away and back.</summary>
-    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null)
+    internal Task<bool> AskInChatAsync(string title, string detail, string? note = null, string? alwaysKey = null)
     {
         var session = WorkspaceSession.Current.Value;
         if (session is null || !live.TryGetValue(session.ProjectId, out var chat))
@@ -106,7 +115,19 @@ public partial class MainWindow
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
         allow.Click += (_, _) => Answer(true, "Allowed");
         deny.Click += (_, _) => Answer(false, "Denied");
-        buttons.Children.Add(allow); buttons.Children.Add(deny);
+        buttons.Children.Add(allow);
+        if (alwaysKey is not null)
+        {
+            var always = new Button { Content = "Always allow", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0), ToolTip = "Allow this every time in this chat until AgentDeck closes" };
+            always.Click += (_, _) =>
+            {
+                if (!alwaysAllowed.TryGetValue(session.ProjectId, out var set)) alwaysAllowed[session.ProjectId] = set = [];
+                set.Add(alwaysKey);
+                Answer(true, "Always allowed in this chat");
+            };
+            buttons.Children.Add(always);
+        }
+        buttons.Children.Add(deny);
         var words = new StackPanel();
         words.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14 });
         words.Children.Add(new TextBox

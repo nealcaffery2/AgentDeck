@@ -73,6 +73,10 @@ internal static class AdaptiveRoutingChecks
             "Every prompt and error uses AgentDeck's own dialog, never the grey Windows MessageBox");
         Check(Approvals.Verdict("{\"allow\": true, \"reason\": \"build output only\"}") == (true, "build output only") && !Approvals.Verdict("sure, go ahead").Allow && !Approvals.Verdict("{\"allow\": \"yes\"}").Allow,
             "Auto review allows only an explicit JSON allow: true; anything unclear goes to you");
+        Check(Approvals.AlwaysKey("Run in the Terminal?", "dotnet build") != Approvals.AlwaysKey("Run in the Terminal?", "Remove-Item C:\\ -Recurse")
+            && Approvals.AlwaysKey("Control pages in AgentDeck's browser?", "goal one") == Approvals.AlwaysKey("Control pages in AgentDeck's browser?", "goal two")
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("\"Control pages in AgentDeck's browser?\""),
+            "Always allow covers only that exact command or file, but browser control for the whole chat");
         Check(System.Text.Json.JsonSerializer.Deserialize<AgentProfile>("{\"Id\":\"a\",\"Name\":\"Old\",\"Thinker\":\"Claude\"}")!.Approvals == Approvals.Ask && Approvals.Of(new AgentProfile("b", "B", "Claude", Approvals: "bogus")) == Approvals.Ask,
             "Agents saved before approval modes (or with an unknown mode) ask in the chat");
         var gate = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));
