@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AgentDeck;
 
 internal enum Agent { Codex, Claude, Ollama, Droid, Hermes, Gemini, Grok }
-internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models);
+internal sealed record Roster(bool Codex, bool Claude, LocalModel[] Models, bool Gemini = false, bool Grok = false);
 internal sealed record Assignment(DateTimeOffset At, Agent Agent, int Weight, bool Succeeded, int? Input, int? Output);
 internal sealed record RunRecord(string Id, string Project, string Objective, string Status, DateTimeOffset Updated);
 internal sealed record RunEvent(Agent Agent, string Stage, string? Output = null, bool Final = false);

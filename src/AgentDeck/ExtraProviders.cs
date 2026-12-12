@@ -45,6 +45,13 @@ internal sealed record CliAgent(string Label, string Command, string Install, st
         "In PowerShell: irm https://x.ai/cli/unified/install.ps1 | iex, then grok login (SuperGrok, X Premium or Cursor account) or set XAI_API_KEY.",
         ["-p", "--permission-mode", "plan"]); // bare -p: Grok reads the whole prompt from stdin
 
+    /// <summary>Installed and signed in (its own sign-in file or API key), so smart routing may pick it without asking.</summary>
+    public bool Ready => ToolPath.Find(Command) is not null && (Command == "gemini"
+        ? File.Exists(Path.Combine(Home, ".gemini", "oauth_creds.json")) || Key("GEMINI_API_KEY") || Key("GOOGLE_API_KEY")
+        : File.Exists(Path.Combine(Home, ".grok", "auth.json")) || Key("XAI_API_KEY"));
+    private static string Home => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static bool Key(string name) => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(name));
+
     // PowerShell for the tour's Set up button: install the CLI if it is missing, then its own browser sign-in. No key to paste.
     public string SetupScript => Command == "gemini"
         ? "if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { winget install --id OpenJS.NodeJS.LTS -e --accept-source-agreements --accept-package-agreements; " +

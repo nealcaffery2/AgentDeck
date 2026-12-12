@@ -118,7 +118,7 @@ internal static class AdaptiveRoutingChecks
         RouteStats.Current = stats;
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker, second]), needs, access, [], now).Model == second, "A rested model is skipped while another can take the task, even when it is smaller");
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker]), needs, access, [], now).Model == worker, "The only capable model is still used rather than leaving no route");
-        Check(CapabilityRouter.Consider(settings, new Roster(false, false, [qwen, worker]), needs, now).Count(c => c.Excluded is not null) == 4, "The inspector lists every executor left out and why");
+        Check(CapabilityRouter.Consider(settings, new Roster(false, false, [qwen, worker]), needs, now).Count(c => c.Excluded is not null) == 6, "The inspector lists every executor left out and why, Gemini CLI and Grok Build included");
         stats.Add(new RouteOutcome(now, "worker", "download", true, true, FailureKind.None, 1, 10));
         Check(!stats.Rested("worker", "download", now), "One verified success ends the rest");
         stats.Add(new RouteOutcome(now.AddDays(-40), "second", "download", false, false, FailureKind.FalseClaim, 1, null));
@@ -127,6 +127,26 @@ internal static class AdaptiveRoutingChecks
         for (var i = 0; i < 5; i++) { learned.Add(new RouteOutcome(now, "second", "text", true, false, FailureKind.None, 1, 10)); learned.Add(new RouteOutcome(now, "worker", "text", false, false, FailureKind.InvalidOutput, 1, null)); }
         RouteStats.Current = learned;
         Check(CapabilityRouter.Select(settings, new Roster(false, false, [worker, second]), TaskNeeds.Analyze("Translate hello", null, false), access, [], now).Model == second, "Past results on this PC outweigh a smaller download size");
+
+        // Category leaders from the 2026-12 model study.
+        RouteStats.Current = new([]);
+        var open = new Settings(ClaudePaused: false, CodexPaused: false, ClaudeCreditsOff: true);
+        var all = new Roster(true, true, [worker], Gemini: true, Grok: true);
+        var math = TaskNeeds.Analyze("Prove that the square root of 2 is irrational", null, false);
+        Check(math.Lead == "math" && CapabilityRouter.Select(open, all, math, access, [], now).Agent == Agent.Codex, "Math goes to Codex, the math leader");
+        Check(CapabilityRouter.Select(open with { CodexPaused = true }, all, math, access, [], now).Agent == Agent.Claude, "With Codex paused, math falls to the runner-up");
+        var design = TaskNeeds.Analyze("Redesign the settings screen so it feels calmer", null, false);
+        Check(design.Lead == "design" && CapabilityRouter.Select(open, all, design, access, [], now).Agent == Agent.Claude, "UI design goes to Claude ahead of a cheaper local model");
+        var social = TaskNeeds.Analyze("What are people saying on X about the Fed today?", null, false);
+        Check(social.Lead == "social" && CapabilityRouter.Select(open, all, social, access, [], now).Agent == Agent.Grok, "Live X chatter goes to Grok Build");
+        var facts = TaskNeeds.Analyze("Fact-check this claim: the Great Wall is visible from space", null, false);
+        Check(facts.Lead == "facts" && CapabilityRouter.Select(open, all, facts, access, [], now).Agent == Agent.Gemini, "Fact checks go to Gemini CLI");
+        Check(CapabilityRouter.Select(open, all with { Gemini = false }, facts, access, [], now).Agent != Agent.Gemini, "Gemini not signed in: the task routes as before");
+        Check(CapabilityRouter.Select(open, all, facts with { Vision = true }, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open, all, social with { Files = true }, access, [], now).Agent != Agent.Grok, "Read-only CLIs never get images or AgentDeck tools");
+        Check(CapabilityRouter.Select(open with { Mode = "Local-first" }, all, facts, access, [], now).Agent != Agent.Gemini && CapabilityRouter.Select(open with { Mode = "GPT only" }, all, social, access, [], now).Agent == Agent.Codex, "Local-first and strict modes keep their own rules");
+        Check(TaskNeeds.Analyze("Plot revenue on x axis and cost on y", null, false).Lead is null && TaskNeeds.Analyze("Fix the login bug in this repo", null, false).Lead is null, "Charts and coding have no leader; balanced routing keeps them");
+        Check(ModelCatalog.Score(new LocalModel("qwen4:35b-a3b", ["completion"], Parameters: 35)) > ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35))
+            && ModelCatalog.Score(new LocalModel("qwen3.5:9b", ["completion"], Parameters: 9)) < ModelCatalog.Score(new LocalModel("batiai/qwen4-35b:iq3", ["completion"], Parameters: 35)), "Measured results on this PC split models of the same size");
 
         var trace = new RouteTrace("Download requested file");
         trace.Ok("Task classified: DOWNLOAD"); trace.Skip("qwen excluded: missing execution tools"); trace.Finish("COMPLETED and verified", 0);

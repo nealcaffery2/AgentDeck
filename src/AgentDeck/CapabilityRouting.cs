@@ -4,7 +4,7 @@ namespace AgentDeck;
 
 internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
-    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null)
+    bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null)
 {
     public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
@@ -62,10 +62,15 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var personalMail = !routines && !Has(@"\bagentmail\b") && Has(@"\b(my|our)\s+(e-?mails?|gmail|inbox|outlook|mail)\b");
         if (personalMail) connector = true;
         var communications = !personalMail && !routines && !management && !Has(@"\b(gmail|outlook|slack|notion|calendar|google drive|salesforce)\b") && Has(@"\b(agentmail|agentphone|emails?|inbox|sms|text message|phone call|call my|call the|send a text)\b");
+        // A category with a clear leader in the 2026-12 model study (ModelCatalog.Leaders). Coding, browsing and general chat have none.
+        string? lead = reasoning ? "math"
+            : !generate && Has(@"\b(design|redesign|restyle|mock ?up|wireframe)\b.{0,60}\b(page|screen|ui|ux|interface|layout|website|site|app|component|dashboard)\b|\b(landing page|user interface|ui/ux)\b") ? "design"
+            : Has(@"\b(twitter|tweets?|x\.com|x posts?|posts? on x|on x(?! ?axis))\b") ? "social"
+            : Has(@"\b(fact.?check|is it true|true or false|debunk|verify (this|that|the|these) (claims?|statements?|facts?|quotes?))\b") ? "facts" : null;
         return new(browser || target != ToolTarget.Embedded, images, files, terminal, generate, routines, edit, tier, target, (contextChars + 3) / 4, connector && !management && !communications,
             !Has(@"^\s*(how (do|does|can i|to)|what (is|are)|explain|describe|teach me)\b"), desktop,
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
-            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null);
+            personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead);
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
         Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
@@ -74,7 +79,7 @@ internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false,
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
 {
     public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
-    public string Describe() => $"{(Model is { } m ? m.Name + " · " + m.Device : Agent + " · subscription")} · {Reason}";
+    public string Describe() => $"{(Model is { } m ? m.Name + " · " + m.Device : Agent switch { Agent.Gemini => "Gemini CLI", Agent.Grok => "Grok Build", _ => Agent + " · subscription" })} · {Reason}";
 }
 
 internal static class CapabilityRouter
@@ -119,8 +124,30 @@ internal static class CapabilityRouter
         yield return ("Codex", !roster.Codex ? "not signed in or not available" : settings.CodexPaused ? "paused in Settings" : needs.Explicit ? "filtered model" : null);
         yield return ("Claude", !roster.Claude ? "not signed in or not available" : settings.ClaudePaused ? "paused in Settings" : needs.Vision ? "this adapter takes text only"
             : needs.Explicit ? "filtered model" : needs.Pdf ? "no file tools to open the PDF text" : null);
+        yield return ("Gemini CLI", !roster.Gemini ? "not installed or not signed in" : !ReadOnlyTask(needs) ? "read-only: no AgentDeck tools or images" : null);
+        yield return ("Grok Build", !roster.Grok ? "not installed or not signed in" : !ReadOnlyTask(needs) ? "read-only: no AgentDeck tools or images" : null);
         foreach (var m in roster.Models)
             yield return (m.Label, Exclusion(m, settings, needs) ?? (RouteStats.Current.Rested(m.Id, needs.Primary, now) ? "rested: failed this kind of task 3 times this week" : null));
+    }
+
+    /// <summary>Gemini CLI and Grok Build run read-only with their own web search: text questions only, no AgentDeck tools or images.</summary>
+    internal static bool ReadOnlyTask(TaskNeeds needs) => !needs.Vision && !needs.Explicit && !needs.Pdf && needs.Target == ToolTarget.Embedded && !(needs with { Browser = false }).Tools;
+
+    /// <summary>The category leader from the model study when one is available and able, else null (balanced routing decides).</summary>
+    internal static CapabilityRoute? Lead(Settings settings, Roster roster, TaskNeeds needs)
+    {
+        if (needs.Lead is not { } category || !ModelCatalog.Leaders.TryGetValue(category, out var lead)) return null;
+        foreach (var agent in lead.Order)
+            if (agent switch
+            {
+                Agent.Codex => roster.Codex && !settings.CodexPaused && !needs.Explicit,
+                Agent.Claude => roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff && !needs.Vision && !needs.Explicit && !needs.Pdf,
+                Agent.Gemini => roster.Gemini && ReadOnlyTask(needs),
+                Agent.Grok => roster.Grok && ReadOnlyTask(needs),
+                _ => false,
+            })
+                return new(agent, null, $"{needs.Describe()}; {category} leader: {lead.Why}");
+        return null;
     }
 
     private static CapabilityRoute SelectEligible(Settings settings, Roster roster, TaskNeeds needs, IReadOnlyList<Assignment> history, DateTimeOffset now)
@@ -153,6 +180,8 @@ internal static class CapabilityRouter
             if (pinned is null) throw new InvalidOperationException("The manually selected model lacks a required capability, is disabled, or is unavailable. Choose a compatible model or Smart routing.");
             return new(Agent.Ollama, pinned, needs.Describe() + "; explicit compatible model");
         }
+        // A category with a clear leader goes to it, ahead of the cheapest local model. Saving modes keep their own rules.
+        if (!strict && settings.Mode is not ("Local-first" or "Subscription-saving") && Lead(settings, roster, needs) is { } led) return led;
         if (!strict && settings.Mode != "Quality-first" && candidate is not null && (needs.Tier != Tier.Heavy || !roster.Codex && !roster.Claude || settings.Mode is "Local-first" or "Subscription-saving"))
             return new(Agent.Ollama, candidate, $"{needs.Describe()}; smallest eligible available model");
         try

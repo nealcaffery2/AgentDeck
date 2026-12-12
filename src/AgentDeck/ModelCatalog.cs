@@ -30,9 +30,30 @@ internal static partial class ModelCatalog
 
     internal static bool Uncensored(string modelName) => UncensoredName().IsMatch(modelName);
 
-    /// <summary>Rough intelligence index 0-100. Local: by parameter count (8B about 50, 32B about 70, 70B about 81).</summary>
-    internal static int Score(LocalModel m) => Uncensored(m.Name) && m.Parameters == 0 ? 50
-        : m.Parameters > 0 ? (int)Math.Clamp(20 + 10 * Math.Log2(m.Parameters), 10, 90) : 55;
+    // Categories with a clear leader in the 2026-12-11 study of 104 models (second brain: llm-category-leaders), mapped onto the agents
+    // AgentDeck can call. Coding, browsing and overall are within a few points across Codex and Claude, so balanced routing keeps those.
+    // Video understanding leads with Gemini too, but its CLI adapter takes text only, so images stay with Codex (GPT-6.2 Astra is runner-up).
+    internal static readonly Dictionary<string, (Agent[] Order, string Why)> Leaders = new()
+    {
+        ["math"] = ([Agent.Codex, Agent.Claude], "GPT-6.2 Astra leads MathArena at 86.1%"),
+        ["design"] = ([Agent.Claude, Agent.Codex], "Opus 5.5 and Fable 5.2 lead Arena WebDev by 43 Elo"),
+        ["social"] = ([Agent.Grok], "Grok searches X posts in real time"),
+        ["facts"] = ([Agent.Gemini], "Gemini hallucinates least, 4% on AA-Omniscience"),
+    };
+
+    // Eight-check suite run once through Ollama on the RX 9070 XT, 2026-12-11: two tool calls, three hidden-test functions, JSON, one word problem.
+    // ponytail: one PC, one run; RouteStats outcomes on this PC take over as real results build up.
+    internal static readonly Dictionary<string, (int Passed, int Of)> Measured = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["qwen3.5:9b"] = (4, 8), ["batiai/qwen4-35b:iq3"] = (5, 8), ["qwen4:35b-a3b"] = (8, 8),
+    };
+
+    /// <summary>Rough intelligence index 0-100. Local: by parameter count (8B about 50, 32B about 70, 70B about 81), averaged with the measured pass rate when there is one.</summary>
+    internal static int Score(LocalModel m)
+    {
+        var size = Uncensored(m.Name) && m.Parameters == 0 ? 50 : m.Parameters > 0 ? (int)Math.Clamp(20 + 10 * Math.Log2(m.Parameters), 10, 90) : 55;
+        return Measured.TryGetValue(m.Name, out var run) ? (int)Math.Round((size + 100.0 * run.Passed / run.Of) / 2) : size;
+    }
 
     internal static int CodexScore(string model) => Regex.IsMatch(model, "mini|nano", RegexOptions.IgnoreCase) ? 72 : model.Contains("codex", StringComparison.OrdinalIgnoreCase) ? 90 : 92;
 
