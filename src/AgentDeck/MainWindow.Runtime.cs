@@ -896,11 +896,14 @@ public partial class MainWindow
 
     internal static string ChatContext(string context, Agent agent, string prompt)
     {
-        if (agent != Agent.Ollama || prompt.Trim().Length > 120) return context;
-        foreach (var line in new[] { ContextLead, AdminFormat, TasksFormat, DeckToolsHint }) // the question card stays: it is how any agent asks the user
+        var answer = prompt.Contains(AnswerMark, StringComparison.Ordinal);
+        if (agent != Agent.Ollama || prompt.Trim().Length > 120 && !answer) return context;
+        // The question card stays for ordinary messages: it is how any agent asks the user. Given an answer, a small model just asked the
+        // same question again (Trevor picked Red, Yellow, Blue and got the color card back each time), so answer turns go without it.
+        foreach (var line in answer ? new[] { ContextLead, AdminFormat, TasksFormat, DeckToolsHint, QuestionFormat } : [ContextLead, AdminFormat, TasksFormat, DeckToolsHint])
             context = context.Replace(line + Environment.NewLine, "").Replace(line + "\n", "");
         // Earlier replies in the chat that used those formats would be copied again, so they go too.
-        return System.Text.RegularExpressions.Regex.Replace(context, @"```(tasks|powershell-admin)[^\n]*\n[\s\S]*?```\s*", "");
+        return System.Text.RegularExpressions.Regex.Replace(context, answer ? @"```(tasks|powershell-admin|question)[^\n]*\n[\s\S]*?```\s*" : @"```(tasks|powershell-admin)[^\n]*\n[\s\S]*?```\s*", "");
     }
 
     private bool freshContext;
@@ -922,8 +925,11 @@ public partial class MainWindow
         finally { silentPrompt = false; answerPrompt = null; }
     }
 
-    internal static string AnswerText(string question, string answer) => $"Answer to your question \"{question}\": {answer}";
-    internal static string? AnswerOf(string text) => text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null;
+    // Answer first, then an explicit "carry on": "Answer to your question X: Red" read to a small model as a cue to ask X again.
+    private const string AnswerMark = " (my answer to your question \"";
+    internal static string AnswerText(string question, string answer) => $"{answer}{AnswerMark}{question}\"). Respond to my answer and carry on; do not ask that question again.";
+    internal static string? AnswerOf(string text) => text.IndexOf(AnswerMark, StringComparison.Ordinal) is var mark and > 0 ? text[..mark]
+        : text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null; // chats saved before the change
 
     private string BuildContext(string prompt, List<Attachment> attachments)
     {

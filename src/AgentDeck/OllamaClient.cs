@@ -183,6 +183,10 @@ internal static class OllamaClient
         return capabilities.ToArray();
     }
 
+    // Ollama drops an idle model after 5 minutes, and reloading the 8B chat model took 29 s of every reply after a pause.
+    // ReleaseGpuAsync still frees the card at once when an image or video job needs it.
+    internal const string KeepAlive = "30m";
+
     /// <summary>One non-streaming chat turn with tool definitions. Returns the assistant message.</summary>
     public static async Task<(JsonElement Message, int? Input, int? Output)> ChatAsync(LocalModel model, IEnumerable<object> messages,
         object[] tools, CancellationToken ct)
@@ -192,7 +196,7 @@ internal static class OllamaClient
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
-            model = model.Name, stream = false, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
+            model = model.Name, stream = false, keep_alive = KeepAlive, think = model.CanDisableThinking ? (bool?)false : null, messages = content, tools,
             options = new { temperature = 0.1, num_ctx = Math.Clamp(Math.Max(8192, EstimateTokens(content, tools) + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
         }, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }, ct);
         response.EnsureSuccessStatusCode();
@@ -227,7 +231,7 @@ internal static class OllamaClient
         {
             Content = JsonContent.Create(new
             {
-                model = model.Name, stream = true, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
+                model = model.Name, stream = true, keep_alive = KeepAlive, format = schema, think = model.CanDisableThinking ? (bool?)false : null, messages = new[] { new { role = "user", content = prompt, images = encoded } },
                 options = new { temperature = 0.2, num_ctx = Math.Clamp(Math.Max(8192, (prompt.Length + 3) / 4 + 2048), 2048, model.ContextTokens > 0 ? Math.Clamp(model.ContextTokens, 2048, 65536) : 8192), num_predict = 4096 }
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
