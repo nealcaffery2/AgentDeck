@@ -42,7 +42,7 @@ internal static class ImageGeneration
         if (handler is null) await OllamaClient.ReleaseGpuAsync();
         var graph = JsonSerializer.SerializeToNode(new Dictionary<string, object>
         {
-            ["4"] = new { class_type = "CheckpointLoaderSimple", inputs = new { ckpt_name = checkpoint } },
+            ["4"] = new { class_type = "CheckpointLoaderSimple", inputs = new { ckpt_name = checkpoint.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? checkpoint : "sd_xl_base_1.0.safetensors" } },
             ["5"] = new { class_type = "EmptyLatentImage", inputs = new { width = 1024, height = 1024, batch_size = 1 } },
             ["6"] = new { class_type = "CLIPTextEncode", inputs = new { text = prompt, clip = new object[] { "4", 1 } } },
             ["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = "blurry, low quality, watermark, text, deformed", clip = new object[] { "4", 1 } } },
