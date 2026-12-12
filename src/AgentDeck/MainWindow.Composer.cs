@@ -30,6 +30,7 @@ public partial class MainWindow
         RefreshChips();
         BrandSidebarModels();
         StartGlobalDictation();
+        ApplyJarvis();
         Glass.Attach(this);
         System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty, typeof(TextBlock)).AddValueChanged(SettingsTitle,
             (_, _) => { if (SettingsTitle.Text != settingsSaveTitle) SettingsSave.Visibility = Visibility.Collapsed; });

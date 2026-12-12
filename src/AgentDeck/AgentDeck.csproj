@@ -15,6 +15,8 @@
     <Content Include="Hermes\bridge.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Hermes\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="SecondBrain\template\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Jarvis's British voices only; KokoroSharp's other 50+ voices stay out of the installer. -->
+    <Content Include="$(NuGetPackageRoot)kokorosharp\0.8.5\content\voices\bm_*.npy" Link="voices\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="AgentDeck.ico" />
@@ -23,6 +25,7 @@
     <Resource Include="artwork\model-icons-local.png" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="KokoroSharp.CPU" Version="0.8.5" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
