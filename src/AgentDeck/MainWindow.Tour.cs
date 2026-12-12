@@ -20,6 +20,7 @@ public partial class MainWindow
         new("PRE-FLIGHT CHECK", "Engines.",
             "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex, Claude, Gemini or Grok when you want more power. Each signs in with its own account, no key to paste.", PreflightList,
             () => HermesClient.Installed(HermesSettings)),
+        new("LOCAL MODELS", "Sized for this PC.", LocalModelsBrief()),
         new("YOUR CREW", "Chats and agents live on the left.",
             "Press + to start a chat, open a project folder, or hire an agent. A blue dot means someone answered you. Right-click a chat to pick who works on it."),
         new("MISSION CONTROL", "Type the mission. Press Enter.",
@@ -31,6 +32,15 @@ public partial class MainWindow
         new("T-MINUS ZERO", "Ready for launch.",
             "Pick your theme. Change it any time in Settings, and replay this tour from Help.", ThemePicker),
     ];
+
+    // The setup specs check: what this PC can hold decides which models AgentDeck offers and lets you install.
+    private string LocalModelsBrief()
+    {
+        var pc = hardware ??= DetectHardware();
+        var gpu = pc.VramGb > 0 ? $"{pc.Gpu} with {pc.VramGb:0} GB of video memory" : "no dedicated GPU AgentDeck can measure";
+        return $"This PC has {gpu} and {pc.RamGb:0} GB of RAM. AgentDeck sizes every model against that and blocks downloads that would not fit. "
+            + "Find models from the library button at the bottom of the sidebar: chat, coding, uncensored, image, video and voice.";
+    }
 
     private FrameworkElement PreflightList()
     {

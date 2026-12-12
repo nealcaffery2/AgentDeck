@@ -62,11 +62,31 @@ internal static class OllamaClient
     }
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
-    internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct)
+    private static string? residentRuntime; // which runtime may still hold a model in GPU memory
+
+    /// <summary>One local generation at a time, and one runtime's model in memory: switching between Ollama and a local server
+    /// unloads the other first, so two big models never share 12-16 GB of VRAM.</summary>
+    internal static async Task<FileStream> AcquireInferenceSlotAsync(CancellationToken ct, string runtime = "ollama")
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
         Directory.CreateDirectory(folder);
-        return await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
+        var slot = await LocalLease.AcquireAsync(Path.Combine(folder, "ollama-inference.lock"), ct);
+        if (residentRuntime != runtime) await (runtime == "ollama" ? LocalServers.UnloadAsync() : UnloadAllAsync());
+        residentRuntime = runtime;
+        return slot;
+    }
+
+    /// <summary>Asks Ollama to drop every loaded model now (keep_alive 0). Ollama not running means nothing to free.</summary>
+    internal static async Task UnloadAllAsync()
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token);
+            foreach (var name in loaded.Get("models").Items().Select(m => m.Str("name")).OfType<string>())
+                (await Http.PostAsJsonAsync("api/generate", new { model = name, keep_alive = 0 }, timeout.Token)).Dispose();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException or NotSupportedException) { }
     }
 
     internal static async Task PullAsync(string model, Action<string> report, CancellationToken ct, HttpClient? client = null)

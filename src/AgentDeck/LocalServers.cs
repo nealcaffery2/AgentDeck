@@ -58,6 +58,20 @@ internal static class LocalServers
         catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException or OperationCanceledException) { return []; } // the caller checks its own cancellation
     }
 
+    /// <summary>Frees LM Studio's loaded models before Ollama loads one. Lemonade and llama-server have no unload, so they are left alone.</summary>
+    public static async Task UnloadAsync()
+    {
+        if (!Urls.Any(u => Parse(u) is { } server && ProfileOf(server) == "LM Studio") || ToolPath.Find("lms") is not { } lms) return;
+        try
+        {
+            using var unload = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(lms, "unload --all") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
+            if (unload is null) return;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try { await unload.WaitForExitAsync(timeout.Token); } catch (OperationCanceledException) { unload.Kill(true); }
+        }
+        catch (System.ComponentModel.Win32Exception) { } // lms not runnable: LM Studio's own idle timeout still applies
+    }
+
     /// <summary>The known servers that answer right now, for the Detect button.</summary>
     public static async Task<string[]> DetectAsync(CancellationToken ct)
     {
@@ -70,7 +84,7 @@ internal static class LocalServers
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");
         if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
-        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct); // one GPU: never two local generations at once
+        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once
         using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {

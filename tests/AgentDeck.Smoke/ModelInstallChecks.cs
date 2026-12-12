@@ -28,5 +28,8 @@ internal static class ModelInstallChecks
         Check(MainWindow.Quants(tree.RootElement).Length == 0, "Missing GGUF shards and unknown file sizes cannot produce a false PC-fit rating");
         Check(MainWindow.Fit(5_000_000_000, new Hardware(32, 24, "Busy GPU", 2, 0)) == "Too big for this PC", "PC fit accounts for currently available memory, including a fully occupied GPU");
         Check(MainWindow.Fit(0, new Hardware(32, 24, "GPU")) == "Size unavailable", "Unknown model size is never presented as fitting this PC");
+        Check(MainWindow.Goals.Any(g => g.Label == "Uncensored" && g.Tag is null) && MainWindow.Goals.Count(g => g.Tag is not null) >= 6, "Model search offers uncensored chat models and image, video and audio jobs");
+        var adapter = MainWindow.AdapterVram();
+        Check(adapter.Gb >= 0 && (adapter.Gb == 0 || adapter.Gpu is not null), "Registry VRAM fallback names the card it measured, or reports nothing");
     }
 }
