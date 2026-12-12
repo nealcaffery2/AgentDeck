@@ -27,6 +27,7 @@ public partial class MainWindow
         public bool Locked { get; } = locked; // modes whose review cards live on screen keep the chat list locked
         public WorkspaceSession? Session { get; set; }
         public UIElement? Row { get; set; } // the streaming reply, re-attached when you come back to the chat
+        public UIElement? Pending { get; set; } // an Allow / Deny card waiting for you
     }
     private readonly Dictionary<string, LiveChat> live = [];
     private static readonly AsyncLocal<string?> RunChat = new();

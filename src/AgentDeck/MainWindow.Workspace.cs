@@ -401,12 +401,7 @@ public partial class MainWindow
             {
                 var command = Arg("command");
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                if (permission is "Ask" or "Plan")
-                    Notify(NotifyEvent.Calling, "An agent wants to run a command");
-                if (permission is "Ask" or "Plan" &&
-                    DeckBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
-                        MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                    return "Error: the user declined to run that command.";
+                if (await ApproveAsync("Run in the Terminal?", command, permission is "Ask" or "Plan") is { Ok: false } no) return no.Why;
                 // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
                 Log("Agent ran in Terminal: " + command);
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
@@ -434,8 +429,9 @@ public partial class MainWindow
             case "browser_download":
             {
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                bool Approve(string question) => permission is not ("Ask" or "Plan") ||
-                    DeckBox.Show(this, "An agent wants to save a file.\n\n" + question, "Agent download", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+                if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
+                    return "Error: this agent is read only, so it cannot download files.";
+                async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan")).Ok;
                 return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
             }
             case "browser_read":
@@ -449,10 +445,10 @@ public partial class MainWindow
             case "browser_run_js" or "browser_sign_in":
             {
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
-                if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser))
+                if (WorkspaceSession.Current.Value is { } scope)
                 {
-                    if (DeckBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-                        return "Error: the user declined browser control for this task.";
+                    var wouldAsk = !scope.BrowserApproved && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
+                    if (await ApproveAsync(name == "browser_sign_in" ? "Sign in with a saved login?" : "Control pages in AgentDeck's browser?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
                     scope.BrowserApproved = true;
                 }
                 var web = await AgentBrowser();

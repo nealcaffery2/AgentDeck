@@ -321,16 +321,16 @@ internal static class WorkspaceUiChecks
                 }
             });
             var saved = Path.Combine(data, "downloads");
-            var direct = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => true, TimeSpan.FromSeconds(30), saved)).RootElement;
+            var direct = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved)).RootElement;
             var path = direct.GetProperty("saved").GetString()!;
             Require(Path.GetDirectoryName(path) == saved && File.ReadAllBytes(path).SequenceEqual(payload) && direct.GetProperty("sha256").GetString() == expected,
                 "browser_download saves a direct URL inside the download folder and reports its verified hash");
             await (await BrowserDriver.Open!()).CoreWebView2.ExecuteScriptAsync($"location.href='http://127.0.0.1:{port}/'");
             await Task.Delay(1500);
-            var clicked = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Download installer", _ => true, TimeSpan.FromSeconds(30), saved)).RootElement;
+            var clicked = System.Text.Json.JsonDocument.Parse(await window.BrowserDownloadAsync(null, "Download installer", _ => Task.FromResult(true), TimeSpan.FromSeconds(30), saved)).RootElement;
             Require(clicked.GetProperty("saved").GetString() is { } second && second != path && Path.GetFileName(second) == "tool (2).bin" && File.ReadAllBytes(second).SequenceEqual(payload),
                 "browser_download clicks a link by its text and never overwrites an earlier file");
-            var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => false, TimeSpan.FromSeconds(30), saved);
+            var declined = await window.BrowserDownloadAsync($"http://127.0.0.1:{port}/tool.bin", null, _ => Task.FromResult(false), TimeSpan.FromSeconds(30), saved);
             Require(declined.StartsWith("Error: the user declined") && Directory.GetFiles(saved).Length == 2, "A declined download saves nothing");
             server.Stop();
         }
@@ -637,8 +637,8 @@ internal static class WorkspaceUiChecks
         ((ComboBox)window.FindName("AgentPick")).SelectedItem = MainWindow.SmartRouting;
         Require(window.ActiveAgent is null && store.Load("active-agent", "") == MainWindow.SmartRouting, "Smart routing switches agents off");
         window.EditAgent(felix);
-        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 9,
-            "Agent editor includes Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
+        Require(((TextBlock)window.FindName("SettingsTitle")).Text == "Edit Felix" && ((StackPanel)window.FindName("SettingsBody")).Children.OfType<Border>().Count() == 10,
+            "Agent editor includes approvals, Markdown import, per-agent connections and a GitHub repository alongside its existing sections");
         window.Close();
         store.Save("agents", new List<AgentProfile>());
         store.Save("active-agent", MainWindow.SmartRouting);

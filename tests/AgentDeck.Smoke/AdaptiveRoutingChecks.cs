@@ -71,6 +71,13 @@ internal static class AdaptiveRoutingChecks
         var appFolder = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("DeckBox.cs"))!;
         Check(Directory.GetFiles(appFolder, "*.cs").Where(f => !f.EndsWith("DeckBox.cs")).All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(?<![A-Za-z])MessageBox\.Show\(")),
             "Every prompt and error uses AgentDeck's own dialog, never the grey Windows MessageBox");
+        Check(Approvals.Verdict("{\"allow\": true, \"reason\": \"build output only\"}") == (true, "build output only") && !Approvals.Verdict("sure, go ahead").Allow && !Approvals.Verdict("{\"allow\": \"yes\"}").Allow,
+            "Auto review allows only an explicit JSON allow: true; anything unclear goes to you");
+        Check(System.Text.Json.JsonSerializer.Deserialize<AgentProfile>("{\"Id\":\"a\",\"Name\":\"Old\",\"Thinker\":\"Claude\"}")!.Approvals == Approvals.Ask && Approvals.Of(new AgentProfile("b", "B", "Claude", Approvals: "bogus")) == Approvals.Ask,
+            "Agents saved before approval modes (or with an unknown mode) ask in the chat");
+        var gate = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));
+        Check(gate.Split("ApproveAsync(").Length >= 4 && !gate.Contains("DeckBox.Show(this, \"An agent"),
+            "Terminal commands, downloads and browser control all go through the agent's approval mode");
         Check(ModelAdvisor.Suggest(plain, "Say hello", [], [])?.Kind == "chat", "No local model at all suggests a first one");
         Check(ModelAdvisor.Suggest(plain, "fix this python bug", [tools], [])?.Kind == "coding", "Code talk with no coding model suggests one");
 

@@ -125,7 +125,11 @@ public partial class MainWindow
         liveRow = null;
         WelcomePanel.Visibility = entries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var entry in entries) RenderEntry(entry);
-        if (project is { } p && live.TryGetValue(p.Id, out var chat) && chat.Row is { } row) Conversation.Children.Add(liveRow = row);
+        if (project is { } p && live.TryGetValue(p.Id, out var chat))
+        {
+            if (chat.Row is { } row) Conversation.Children.Add(liveRow = row);
+            if (chat.Pending is { } card) { Conversation.Children.Add(card); WelcomePanel.Visibility = Visibility.Collapsed; }
+        }
         ConversationScroll.ScrollToEnd();
     }
 

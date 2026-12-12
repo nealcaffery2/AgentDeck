@@ -26,7 +26,7 @@ public partial class MainWindow
 
     // Starts a download in the visible browser tab (by URL or by clicking a link) and reports the saved file only after
     // WebView2 says it completed, with its size and SHA-256 so the caller can verify the artifact.
-    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, bool> approve, TimeSpan timeout, string? folder = null)
+    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null)
     {
         if (string.IsNullOrWhiteSpace(url) == string.IsNullOrWhiteSpace(click)) return "Error: give either url or click (a CSS selector or the link's visible text).";
         Uri? address = null;
@@ -44,11 +44,11 @@ public partial class MainWindow
             var size = operation.TotalBytesToReceive is > 0 and var total ? $" ({total / 1048576d:0.#} MB)" : "";
             var host = Uri.TryCreate(operation.Uri, UriKind.Absolute, out var source) ? source.Host : operation.Uri;
             var deferral = e.GetDeferral();
-            Dispatcher.InvokeAsync(() =>
+            Dispatcher.InvokeAsync(async () =>
             {
                 try
                 {
-                    if (approve($"Download {Path.GetFileName(target)}{size} from {host} into {folder}?"))
+                    if (await approve($"Download {Path.GetFileName(target)}{size} from {host} into {folder}?"))
                     {
                         e.ResultFilePath = target;
                         e.Handled = true; // the agent reports the result; no browser download flyout

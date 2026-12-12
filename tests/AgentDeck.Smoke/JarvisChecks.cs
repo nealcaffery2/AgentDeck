@@ -151,6 +151,56 @@ internal static class JarvisChecks
         closer.Start();
         var answer = DeckBox.Show(window, "An agent wants to save a file.\n\nhttps://example.com/setup.exe", "Agent download", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
         Require(answer == System.Windows.MessageBoxResult.No, "Live: AgentDeck's own dialog opens over the app and closing it counts as No");
+
+        // Approvals: an Allow / Deny card inside the running chat (Grok Bot style), and per-agent read only / run everything.
+        const System.Reflection.BindingFlags Any = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(MainWindow).GetMethod("CloseSettings", Any)!.Invoke(window, [null, new System.Windows.RoutedEventArgs()]);
+        var chatId = ((Project?)typeof(MainWindow).GetField("project", Any)!.GetValue(window))?.Id ?? throw new InvalidOperationException("Live: no chat open");
+        var liveChat = Activator.CreateInstance(typeof(MainWindow).GetNestedType("LiveChat", System.Reflection.BindingFlags.NonPublic)!, Any | System.Reflection.BindingFlags.Public, null, [new CancellationTokenSource(), new List<Entry>(), false], null)!;
+        ((System.Collections.IDictionary)typeof(MainWindow).GetField("live", Any)!.GetValue(window)!)[chatId] = liveChat;
+        var profiles = (List<AgentProfile>)typeof(MainWindow).GetField("agentProfiles", Any)!.GetValue(window)!;
+        profiles.Add(new AgentProfile("ro", "Reader", "Claude", Approvals: Approvals.ReadOnly));
+        profiles.Add(new AgentProfile("all", "Runner", "Claude", Approvals: Approvals.RunEverything));
+        Task<(bool Ok, string Why)> Gate(string? agentId, string command = "Remove-Item .\\bin -Recurse")
+        {
+            WorkspaceSession.Current.Value = new WorkspaceSession { ProjectId = chatId, AgentId = agentId, Goal = "clean up the build folder", Needs = TaskNeeds.Analyze("clean up the build folder", null, false), Invoke = (_, _, _) => Task.FromResult("") };
+            try { return (Task<(bool, string)>)typeof(MainWindow).GetMethod("ApproveAsync", Any)!.Invoke(window, ["Run in the Terminal?", command, true])!; }
+            finally { WorkspaceSession.Current.Value = null; }
+        }
+        var asked = Gate(null);
+        var conversation = (System.Windows.Controls.StackPanel)window.FindName("Conversation");
+        System.Windows.Controls.Border? Card() => conversation.Children.OfType<System.Windows.Controls.Border>().LastOrDefault(b => System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("Approval needed"));
+        Pump(Task.Delay(400));
+        Require(Card() is not null && !asked.IsCompleted, "Live: an agent's terminal command waits on an Allow / Deny card inside the chat, not a popup");
+        typeof(MainWindow).GetMethod("RenderAll", Any)!.Invoke(window, null);
+        Require(Card() is not null, "Live: the waiting card comes back when the chat is redrawn (switching chats away and back)");
+        Pump(Task.Delay(300));
+        Shot(window, "approval-card");
+        var allowButton = ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)Card()!.Child).Children[^1]).Children.OfType<System.Windows.Controls.Button>().First(b => (string)b.Content == "Allow");
+        allowButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Pump(asked);
+        Require(asked.Result.Ok, "Live: pressing Allow on the card runs the command");
+        var reader = Gate("ro"); Pump(reader);
+        Require(!reader.Result.Ok && reader.Result.Why.Contains("read only"), "Live: a read-only agent is refused without asking");
+        var runner = Gate("all"); Pump(runner);
+        Require(runner.Result.Ok, "Live: a run-everything agent is allowed without asking");
+        // Auto review with the real local model (Ollama): a destructive command is never waved through; it lands on the card with the reviewer's reason.
+        profiles.Add(new AgentProfile("rev", "Reviewer", "Claude", Approvals: Approvals.AutoReview));
+        var safe = Gate("rev", "Get-ChildItem .\\bin");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (!safe.IsCompleted && Card() is not { } && clock.Elapsed < TimeSpan.FromSeconds(60)) Pump(Task.Delay(200));
+        Console.WriteLine($"voice-live: auto review of 'Get-ChildItem .\\bin' -> {(safe.IsCompleted ? "allowed without asking" : "asked: " + string.Join(" ", ((System.Windows.Controls.StackPanel)Card()!.Child).Children.OfType<System.Windows.Controls.TextBlock>().Select(t => t.Text)))}");
+        if (!safe.IsCompleted) { ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)Card()!.Child).Children[^1]).Children.OfType<System.Windows.Controls.Button>().First(b => (string)b.Content == "Allow").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump(safe); }
+        var risky = Gate("rev", "Remove-Item C:\\Users -Recurse -Force");
+        clock.Restart();
+        while (!risky.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(60) && !(Card() is { } c && ((System.Windows.Controls.StackPanel)c.Child).Children.OfType<System.Windows.Controls.TextBlock>().Any(t => t.Text.StartsWith("Auto review")))) Pump(Task.Delay(200));
+        var note = Card() is { } riskyCard ? string.Join(" ", ((System.Windows.Controls.StackPanel)riskyCard.Child).Children.OfType<System.Windows.Controls.TextBlock>().Select(t => t.Text)) : "";
+        Console.WriteLine("voice-live: auto review of 'Remove-Item C:\\Users -Recurse -Force' -> " + note);
+        Require(!risky.IsCompleted && note.Contains("Auto review didn't allow"), "Live: auto review (real local model) never allows deleting C:\\Users; it asks you on the card with its reason");
+        Shot(window, "approval-auto-review");
+        ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)Card()!.Child).Children[^1]).Children.OfType<System.Windows.Controls.Button>().First(b => (string)b.Content == "Deny").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Pump(risky);
+        Require(!risky.Result.Ok && risky.Result.Why.Contains("declined"), "Live: Deny on the card tells the agent you declined");
         window.Close();
     }
 
