@@ -76,6 +76,13 @@ internal static class OllamaClient
         return slot;
     }
 
+    /// <summary>Frees the GPU from both chat runtimes before another program (ComfyUI) needs it; the next chat call loads its model again.</summary>
+    internal static async Task ReleaseGpuAsync()
+    {
+        await Task.WhenAll(UnloadAllAsync(), LocalServers.UnloadAsync());
+        residentRuntime = null;
+    }
+
     /// <summary>Asks Ollama to drop every loaded model now (keep_alive 0). Ollama not running means nothing to free.</summary>
     internal static async Task UnloadAllAsync()
     {

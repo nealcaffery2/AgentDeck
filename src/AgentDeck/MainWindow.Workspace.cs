@@ -441,7 +441,8 @@ public partial class MainWindow
             case "browser_read":
             {
                 var web = await AgentBrowser();
-                var json = await web.CoreWebView2.ExecuteScriptAsync("document.title + '\\n' + location.href + '\\n\\n' + (document.body ? document.body.innerText : '')");
+                // innerText has no URLs, so a model could not open a result it read about; the visible links go along with the text.
+                var json = await web.CoreWebView2.ExecuteScriptAsync(BrowserReadScript);
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
                 return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
@@ -465,6 +466,20 @@ public partial class MainWindow
     }
 
     private Task<WebView2> AgentBrowser() => OpenBrowserForAgentAsync();
+
+    internal const string BrowserReadScript = """
+        (() => {
+          const seen = new Set(), links = [];
+          for (const a of document.querySelectorAll('a[href]')) {
+            const text = (a.title || a.getAttribute('aria-label') || a.innerText || '').trim().replace(/\s+/g, ' ');
+            if (!text || !a.href.startsWith('http') || seen.has(a.href) || !a.getClientRects().length) continue;
+            seen.add(a.href); links.push('- ' + text.slice(0, 100) + ' -> ' + a.href);
+            if (links.length >= 60) break;
+          }
+          return document.title + '\n' + location.href + '\n\n' + (document.body ? document.body.innerText : '').slice(0, 60000)
+            + (links.length ? '\n\nLinks (open one with browser_open):\n' + links.join('\n') : '');
+        })()
+        """;
 
     /// <summary>browser_sign_in: AgentDeck reads the page's host itself (the model cannot claim a site), resolves the saved value, and types it. The reply never holds the value.</summary>
     internal static async Task<string> SignInAsync(WebView2 web, string label, string field, string? selector, IReadOnlyList<VaultEntry> entries, Action<VaultAudit> audit)

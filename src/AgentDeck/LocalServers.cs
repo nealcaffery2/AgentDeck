@@ -52,10 +52,75 @@ internal static class LocalServers
             using var http = Client(server, TimeSpan.FromSeconds(3));
             var list = await http.GetFromJsonAsync<JsonElement>("models", ct);
             var profile = ProfileOf(server);
+            var details = profile == "LM Studio" ? await LmStudioDetailsAsync(http, ct) : [];
             return [.. list.Get("data").Items().Select(m => m.Str("id")).OfType<string>().Where(id => id.Length is > 0 and <= 200).Distinct()
-                .Select(id => new LocalModel($"{profile} · {id}", ["completion"], Device: profile + " on this PC") { Server = new(profile, server, id) })];
+                .Where(id => !details.TryGetValue(id, out var d) || d.Chat)
+                .Select(id => details.TryGetValue(id, out var d)
+                    ? new LocalModel($"{profile} · {id}", d.Capabilities, Device: profile + " on this PC", Parameters: Size(id), ContextTokens: d.Context) { Server = new(profile, server, id) }
+                    : new LocalModel($"{profile} · {id}", ["completion"], Device: profile + " on this PC") { Server = new(profile, server, id) })];
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException or OperationCanceledException) { return []; } // the caller checks its own cancellation
+    }
+
+    // LM Studio's own endpoint says which models chat, see images and call tools. Its tool_use flag misses newer templates that call tools fine
+    // (Qwen4 reports none), so every chat model is offered tools and the router's size floor and failure stats sort out the weak ones.
+    // ponytail: context capped at 32K, the length AgentDeck's LM Studio load configs use; read the live loaded context if models get larger configs.
+    private static async Task<Dictionary<string, (bool Chat, string[] Capabilities, int Context)>> LmStudioDetailsAsync(HttpClient http, CancellationToken ct)
+    {
+        try
+        {
+            var list = await http.GetFromJsonAsync<JsonElement>("../api/v0/models", ct);
+            return list.Get("data").Items().Where(m => m.Str("id") is not null).DistinctBy(m => m.Str("id")).ToDictionary(m => m.Str("id")!, m =>
+            {
+                var type = m.Str("type");
+                var context = m.Get("max_context_length").ValueKind == JsonValueKind.Number ? Math.Min(m.Get("max_context_length").GetInt32(), 32768) : 8192;
+                return (type is "llm" or "vlm", type == "vlm" ? new[] { "completion", "tools", "vision" } : ["completion", "tools"], context);
+            });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException or InvalidOperationException) { return []; }
+    }
+
+    internal static double Size(string id) => System.Text.RegularExpressions.Regex.Match(id, @"(\d+(?:\.\d+)?)b\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } m
+        ? double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
+
+    /// <summary>One tool-calling step on an OpenAI-compatible server, in the message shape LocalWorkspace reads (Ollama's).
+    /// Ollama-style history is translated: tool results get the id of the call they answer, images become data URLs.</summary>
+    public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
+    {
+        var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
+        if (Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
+        var history = new System.Text.Json.Nodes.JsonArray(); var pending = new Queue<string>(); var n = 0;
+        foreach (var raw in messages)
+        {
+            var message = JsonSerializer.SerializeToNode(raw)!.AsObject();
+            if (message["tool_calls"] is System.Text.Json.Nodes.JsonArray calls)
+                foreach (var call in calls.OfType<System.Text.Json.Nodes.JsonObject>())
+                {
+                    var id = call["id"]?.GetValue<string>() ?? "call_" + n++;
+                    call["id"] = id; call["type"] = "function"; pending.Enqueue(id);
+                    if (call["function"]?["arguments"] is System.Text.Json.Nodes.JsonObject args) call["function"]!["arguments"] = args.ToJsonString();
+                }
+            if (message["role"]?.GetValue<string>() == "tool") { message.Remove("tool_name"); message["tool_call_id"] = pending.Count > 0 ? pending.Dequeue() : "call_" + n++; }
+            if (message["images"] is System.Text.Json.Nodes.JsonArray images)
+            {
+                message.Remove("images");
+                if (images.Count > 0)
+                {
+                    var parts = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = message["content"]?.GetValue<string>() ?? "" });
+                    foreach (var image in images) parts.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "image_url", ["image_url"] = new System.Text.Json.Nodes.JsonObject { ["url"] = "data:image/png;base64," + image!.GetValue<string>() } });
+                    message["content"] = parts;
+                }
+            }
+            history.Add(message);
+        }
+        using var slot = await OllamaClient.AcquireInferenceSlotAsync(ct, "server");
+        using var http = Client(server.Base, Timeout.InfiniteTimeSpan);
+        using var response = await http.PostAsJsonAsync("chat/completions", new { model = server.Model, messages = history, tools, temperature = 0.2, stream = false }, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{server.Profile} returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
+        using var json = JsonDocument.Parse(body);
+        var usage = json.RootElement.Get("usage");
+        return (json.RootElement.Get("choices").Items().FirstOrDefault().Get("message").Clone(), usage.Int("prompt_tokens"), usage.Int("completion_tokens"));
     }
 
     /// <summary>Frees LM Studio's loaded models before Ollama loads one. Lemonade and llama-server have no unload, so they are left alone.</summary>

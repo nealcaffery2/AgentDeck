@@ -243,7 +243,8 @@ public partial class MainWindow
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
-        var images = draft.Where(x => x.IsImage).ToArray();
+        var sent = draft.ToArray(); // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
+        var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         routeTrace = new RouteTrace(prompt); downloadVerified = false;
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
@@ -381,7 +382,7 @@ public partial class MainWindow
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
                     autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
-                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
+                    if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, (hardware ??= DetectHardware()).VramGb))
                     {
                         hermesOptions = hermesOptions with { Model = localHermes.Name, BaseUrl = "http://127.0.0.1:11434/v1", Secret = null }; route = (Agent.Hermes, localHermes); routeLine = "Hermes · " + localHermes.Name + " · Auto selected local model and scoped tools";
                     }
@@ -446,7 +447,7 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            if (!silentPrompt) AddEntry(new Entry("You", typed, draft.ToArray()));
+            if (!silentPrompt) AddEntry(new Entry("You", typed, sent));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
@@ -671,10 +672,13 @@ public partial class MainWindow
             }
             else Type(streaming, item.Output);
             if (!item.Final) return;
+            // A reply that is nothing but a lesson block is an answer the model mis-wrapped, not a lesson: show it as the answer and learn nothing.
+            var lessonOnly = LessonBlocks().Replace(item.Output, "").Trim().Length == 0 && LessonBlocks().IsMatch(item.Output);
+            if (lessonOnly) { item = item with { Output = LessonBlocks().Replace(item.Output, m => m.Groups[2].Value.Trim()) }; Type(streaming, item.Output); }
             // The executor and kind of task ride along, so a thumbs up or down later scores the right route.
             entries.Add(Stamp(new Entry($"{label} · {item.Stage}", item.Output, [], Route: RouteStats.Key(route.Agent, route.Model) + "|" + needs.Primary)));
             if (agent is not null) Remember(agent, item.Output);
-            Learn(item.Output);
+            if (!lessonOnly) Learn(item.Output);
             SaveEntries(run.Project);
             streaming = null;
             if (liveRow == chat.Row) liveRow = null;
@@ -888,10 +892,10 @@ public partial class MainWindow
     internal static string ChatContext(string context, Agent agent, string prompt)
     {
         if (agent != Agent.Ollama || prompt.Trim().Length > 120) return context;
-        foreach (var line in new[] { ContextLead, QuestionFormat, AdminFormat, TasksFormat, DeckToolsHint })
+        foreach (var line in new[] { ContextLead, AdminFormat, TasksFormat, DeckToolsHint }) // the question card stays: it is how any agent asks the user
             context = context.Replace(line + Environment.NewLine, "").Replace(line + "\n", "");
         // Earlier replies in the chat that used those formats would be copied again, so they go too.
-        return System.Text.RegularExpressions.Regex.Replace(context, @"```(tasks|powershell-admin|question)[^\n]*\n[\s\S]*?```\s*", "");
+        return System.Text.RegularExpressions.Regex.Replace(context, @"```(tasks|powershell-admin)[^\n]*\n[\s\S]*?```\s*", "");
     }
 
     private bool freshContext;

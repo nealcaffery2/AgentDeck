@@ -37,7 +37,7 @@ internal static class DeckTools
             """{"type":"object","properties":{"chars":{"type":"integer","description":"Default 4000."}}}"""),
         Tool("browser_open", "Open a URL (or search words) in AgentDeck's Browser tab, wait for it to load, and return the page title and URL.",
             """{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}"""),
-        Tool("browser_read", "Return the visible text of the page open in AgentDeck's Browser tab (title, URL, then text).",
+        Tool("browser_read", "Return the visible text of the page open in AgentDeck's Browser tab (title, URL, text, then its visible links with their URLs). To open a result, pass its URL to browser_open.",
             """{"type":"object","properties":{"max_chars":{"type":"integer","description":"Default 20000."}}}"""),
         Tool("browser_run_js", "Run JavaScript in the page open in AgentDeck's Browser tab and return the JSON result. Use it to click, type, scroll or query the DOM.",
             """{"type":"object","properties":{"script":{"type":"string"}},"required":["script"]}"""),

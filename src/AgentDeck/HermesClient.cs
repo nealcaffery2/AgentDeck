@@ -29,6 +29,11 @@ internal static class HermesClient
         return (tools.FirstOrDefault(m => m.Id == preferred || m.Name == preferred) ?? tools.Where(m => m.Parameters is 0 or >= 7).OrderBy(m => m.Bytes).FirstOrDefault()
             ?? tools.OrderByDescending(m => m.Bytes).FirstOrDefault() ?? able.OrderByDescending(m => m.Bytes).FirstOrDefault())?.Name;
     }
+    // Hermes runs every model at 64K context. That cache is about the size of the weights again for an 8B model, so a 6 GB model needs
+    // about 15 GB; past the card it spills to the CPU and runs for minutes. ponytail: weights x 2.5 approximates the 64K KV cache, read the model's
+    // layer and head counts from api/show if a family proves far off.
+    internal static bool HermesFits(LocalModel model, double vramGb) => model.Bytes > 0 && vramGb > 0 && model.Bytes / 1073741824d * 2.5 <= vramGb;
+
     internal static void Validate(HermesOptions options)
     {
         if (!options.On || !Path.IsPathFullyQualified(options.Source) || !Path.IsPathFullyQualified(options.Python) || !Installed(options)) throw new InvalidOperationException("Set up Hermes in Settings, under Hermes. Choose the Hermes source folder and its prepared Python interpreter using full paths.");

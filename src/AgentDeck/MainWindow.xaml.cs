@@ -370,6 +370,27 @@ public partial class MainWindow : Window
 
     internal sealed record Question(string Text, string[] Options, bool Multi);
 
+    // A model that writes "Which one?\nA) Red\nB) Blue" in plain text instead of a question block still gets the clickable card.
+    // Only lettered options right after a line ending in "?" count, so numbered steps in an ordinary answer stay text.
+    internal static (Question, string)? PlainChoices(string text)
+    {
+        var lines = text.TrimEnd().Split('\n');
+        var end = lines.Length;
+        if (end > 0 && !LetterOption().IsMatch(lines[end - 1]) && lines[end - 1].Trim().Length is > 0 and < 40) end--; // a closing "(Pick one!)"
+        while (end > 0 && lines[end - 1].Trim().Length == 0) end--;
+        var start = end;
+        while (start > 0 && LetterOption().IsMatch(lines[start - 1])) start--;
+        var options = lines[start..end].Select(l => LetterOption().Match(l)).ToArray();
+        if (options.Length < 2 || options.Where((m, i) => char.ToUpperInvariant(m.Groups[1].Value[0]) != 'A' + i).Any()) return null;
+        var ask = start - 1;
+        while (ask >= 0 && lines[ask].Trim().Length == 0) ask--;
+        if (ask < 0 || !lines[ask].Trim().TrimEnd('*').EndsWith('?')) return null;
+        return (new Question(lines[ask].Trim().Trim('*').Trim(), [.. options.Select(m => m.Groups[2].Value)], false), string.Join('\n', lines[..ask]).TrimEnd());
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*\**([A-Fa-f])[\).:]\**\s+(.+?)\s*$")]
+    private static partial System.Text.RegularExpressions.Regex LetterOption();
+
     [System.Text.RegularExpressions.GeneratedRegex(@"```powershell-admin[^\n]*\n([\s\S]*?)```")]
     private static partial System.Text.RegularExpressions.Regex AdminBlocks();
 
@@ -433,6 +454,7 @@ public partial class MainWindow : Window
             }
             catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
         }).TrimEnd();
+        if (question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
         text = CodeBlocks().Replace(text, match =>
         {
             var body = match.Groups[2].Value.Trim();

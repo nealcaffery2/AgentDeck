@@ -72,6 +72,11 @@ internal static class BrowserControlChecks
         Require(!MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("powershell-admin") && !MainWindow.ChatContext(hinted, Agent.Ollama, "hello").Contains("```tasks")
             && MainWindow.ChatContext(hinted, Agent.Codex, "hello") == hinted && MainWindow.ChatContext(hinted, Agent.Ollama, new string('a', 200)) == hinted,
             "A short chat message to a local model goes without the checklist and admin-command formats");
+        Require(MainWindow.ChatContext("x" + Environment.NewLine + MainWindow.QuestionFormat + Environment.NewLine + "y", Agent.Ollama, "ask me a multiple choice question").Contains("```question"),
+            "Short messages to a local model keep the question card format, so it can still ask with clickable choices");
+        var plain = MainWindow.PlainChoices("Sure!\n\nWhat's your favorite color?\nA) Red\nB) Blue\nC) Green\nD) Yellow\n\n(Pick one!)");
+        Require(plain is ({ Text: "What's your favorite color?", Options.Length: 4 }, "Sure!") && MainWindow.PlainChoices("Steps:\n1. Open it\n2. Close it") is null
+            && MainWindow.PlainChoices("Options here.\nA) Red\nB) Blue") is null, "Plain-text lettered choices after a question become a question card; numbered steps stay text");
         var npm = Directory.CreateTempSubdirectory("agentdeck-npm").FullName;
         var savedPath = Environment.GetEnvironmentVariable("PATH");
         try
