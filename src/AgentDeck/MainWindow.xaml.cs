@@ -642,6 +642,29 @@ public partial class MainWindow : Window
             BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 
+    private Border? lastQuestion;
+
+    // An answered card keeps the question, marks your choice and drops the inputs.
+    private void MarkAnswered(Border card, string answer)
+    {
+        if (card.Child is not StackPanel body) return;
+        foreach (var child in body.Children.OfType<FrameworkElement>().ToArray())
+        {
+            if (child is Button choice)
+            {
+                choice.IsHitTestVisible = false; choice.Focusable = false;
+                var chosen = answer.Split("; ").Contains(System.Windows.Automation.AutomationProperties.GetName(choice));
+                choice.Opacity = chosen ? 1 : 0.45;
+                if (chosen) { choice.BorderBrush = (Brush)FindResource("Mint"); choice.BorderThickness = new Thickness(2); }
+            }
+            else if (child is CheckBox or DockPanel) body.Children.Remove(child);
+        }
+        if (!body.Children.OfType<Button>().Any(b => b.Opacity == 1))
+            body.Children.Add(new TextBlock { Text = "You answered: " + answer, TextWrapping = TextWrapping.Wrap, FontSize = 13, Margin = new Thickness(0, 6, 0, 0) }.Themed(TextBlock.ForegroundProperty, "Muted"));
+        card.BorderBrush = (Brush)FindResource("Line");
+        lastQuestion = null;
+    }
+
     private Border QuestionCard(Question question)
     {
         var body = new StackPanel();
@@ -697,7 +720,7 @@ public partial class MainWindow : Window
         row.Children.Add(field);
         body.Children.Add(row);
         body.Children.Add(fresh);
-        return new Border { Tag = "question", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
+        return lastQuestion = new Border { Tag = "question", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 
@@ -784,6 +807,7 @@ public partial class MainWindow : Window
     private TextBox RenderEntry(Entry entry)
     {
         WelcomePanel.Visibility = Visibility.Collapsed;
+        if (entry.Answer && lastQuestion is { } asked) { MarkAnswered(asked, AnswerOf(entry.Text) ?? entry.Text); return new TextBox(); } // no bubble: the card shows it
         var human = entry.Author == "You";
         var mine = human && (entry.Sender is null || entry.Sender == settings.UserName);
         var row = new StackPanel { Margin = new Thickness(0, 0, 0, 16), HorizontalAlignment = mine ? HorizontalAlignment.Right : HorizontalAlignment.Left };

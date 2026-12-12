@@ -234,17 +234,18 @@ public partial class MainWindow
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
         var project = this.project;
         var entries = this.entries;
-        if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(Prompt.Text))
+        var source = answerPrompt ?? Prompt.Text; // a question-card answer never passes through the composer
+        if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(source))
             return;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
-        var prompt = TextSafety.Clean(Prompt.Text.Trim());
+        var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
         var routed = ApplyRoutingIntent(prompt);
         if (routed.Stop) return;
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
-        var sent = draft.ToArray(); // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
+        Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
         routeTrace = new RouteTrace(prompt); downloadVerified = false;
@@ -293,7 +294,7 @@ public partial class MainWindow
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
             await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
-            context = BuildContext(prompt, draft);
+            context = BuildContext(prompt, answerPrompt is null ? draft : []);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
             if (needs.Browser || BrowserTool.Active && BrowserTool.VaultEntries > 0)
@@ -426,7 +427,7 @@ public partial class MainWindow
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
         WorkspaceSession? session = null;
-        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = draft.ToArray(), Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
+        session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
         workspaceSession = session;
         WorkspaceSession.Current.Value = session;
@@ -448,15 +449,18 @@ public partial class MainWindow
         try
         {
             UpdateRun(run);
-            if (!silentPrompt) AddEntry(new Entry("You", typed, sent));
+            if (!silentPrompt || answerPrompt is not null) AddEntry(new Entry("You", typed, sent, Answer: answerPrompt is not null));
             StartActivity();
             foreach (var skill in selectedSkills.Select(s => s.Name).Concat(agent?.Skills ?? []))
                 AgentActivity.Report(ActivityKind.Skill, skill);
-            Prompt.Clear();
-            selectedSkills = [];
-            RefreshSkillsLabel();
-            draft.Clear();
-            RefreshDraft();
+            if (answerPrompt is null) // an answer leaves whatever you are writing in the composer alone
+            {
+                Prompt.Clear();
+                selectedSkills = [];
+                RefreshSkillsLabel();
+                draft.Clear();
+                RefreshDraft();
+            }
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
@@ -490,7 +494,7 @@ public partial class MainWindow
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
-                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = draft.ToArray(), Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
+                    research = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = researchNeeds, Permission = "Ask", Stop = cancellation.Token,
                         Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, research!, ct)).Task.Unwrap() };
                     workspaceSession = research; WorkspaceSession.Current.Value = research;
                     var findings = "";
@@ -901,17 +905,25 @@ public partial class MainWindow
 
     private bool freshContext;
 
-    private void AnswerQuestion(string question, string answer, bool fresh)
+    private string? answerPrompt;
+
+    // Like Grok Bot: picking an answer goes straight back to the model. The composer is never touched; the card shows what you chose.
+    private async void AnswerQuestion(string question, string answer, bool fresh)
     {
-        if (activeRun is not null)
+        if (activeRun is not null || preparing)
         {
             ComposerStatus.Text = "Wait for the current run to finish, then answer.";
             return;
         }
-        Prompt.Text = $"Answer to your question \"{question}\": {answer}";
+        answerPrompt = AnswerText(question, answer);
         freshContext = fresh;
-        Submit(this, new RoutedEventArgs());
+        silentPrompt = true;
+        try { await SubmitAsync(); }
+        finally { silentPrompt = false; answerPrompt = null; }
     }
+
+    internal static string AnswerText(string question, string answer) => $"Answer to your question \"{question}\": {answer}";
+    internal static string? AnswerOf(string text) => text.IndexOf("\": ", StringComparison.Ordinal) is var at and >= 0 ? text[(at + 3)..] : null;
 
     private string BuildContext(string prompt, List<Attachment> attachments)
     {

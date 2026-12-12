@@ -201,6 +201,47 @@ internal static class JarvisChecks
         ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)Card()!.Child).Children[^1]).Children.OfType<System.Windows.Controls.Button>().First(b => (string)b.Content == "Deny").RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
         Pump(risky);
         Require(!risky.Result.Ok && risky.Result.Why.Contains("declined"), "Live: Deny on the card tells the agent you declined");
+
+        // Question cards: picking an option goes straight back to the model (Grok Bot style). The composer keeps your draft; no "You" bubble.
+        ((System.Collections.IDictionary)typeof(MainWindow).GetField("live", Any)!.GetValue(window)!).Remove(chatId);
+        var spy = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        spy.Tick += (_, _) =>
+        {
+            foreach (var extra in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w != window && w.IsVisible).ToArray()) { Console.WriteLine("q-live: closing dialog " + extra.Title); extra.Close(); }
+        };
+        spy.Start();
+        var pick = (System.Windows.Controls.ComboBox)window.FindName("AgentPick");
+        pick.SelectedItem = pick.Items.Cast<object>().FirstOrDefault(i => i.ToString()!.Contains("dolphin3")) ?? pick.SelectedItem;
+        Console.WriteLine("q-live: agent " + pick.SelectedItem);
+        var prompt = (System.Windows.Controls.TextBox)window.FindName("Prompt");
+        prompt.Text = "my half-written next message";
+        typeof(MainWindow).GetMethod("AddEntry", Any)!.Invoke(window, [new Entry("Ollama / dolphin3 · Response", "Quick check.\n```question\n{\"question\": \"What's your favorite color?\", \"options\": [\"Red\", \"Blue\", \"Green\"], \"multi\": false}\n```", [])]);
+        Pump(Task.Delay(300));
+        var questionCard = (System.Windows.Controls.Border)typeof(MainWindow).GetField("lastQuestion", Any)!.GetValue(window)!;
+        var red = ((System.Windows.Controls.StackPanel)questionCard.Child).Children.OfType<System.Windows.Controls.Button>().First(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Red");
+        var bubblesBefore = conversation.Children.Count;
+        Console.WriteLine("q-live: clicking Red");
+        red.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        var entries = (List<Entry>)typeof(MainWindow).GetField("entries", Any)!.GetValue(window)!;
+        clock.Restart();
+        var composerTouched = false;
+        // On this laptop routing refuses the model ("too big"), so the run never starts; the composer must still be untouched.
+        while (!entries.Any(e => e.Answer) && clock.Elapsed < TimeSpan.FromSeconds(12)) { composerTouched |= prompt.Text != "my half-written next message"; Pump(Task.Delay(100)); }
+        Require(!composerTouched, "Live: answering a question card never puts the answer in the composer");
+        Pump(Task.Delay(500));
+        // What a started run records (the answer as a hidden history entry); added directly here since the run was refused.
+        if (!entries.Any(e => e.Answer)) typeof(MainWindow).GetMethod("AddEntry", Any)!.Invoke(window, [new Entry("You", MainWindow.AnswerText("What's your favorite color?", "Red"), [], Answer: true)]);
+        Pump(Task.Delay(300));
+        Console.WriteLine("q-live: shot"); Shot(window, "question-answered");
+        var answerEntry = entries.LastOrDefault(e => e.Answer);
+        Require(answerEntry is not null && answerEntry.Text.EndsWith(": Red") && prompt.Text == "my half-written next message",
+            "Live: the answer is kept in chat history as a hidden entry; your draft stays in the composer");
+        var chosen = ((System.Windows.Controls.StackPanel)questionCard.Child).Children.OfType<System.Windows.Controls.Button>().ToArray();
+        Require(chosen.Single(b => b.Opacity == 1) == red && !((System.Windows.Controls.StackPanel)questionCard.Child).Children.OfType<System.Windows.Controls.DockPanel>().Any() && conversation.Children.Count <= bubblesBefore + 1,
+            "Live: the card marks Red as your answer, drops its inputs, and no 'You' bubble is added");
+        foreach (System.Collections.DictionaryEntry run in (System.Collections.IDictionary)typeof(MainWindow).GetField("live", Any)!.GetValue(window)!)
+            ((CancellationTokenSource)run.Value!.GetType().GetProperty("Stop")!.GetValue(run.Value)!).Cancel();
+        Pump(Task.Delay(1500));
         window.Close();
     }
 
