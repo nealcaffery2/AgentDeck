@@ -18,6 +18,7 @@ static async Task<int> RunAsync(string[] args)
             foreach (var account in accounts) { var repos = await GitHubSync.Repos(account, liveDeadline.Token); Require(repos.Length > 0, "Live repository listing for " + account.Login + " (" + repos.Length + " repositories)"); }
             return 0;
         }
+        if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
         if (args.Contains("--routing"))
         {
@@ -38,6 +39,7 @@ static async Task<int> RunAsync(string[] args)
         await GitHubChecks.RunAsync();
         await CommunicationChecks.RunAsync();
         await ModelInstallChecks.RunAsync();
+        await ComfyChecks.RunAsync();
         ConnectorChecks.Run();
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();
