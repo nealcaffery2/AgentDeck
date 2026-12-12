@@ -65,6 +65,9 @@ internal static class AdaptiveRoutingChecks
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [chat], [])?.Kind == "tools", "A tool task with only chat models suggests a tool model");
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
         var plain = TaskNeeds.Analyze("Say hello", null, false);
+        Check(TaskNeeds.Analyze("open a morgan wallen song in the browser", null, false).Browser && !plain.Browser
+            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name == \"browser_run_js\" && scope.Needs.Browser"),
+            "Asking for the browser in your own words lets the agent drive it with no permission box");
         Check(ModelAdvisor.Suggest(plain, "Say hello", [], [])?.Kind == "chat", "No local model at all suggests a first one");
         Check(ModelAdvisor.Suggest(plain, "fix this python bug", [tools], [])?.Kind == "coding", "Code talk with no coding model suggests one");
 

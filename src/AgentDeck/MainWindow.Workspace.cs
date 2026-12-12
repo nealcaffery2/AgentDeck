@@ -448,7 +448,8 @@ public partial class MainWindow
             }
             case "browser_run_js" or "browser_sign_in":
             {
-                if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl)
+                // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
+                if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser))
                 {
                     if (MessageBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return "Error: the user declined browser control for this task.";
