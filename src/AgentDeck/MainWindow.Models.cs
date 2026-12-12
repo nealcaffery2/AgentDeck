@@ -11,7 +11,7 @@ namespace AgentDeck;
 
 internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1);
 internal sealed record Quant(string Tag, long Bytes, string? File = null, string? RepoPath = null);
-internal sealed record ModelPick(string Repo, long Downloads, int Likes, Quant? Quant, string Fit);
+internal sealed record ModelPick(string Repo, long Downloads, int Likes, Quant? Quant, string Fit, bool Media = false);
 
 // Hugging Face model search: find GGUF models, size them against this PC, and pull the chosen quant through Ollama.
 public partial class MainWindow
@@ -20,8 +20,12 @@ public partial class MainWindow
     // Best quality first; the first one that fits wins.
     private static readonly string[] QuantOrder = ["Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "IQ4_XS", "Q4_K_S", "Q3_K_M", "Q3_K_S", "Q2_K"];
     private static readonly string[] Trusted = ["Qwen", "unsloth", "bartowski", "ggml-org", "lmstudio-community", "google", "microsoft", "meta-llama", "mistralai", "deepseek-ai", "ibm-granite", "nvidia"];
-    private static readonly (string Label, string Query)[] Goals =
-        [("Coding", "coder"), ("Chat", "instruct"), ("Reasoning", "reasoning"), ("Vision", "vl"), ("Small and fast", "1.5b")];
+    // Tag null: GGUF chat models AgentDeck can download. A Hugging Face pipeline tag: image, video and audio models, sized but opened on the Hub.
+    internal static readonly (string Label, string Query, string? Tag)[] Goals =
+        [("Coding", "coder", null), ("Chat", "instruct", null), ("Reasoning", "reasoning", null), ("Vision", "vl", null), ("Small and fast", "1.5b", null),
+         ("Uncensored", "uncensored", null), ("Abliterated", "abliterated", null),
+         ("Image", "", "text-to-image"), ("Image edit", "", "image-to-image"), ("Video", "", "text-to-video"), ("Speech to text", "", "automatic-speech-recognition"),
+         ("Text to speech", "", "text-to-speech"), ("Music", "", "text-to-audio"), ("Embeddings", "", "feature-extraction")];
     private static Hardware? hardware;
 
     [GeneratedRegex(@"(?<![A-Za-z0-9])(I?Q\d(?:_[A-Z0-9]+)*|BF16|F16)(?=[.-])", RegexOptions.IgnoreCase)]
@@ -40,8 +44,23 @@ public partial class MainWindow
             if (line?.Split(',') is [var name, var mb, var free] && double.TryParse(mb, out var vram) && double.TryParse(free, out var available))
                 return new Hardware(ram, vram / 1024, name.Trim(), memory.Available, available / 1024);
         }
-        catch (System.ComponentModel.Win32Exception) { } // no NVIDIA driver: CPU and shared memory only
-        return new Hardware(ram, 0, "Dedicated GPU capacity unavailable", memory.Available);
+        catch (System.ComponentModel.Win32Exception) { } // no NVIDIA driver: read AMD / Intel cards from the display driver's registry entry
+        return AdapterVram() is ({ } gpu, var gb) ? new Hardware(ram, gb, gpu, memory.Available) : new Hardware(ram, 0, "Dedicated GPU capacity unavailable", memory.Available);
+    }
+
+    // The driver records dedicated memory as a 64-bit qwMemorySize; the WMI AdapterRAM field stops at 4 GB.
+    internal static (string? Gpu, double Gb) AdapterVram()
+    {
+        try
+        {
+            using var display = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            return display?.GetSubKeyNames().Where(n => n.Length == 4 && char.IsDigit(n[0])).Select(n =>
+            {
+                using var key = display.OpenSubKey(n);
+                return (Gpu: key?.GetValue("DriverDesc") as string, Gb: key?.GetValue("HardwareInformation.qwMemorySize") is long bytes ? bytes / 1073741824.0 : 0);
+            }).OrderByDescending(a => a.Gb).FirstOrDefault(a => a.Gb >= 1) ?? (null, 0);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException) { return (null, 0); }
     }
 
     // ponytail: 1.5 GB covers context and runtime for ~8k tokens; long contexts need more.
@@ -103,6 +122,31 @@ public partial class MainWindow
             .ThenByDescending(p => Trusted.Contains(p.Repo.Split('/')[0], StringComparer.OrdinalIgnoreCase)).ThenByDescending(p => p.Downloads).ToArray();
     }
 
+    // Image, video and audio models for ComfyUI or Python: the largest weight file is what has to fit in memory.
+    internal static async Task<ModelPick[]> SearchMedia(string tag, string query, Hardware pc, CancellationToken ct)
+    {
+        var search = query.Length > 0 ? $"&search={Uri.EscapeDataString(query)}" : "";
+        using var list = JsonDocument.Parse(await Hub.GetStringAsync($"api/models?pipeline_tag={Uri.EscapeDataString(tag)}{search}&sort=downloads&direction=-1&limit=12", ct));
+        var repos = list.RootElement.EnumerateArray()
+            .Select(m => (Id: m.GetProperty("id").GetString()!, Downloads: m.TryGetProperty("downloads", out var d) ? d.GetInt64() : 0, Likes: m.TryGetProperty("likes", out var l) ? l.GetInt32() : 0)).ToArray();
+        var picks = await Task.WhenAll(repos.Select(async repo =>
+        {
+            try
+            {
+                using var info = JsonDocument.Parse(await Hub.GetStringAsync($"api/models/{repo.Id}?blobs=true", ct));
+                var gated = info.RootElement.Get("gated").ValueKind == JsonValueKind.String;
+                var largest = info.RootElement.Get("siblings").Items()
+                    .Select(f => (Path: f.Str("rfilename") ?? "", Size: f.Get("size").ValueKind == JsonValueKind.Number ? f.Get("size").GetInt64() : 0))
+                    .Where(f => f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) || f.Path.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(f => f.Size).LastOrDefault();
+                var quant = largest.Size > 0 ? new Quant(gated ? "gated" : "weights", largest.Size, System.IO.Path.GetFileName(largest.Path), largest.Path) : null;
+                return new ModelPick(repo.Id, repo.Downloads, repo.Likes, quant, quant is null ? "No safetensors or GGUF weights" : Fit(quant.Bytes, pc), Media: true);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or JsonException) { return new ModelPick(repo.Id, repo.Downloads, repo.Likes, null, "Could not read files", Media: true); }
+        }));
+        return picks.OrderBy(p => p.Fit switch { "Runs on your GPU" => 0, "Fits in RAM (slower, CPU)" => 1, _ => 2 }).ThenByDescending(p => p.Downloads).ToArray();
+    }
+
     private void FindModels(object sender, RoutedEventArgs e) => ShowModelSearch(null);
 
     internal void ShowModelSearch(string? query)
@@ -123,10 +167,12 @@ public partial class MainWindow
         var results = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
         var status = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
         CancellationTokenSource? running = null;
+        string? tag = null; // set by a media chip; typing a new search goes back to chat models
+        search.TextChanged += (_, _) => tag = null;
         async Task Run()
         {
             var text = search.Text.Trim();
-            if (text.Length == 0) return;
+            if (text.Length == 0 && tag is null) return;
             running?.Cancel();
             running = new CancellationTokenSource();
             var ct = running.Token;
@@ -134,9 +180,10 @@ public partial class MainWindow
             status.Text = "Searching Hugging Face and sizing each model for this PC…";
             try
             {
-                var picks = await SearchModels(text, pc, ct);
+                var picks = tag is null ? await SearchModels(text, pc, ct) : await SearchMedia(tag, text, pc, ct);
                 if (ct.IsCancellationRequested) return;
-                status.Text = picks.Length == 0 ? "No GGUF models matched. Try a family name like qwen, llama, gemma or phi." : "Best fits for this PC first. Downloads go through Ollama.";
+                status.Text = picks.Length == 0 ? "No models matched. Try a family name like qwen, llama, gemma or phi." : tag is null ? "Best fits for this PC first. Downloads go through Ollama."
+                    : "Most downloaded first, sized by their largest weight file. These run in ComfyUI or Python, so they open on Hugging Face.";
                 foreach (var pick in picks)
                 {
                     var card = ModelCard(pick);
@@ -149,10 +196,10 @@ public partial class MainWindow
             catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException) { status.Text = "Hugging Face sent an answer AgentDeck could not read. Check the connection and try again."; }
         }
         search.KeyDown += async (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; await Run(); } };
-        foreach (var (label, text) in Goals)
+        foreach (var (label, text, goalTag) in Goals)
         {
             var chip = new Button { Content = label, Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), FontSize = 12, BorderBrush = (Brush)FindResource("Line") };
-            chip.Click += async (_, _) => { search.Text = text; await Run(); };
+            chip.Click += async (_, _) => { search.Text = text; tag = goalTag; await Run(); };
             goals.Children.Add(chip);
         }
         Section(body, "Search Hugging Face", new TextBlock { Text = "What do you want the model to do? Pick a goal or type a model name." }, search, goals);
@@ -182,7 +229,25 @@ public partial class MainWindow
         DockPanel.SetDock(pill, Dock.Left);
         actions.Children.Add(pill);
         var progress = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-        if (pick.Quant is { } quant)
+        if (pick.Media)
+        {
+            var open = new Button { Content = pick.Quant?.Tag == "gated" ? "Open (needs access)" : "Open on Hugging Face", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4),
+                HorizontalAlignment = HorizontalAlignment.Right, BorderBrush = (Brush)FindResource("Line"), ToolTip = pick.Quant is { } w ? $"Largest file {w.File}" : null };
+            open.Click += (_, _) => Process.Start(new ProcessStartInfo($"https://huggingface.co/{pick.Repo}") { UseShellExecute = true });
+            DockPanel.SetDock(open, Dock.Right);
+            actions.Children.Add(open);
+        }
+        else if (pick.Quant is { } big && pick.Fit == "Too big for this PC")
+        {
+            // Blocked, not warned: a model past this PC's memory pages to disk or crashes the GPU driver.
+            var blocked = new Button { Content = "Too big to install", IsEnabled = false, Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right };
+            System.Windows.Controls.ToolTipService.SetShowOnDisabled(blocked, true);
+            var pc = hardware ??= DetectHardware();
+            blocked.ToolTip = $"{big.Tag} needs about {big.Bytes / 1073741824.0 + 1.5:0} GB; this PC has {pc.VramGb:0} GB VRAM and {pc.RamGb:0} GB RAM. Pick a smaller quant or model.";
+            DockPanel.SetDock(blocked, Dock.Right);
+            actions.Children.Add(blocked);
+        }
+        else if (pick.Quant is { } quant)
         {
             var tag = $"hf.co/{pick.Repo}:{quant.File ?? quant.Tag}";
             var get = new Button { Content = "Download and use", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Right,
@@ -190,8 +255,6 @@ public partial class MainWindow
             var cancel = new Button { Content = "Cancel download", Visibility = Visibility.Collapsed, Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left };
             get.Click += async (_, _) =>
             {
-                if (pick.Fit == "Too big for this PC" && MessageBox.Show(this, $"{pick.Repo} {quant.Tag} needs about {quant.Bytes / 1073741824.0 + 1.5:0} GB and will likely not run here. Download anyway?",
-                    "Model too big", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
                 get.IsEnabled = false;
                 progress.Text = "Starting download…";
                 using var timeout = new CancellationTokenSource(TimeSpan.FromHours(3));

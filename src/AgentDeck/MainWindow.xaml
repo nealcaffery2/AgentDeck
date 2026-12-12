@@ -77,6 +77,7 @@
             <TextBox x:Name="SidebarSearch" Visibility="Collapsed" TextChanged="SidebarFilter" MinHeight="32" VerticalContentAlignment="Center" Margin="0,0,0,10" AutomationProperties.Name="Search chats and agents"/>
           </StackPanel>
           <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Margin="8,0,0,0" Click="FindModels" ToolTip="Find models that fit this PC" AutomationProperties.Name="Find models"><TextBlock Text="&#xE8F1;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource RoundIcon}" Width="36" Height="36" Click="ToggleSidebarExtras" ToolTip="Project tools, agents and models" AutomationProperties.Name="Project tools, agents and models"><TextBlock Text="&#xE80A;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15"/></Button>
             <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="18" Background="{DynamicResource GlassCard}" BorderBrush="{DynamicResource GlassRim}" BorderThickness="1"><TextBlock x:Name="FooterInitials" Text="TR" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
             <TextBlock x:Name="FooterName" Text="You" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0,0,0" TextTrimming="CharacterEllipsis"/>
