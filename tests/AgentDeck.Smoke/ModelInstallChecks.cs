@@ -29,6 +29,12 @@ internal static class ModelInstallChecks
         Check(MainWindow.Fit(5_000_000_000, new Hardware(32, 24, "Busy GPU", 2, 0)) == "Too big for this PC", "PC fit accounts for currently available memory, including a fully occupied GPU");
         Check(MainWindow.Fit(0, new Hardware(32, 24, "GPU")) == "Size unavailable", "Unknown model size is never presented as fitting this PC");
         Check(MainWindow.Goals.Any(g => g.Label == "Uncensored" && g.Tag is null) && MainWindow.Goals.Count(g => g.Tag is not null) >= 6, "Model search offers uncensored chat models and image, video and audio jobs");
+        Check(!HermesClient.HermesFits(new LocalModel("qwen3-vl:8b", ["completion", "tools"], Bytes: 6_100_000_000), 12) && HermesClient.HermesFits(new LocalModel("qwen3:4b", ["completion", "tools"], Bytes: 2_600_000_000), 12),
+            "Hermes' 64K context is only used when it fits the GPU, so an 8B model on a 12 GB card is not spilled to the CPU");
+        Check(LocalServers.Size("qwen4-35b-a3b") == 35 && LocalServers.Size("nanbeige4.3-3b") == 3 && LocalServers.Size("inkling-2-mini") == 0, "LM Studio model sizes are read from their names");
+        Check(TaskNeeds.Analyze("make an audio file of a voice saying welcome to Home Pros", null, false).Speech, "Asking for a spoken audio file offers the voice tool");
+        Check(MainWindow.Doing("browser_open", new System.Text.Json.Nodes.JsonObject { ["url"] = "https://www.youtube.com/watch?v=x" }) == "Opening youtube.com"
+            && MainWindow.Doing("browser_read", []) == "Reading the page", "The working line says what the agent is doing");
         var adapter = MainWindow.AdapterVram();
         Check(adapter.Gb >= 0 && (adapter.Gb == 0 || adapter.Gpu is not null), "Registry VRAM fallback names the card it measured, or reports nothing");
     }

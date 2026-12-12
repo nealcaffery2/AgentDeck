@@ -70,8 +70,38 @@ public partial class MainWindow
         return active.CallAsync(name, args, active.Stop);
     }
     // Every tool reply is scrubbed of saved passwords, 2FA keys and API keys before a model reads it (a script could read back a filled box).
-    private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct) =>
-        Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+    private async Task<string> WorkspaceTool(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
+    {
+        // The shimmering status line says what the agent is doing right now, not just that it is busy.
+        _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
+        return Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+    }
+
+    internal static string Doing(string tool, JsonObject args)
+    {
+        string? Arg(string key) => args[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        var host = Uri.TryCreate(Arg("url"), UriKind.Absolute, out var url) ? url.Host.Replace("www.", "") : null;
+        return tool switch
+        {
+            "browser_open" => host is null ? "Searching the web" : host.EndsWith("google.com") || host.EndsWith("bing.com") ? "Searching the web" : "Opening " + host,
+            "browser_read" => "Reading the page",
+            "browser_run_js" => "Working on the page",
+            "browser_screenshot" => "Looking at the page",
+            "browser_sign_in" or "browser_ask_login" => "Signing in",
+            "browser_download" or "download_file" => host is null ? "Downloading the file" : "Downloading from " + host,
+            "terminal_run" => "Running a command",
+            "terminal_read" => "Checking the terminal",
+            "files_list" => "Looking through the files",
+            "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
+            "image_generate" => "Making the image",
+            "speech_generate" => "Recording the voice",
+            "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
+            "communications" => "Checking messages",
+            "github_status" or "github_sync" => "Syncing with GitHub",
+            "skill_install" => "Installing a skill",
+            _ => "Working",
+        };
+    }
     private async Task<string> WorkspaceToolCore(string name, JsonObject args, WorkspaceSession session, CancellationToken ct)
     {
         if (projects.FirstOrDefault(p => p.Id == session.ProjectId) is not { } owner || owner.Root != session.Root) throw new UnauthorizedAccessException("This chat's project folder changed. Restart the task before using workspace tools.");

@@ -358,7 +358,9 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
-                    result = !localModel.ViaOllama
+                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
+                        : !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
                         : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)

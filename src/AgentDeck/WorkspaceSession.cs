@@ -87,6 +87,7 @@ internal static class LocalWorkspace
             new { role = "user", content = LocalSkills.Augment(prompt), images = encoded }
         };
         var input = 0; var output = 0; var failures = 0; var corrected = false;
+        var repeats = new Dictionary<string, int>(); // a small model can call the same thing forever; the third identical call is refused
         for (var step = 0; step < MaxSteps; step++)
         {
             ct.ThrowIfCancellationRequested();
@@ -121,7 +122,10 @@ internal static class LocalWorkspace
                 {
                     var arguments = call.Get("function").Get("arguments");
                     var parsed = JsonNode.Parse(arguments.ValueKind == JsonValueKind.String ? arguments.GetString()! : arguments.GetRawText()) as JsonObject ?? [];
-                    result = await session.CallAsync(name, parsed, ct);
+                    var key = name + parsed.ToJsonString();
+                    result = (repeats[key] = repeats.GetValueOrDefault(key) + 1) > 2
+                        ? "Error: this exact call already ran twice with the same result. Use what it returned, try a different step, or give the user your answer."
+                        : await session.CallAsync(name, parsed, ct);
                     if (result.StartsWith("Error:", StringComparison.Ordinal)) failures++; else failures = 0;
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; }
