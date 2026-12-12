@@ -28,7 +28,7 @@ public partial class MainWindow
                 return;
             }
             if (context is not null && previous?.Status is "Running" or "Planning" or "Interrupted" &&
-                MessageBox.Show(this, "Replace the latest resumable objective? AgentDeck will archive its checkpoint.",
+                DeckBox.Show(this, "Replace the latest resumable objective? AgentDeck will archive its checkpoint.",
                     "Start a new objective", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 return;
             var snapshot = Effective(); // local-only and over-limit providers count as paused here too

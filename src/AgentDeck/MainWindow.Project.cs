@@ -46,7 +46,7 @@ public partial class MainWindow
         saveValidation.Click += (_, _) =>
         {
             var command = validation.Text.Trim();
-            if (command.Length > 0 && MessageBox.Show(dialog, $"Allow local workers to run \"{command}\" inside their worktrees? Build and test commands can execute project code that workers wrote.",
+            if (command.Length > 0 && DeckBox.Show(dialog, $"Allow local workers to run \"{command}\" inside their worktrees? Build and test commands can execute project code that workers wrote.",
                 "Approve validation command", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
             var current = projects.First(p => p.Id == selected.Id);
             var next = current with { Validation = command.Length == 0 ? null : command };
@@ -93,7 +93,7 @@ public partial class MainWindow
         create.Click += async (_, _) =>
         {
             if (currentRoot is null || branches.SelectedItem is not string branch) return;
-            if (MessageBox.Show(dialog, $"Create an isolated worktree from {branch}? Git checkout can invoke filters configured in this repository.",
+            if (DeckBox.Show(dialog, $"Create an isolated worktree from {branch}? Git checkout can invoke filters configured in this repository.",
                 "Approve Git worktree", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             choose.IsEnabled = review.IsEnabled = create.IsEnabled = false;
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));

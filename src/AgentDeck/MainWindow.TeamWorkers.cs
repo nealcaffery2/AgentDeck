@@ -318,7 +318,7 @@ public partial class MainWindow
             var local = settings.LocalPaused ? null : EffectiveRoster().Models.Where(m => m.Source == "local").FirstOrDefault(m => m.Name == models.SelectedItem as string && m.Completion);
             var cloud = request.Kind == MeshJobKind.Review ? ReadyReviewProvider(Reviewer()) : null;
             if (request.Kind == MeshJobKind.Review ? cloud is null : local is null) return;
-            if (cloud is not null && MessageBox.Show(dialog, $"Send this review prompt to {cloud} using your account?",
+            if (cloud is not null && DeckBox.Show(dialog, $"Send this review prompt to {cloud} using your account?",
                 "Approve cloud review", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             var validationCommand = validation.IsChecked == true ? current.Validation : null;
             busy = teamWorkerBusy = true;

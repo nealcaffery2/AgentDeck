@@ -214,8 +214,8 @@ public partial class MainWindow
     internal void DeleteProject(string id)
     {
         var doomed = Current(id);
-        if (live.ContainsKey(id)) { MessageBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
-        if (MessageBox.Show(this, $"Delete \u201c{doomed.Name}\u201d and all its messages? Project files on disk are not touched. This cannot be undone.", "Delete chat",
+        if (live.ContainsKey(id)) { DeckBox.Show(this, "Stop the run in this chat before deleting it.", "Delete chat"); return; }
+        if (DeckBox.Show(this, $"Delete \u201c{doomed.Name}\u201d and all its messages? Project files on disk are not touched. This cannot be undone.", "Delete chat",
             MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
         if (project?.Id == id) LeaveProject(id);
         projects.Remove(doomed);

@@ -104,9 +104,9 @@ public partial class MainWindow
 
     internal void Relaunch(string exe)
     {
-        if (live.Count > 0 && MessageBox.Show(this, "A run is in progress. Restart anyway? It will be cancelled.", "Restart AgentDeck", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        if (live.Count > 0 && DeckBox.Show(this, "A run is in progress. Restart anyway? It will be cancelled.", "Restart AgentDeck", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! }); }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { MessageBox.Show(this, ex.Message, "Restart AgentDeck"); return; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException) { DeckBox.Show(this, ex.Message, "Restart AgentDeck"); return; }
         Close();
     }
 }

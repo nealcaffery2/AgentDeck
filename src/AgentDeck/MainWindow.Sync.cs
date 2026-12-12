@@ -169,7 +169,7 @@ public partial class MainWindow
         save.Click += (_, _) =>
         {
             var shared = team.IsChecked == true && Directory.Exists(folder.Text.Trim()) ? folder.Text.Trim() : null;
-            if (team.IsChecked == true && shared is null) { MessageBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
+            if (team.IsChecked == true && shared is null) { DeckBox.Show(dialog, "Choose an existing folder for the team project.", "Project settings"); return; }
             var image = background.Text.Trim().Length > 0 && File.Exists(background.Text.Trim()) ? background.Text.Trim() : null;
             var updated = current with { Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : current.Name, Team = IsCloud(current.Team) ? current.Team : shared, Background = image };
             projects[projects.FindIndex(p => p.Id == current.Id)] = updated;

@@ -56,7 +56,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "AgentDeck startup", MessageBoxButton.OK, MessageBoxImage.Error);
+            DeckBox.Show(ex.Message, "AgentDeck startup", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
@@ -82,8 +82,8 @@ public partial class App : Application
         if (message == lastMessage && DateTime.Now - lastShown < TimeSpan.FromSeconds(10)) return;
         lastMessage = message; lastShown = DateTime.Now;
         var owner = Current?.MainWindow is { } main ? AgentDeck.MainWindow.LiveOwner(main) : null;
-        if (owner is null) MessageBox.Show(message, "AgentDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
-        else MessageBox.Show(owner, message, "AgentDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
+        if (owner is null) DeckBox.Show(message, "AgentDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
+        else DeckBox.Show(owner, message, "AgentDeck", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     internal static string Friendly(Exception ex)

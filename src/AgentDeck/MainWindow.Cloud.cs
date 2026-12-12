@@ -295,16 +295,16 @@ public partial class MainWindow
     {
         var id = row["id"]!.ToString(); var who = row["profiles"]?["github_login"]?.ToString() ?? "Someone"; var model = row["model"]?.ToString() ?? "";
         Notify(NotifyEvent.Question, $"{who} wants to use this computer.");
-        var answer = MessageBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
+        var answer = DeckBox.Show(this, $"{who} wants to use this computer ({row["devices"]?["name"]}).\n\nTask: {row["task"]}\nModel: {(model.Length > 0 ? model : "any model you share")}\n\n" +
             "Approve gives them a key for this request only. You can end it any time in Settings > Account.", "Compute request", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
         if (answer == MessageBoxResult.Cancel) return;
         if (answer == MessageBoxResult.No) { await Cloud.RpcAsync("decide_borrow", new { request = id, approve = false }, ct); return; }
         var url = store.Load("compute-public-url", "");
-        if (url.Length == 0) { MessageBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Account first, then approve again from the next request.", "Compute request"); return; }
+        if (url.Length == 0) { DeckBox.Show(this, "Add this computer's Tailscale Serve address in Settings > Account first, then approve again from the next request.", "Compute request"); return; }
         var share = store.Load("compute-share", new ComputeShare());
         var local = roster.Models.Where(m => m.Source == "local").Select(m => m.Name).ToHashSet();
         var models = (share.Models ?? []).Concat(local.Contains(model) ? new[] { model } : []).Distinct().ToArray();
-        if (models.Length == 0) { MessageBox.Show(this, "Choose at least one model to share in Settings > Devices first.", "Compute request"); return; }
+        if (models.Length == 0) { DeckBox.Show(this, "Choose at least one model to share in Settings > Devices first.", "Compute request"); return; }
         if (store.Load("compute-share-key", "").Length == 0) store.Save("compute-share-key", Connectors.Protect(ComputeHost.NewKey()));
         var key = ComputeHost.NewKey();
         store.Save("borrow-grants", BorrowGrants().Append(new BorrowGrant(id, who, Connectors.Protect(key))).ToList());
@@ -374,7 +374,7 @@ public partial class MainWindow
                     row.Children.Add(new TextBlock { Text = offer.ToString(), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
                     rent.Click += async (_, _) =>
                     {
-                        if (MessageBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
+                        if (DeckBox.Show(dialog, $"Rent {offer.Gpu} on {offer.Provider} at about ${offer.PerHour:0.00} per hour?\n\nYour {offer.Provider} account is billed until you press Stop (here or in Settings > Account).",
                             "Rent a GPU", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
                         offers.IsEnabled = false;
                         try { await RentAsync(offer, apiKey, model?.Name, text => rentState.Text = text); dialog.Close(); }

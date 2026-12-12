@@ -109,7 +109,7 @@ public partial class MainWindow
             if (dialog.ShowDialog(tourWindow ?? this) != true) return;
             var folder = dialog.FolderName;
             var empty = !Directory.EnumerateFileSystemEntries(folder).Any();
-            var answer = empty ? MessageBoxResult.Yes : MessageBox.Show(tourWindow ?? this,
+            var answer = empty ? MessageBoxResult.Yes : DeckBox.Show(tourWindow ?? this,
                 "Add the second brain setup to this vault?\n\nAgentDeck adds only what is missing: CLAUDE.md, AGENTS.md, prompts/translate.md, raw/, wiki/ with an index and a blank profile. " +
                 "Nothing you already have is changed or removed.\n\nChoose No to use the vault as it is.", "Use my own vault", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) return;
@@ -190,7 +190,7 @@ public partial class MainWindow
         {
             var python = ToolPath.Find("python") ?? ToolPath.Find("py");
             if (python is null) { say("Capturing Claude Code sessions needs Python (winget install Python.Python.3.12)."); return; }
-            if (MessageBox.Show(tourWindow ?? this, $"Add a SessionEnd hook to Claude Code's settings ({settingsFile})?\n\nEach Claude Code session is then saved as a note in {Path.Combine(Library, "raw", "claude-code")}. " +
+            if (DeckBox.Show(tourWindow ?? this, $"Add a SessionEnd hook to Claude Code's settings ({settingsFile})?\n\nEach Claude Code session is then saved as a note in {Path.Combine(Library, "raw", "claude-code")}. " +
                 "Your other hooks are kept and a backup is saved next to the file.", "Capture Claude Code sessions", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
             try { SecondBrainServices.InstallClaudeHook(settingsFile, Library, python); button.Content = "Claude Code sessions: captured"; say("Claude Code sessions now save to raw/claude-code."); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { say(ShortError(ex)); }

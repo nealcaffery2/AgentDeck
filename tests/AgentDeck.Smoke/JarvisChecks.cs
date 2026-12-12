@@ -139,6 +139,18 @@ internal static class JarvisChecks
         Console.WriteLine("voice-live: Jarvis page pickers: " + string.Join(" || ", names));
         Require(names.Any(n => n.Contains("Fish Audio S2 Pro") && n.Contains("Higgs Audio v2") && n.Contains("Kokoro")), "Live: Settings > Jarvis lists Kokoro, Fish Audio and Higgs Audio");
         Shot(window, "voice-settings");
+        // AgentDeck's own themed box replaces the grey Windows MessageBox: capture it, then answer it.
+        var closer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        closer.Tick += (_, _) =>
+        {
+            if (System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().FirstOrDefault(w => w.Title == "Agent download") is not { } box) return;
+            closer.Stop(); Shot(box, "deck-box");
+            foreach (var other in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w.Title == "Welcome to AgentDeck").ToArray()) other.Close(); // first-run tour, modal
+            box.Close();
+        };
+        closer.Start();
+        var answer = DeckBox.Show(window, "An agent wants to save a file.\n\nhttps://example.com/setup.exe", "Agent download", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Question);
+        Require(answer == System.Windows.MessageBoxResult.No, "Live: AgentDeck's own dialog opens over the app and closing it counts as No");
         window.Close();
     }
 

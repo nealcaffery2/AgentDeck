@@ -189,9 +189,9 @@ public partial class MainWindow
             _ =>
             [
                 ("Take the tour", "", ShowTour),
-                ("Keyboard shortcuts", "", () => MessageBox.Show(this,
+                ("Keyboard shortcuts", "", () => DeckBox.Show(this,
                     "Enter  send\nShift+Enter  new line\nCtrl+B  projects panel\nCtrl+`  terminal\nCtrl+,  settings\nEscape  close settings", "AgentDeck shortcuts")),
-                ("About AgentDeck", "", () => MessageBox.Show(this,
+                ("About AgentDeck", "", () => DeckBox.Show(this,
                     $"AgentDeck {typeof(MainWindow).Assembly.GetName().Version?.ToString(3)}\nClaude, Codex and local models in one workspace.\n\nData: {data}", "About AgentDeck")),
             ],
         };
@@ -404,7 +404,7 @@ public partial class MainWindow
                 if (permission is "Ask" or "Plan")
                     Notify(NotifyEvent.Calling, "An agent wants to run a command");
                 if (permission is "Ask" or "Plan" &&
-                    MessageBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
+                    DeckBox.Show(this, $"An agent wants to run this in the Terminal:\n\n{command}\n\nRun it?", "Agent terminal command",
                         MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                     return "Error: the user declined to run that command.";
                 // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
@@ -435,7 +435,7 @@ public partial class MainWindow
             {
                 var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
                 bool Approve(string question) => permission is not ("Ask" or "Plan") ||
-                    MessageBox.Show(this, "An agent wants to save a file.\n\n" + question, "Agent download", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+                    DeckBox.Show(this, "An agent wants to save a file.\n\n" + question, "Agent download", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
                 return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
             }
             case "browser_read":
@@ -451,7 +451,7 @@ public partial class MainWindow
                 // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
                 if (WorkspaceSession.Current.Value is { BrowserApproved: false } scope && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser))
                 {
-                    if (MessageBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                    if (DeckBox.Show(this, "Allow this task to control pages in AgentDeck's browser?\n\n" + scope.Goal, "Browser permission", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                         return "Error: the user declined browser control for this task.";
                     scope.BrowserApproved = true;
                 }

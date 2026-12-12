@@ -95,7 +95,7 @@ public partial class MainWindow
                 {
                     if (item.Kind == "skill")
                     {
-                        var ask = MessageBox.Show(dialog, $"Install the skill \"{item.Name}\" by {item.Publisher} from ClawHub?\n\nSkills are instructions and scripts written by other people. AgentDeck only lists skills ClawHub has not flagged, but read what a skill does before you rely on it.\n\nIt goes into: {string.Join(", ", StoreCatalog.SkillRoots())}",
+                        var ask = DeckBox.Show(dialog, $"Install the skill \"{item.Name}\" by {item.Publisher} from ClawHub?\n\nSkills are instructions and scripts written by other people. AgentDeck only lists skills ClawHub has not flagged, but read what a skill does before you rely on it.\n\nIt goes into: {string.Join(", ", StoreCatalog.SkillRoots())}",
                             "Install skill", MessageBoxButton.OKCancel, MessageBoxImage.Question);
                         if (ask != MessageBoxResult.OK) { install.IsEnabled = true; return; }
                         note.Text = "Installing…";
@@ -284,7 +284,7 @@ public partial class MainWindow
                 if ((await StoreCatalog.SkillsAsync("All time", "All", query, cts.Token, 10)).Where(s => !picks.Any(p => p.Id == s.Id)).OrderByDescending(s => s.Count).FirstOrDefault() is { } best)
                     picks.Add(best);
             var links = StoreCatalog.Create.Where(c => pack.Connectors.Contains(c.Id)).ToArray();
-            var ask = MessageBox.Show(owner, $"Set up the {pack.Name} pack?\n\nSkills from ClawHub:\n{string.Join("\n", picks.Select(p => $"  {p.Name} by {p.Publisher} ({Count(p.Count, "downloads")})"))}\n\nConnectors (sign in later in Connectors):\n{(links.Length == 0 ? "  none" : string.Join("\n", links.Select(l => "  " + l.Name)))}\n\nThen an agent named \"{pack.Name}\" is made with these. Skills are written by other people; read what they do before relying on them.",
+            var ask = DeckBox.Show(owner, $"Set up the {pack.Name} pack?\n\nSkills from ClawHub:\n{string.Join("\n", picks.Select(p => $"  {p.Name} by {p.Publisher} ({Count(p.Count, "downloads")})"))}\n\nConnectors (sign in later in Connectors):\n{(links.Length == 0 ? "  none" : string.Join("\n", links.Select(l => "  " + l.Name)))}\n\nThen an agent named \"{pack.Name}\" is made with these. Skills are written by other people; read what they do before relying on them.",
                 "Get pack", MessageBoxButton.OKCancel, MessageBoxImage.Question);
             if (ask != MessageBoxResult.OK) { note.Text = ""; return; }
             var roots = StoreCatalog.SkillRoots();

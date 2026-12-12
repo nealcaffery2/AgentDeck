@@ -413,7 +413,7 @@ public partial class MainWindow
                     throw new InvalidOperationException("Worktree runs need a local model with tool support. Choose one in Settings.");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 branch = await GitWorkspace.CurrentBranchAsync(project.Root!, timeout.Token);
-                if (mode == "Build" && MessageBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
+                if (mode == "Build" && DeckBox.Show(this, $"Create a new worktree from {branch} and let {worker.Name} edit files there?\n\n" +
                     $"Validation command: {project.Validation ?? "none"}\n\nYour checkout is not changed. You review the diff before anything is kept.",
                     "Approve worktree run", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                     return;
@@ -817,7 +817,7 @@ public partial class MainWindow
         card.Children.Add(actions);
         async Task Decide(bool commit)
         {
-            if (!commit && MessageBox.Show(this, "Discard every uncommitted change in this worktree? Your main checkout is not affected.",
+            if (!commit && DeckBox.Show(this, "Discard every uncommitted change in this worktree? Your main checkout is not affected.",
                 "Discard worker changes", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
             keep.IsEnabled = discard.IsEnabled = false;
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
@@ -858,7 +858,7 @@ public partial class MainWindow
             try
             {
                 var branch = await GitWorkspace.CurrentBranchAsync(proposal.Root, timeout.Token);
-                if (MessageBox.Show(this, $"Fast-forward {branch} to the reviewed mesh commit {commit[..8]}?",
+                if (DeckBox.Show(this, $"Fast-forward {branch} to the reviewed mesh commit {commit[..8]}?",
                     "Merge reviewed changes", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
                 {
                     merge.IsEnabled = true;

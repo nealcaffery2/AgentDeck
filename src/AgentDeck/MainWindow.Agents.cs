@@ -157,7 +157,7 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         Add("Delete agent", () =>
         {
-            if (MessageBox.Show(this, $"Delete {agent.Name}, including its soul, memory and picture? This cannot be undone.", "Delete agent",
+            if (DeckBox.Show(this, $"Delete {agent.Name}, including its soul, memory and picture? This cannot be undone.", "Delete agent",
                 MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
             agentProfiles.Remove(agent);
             store.Save("agents", agentProfiles);
@@ -201,7 +201,7 @@ public partial class MainWindow
             if (dialog.ShowDialog(this) != true) return;
             BitmapImage image;
             try { image = Decode(dialog.FileName); }
-            catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException) { MessageBox.Show(this, "AgentDeck cannot read that picture. Try a PNG or JPEG.", "Agent picture"); return; }
+            catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException) { DeckBox.Show(this, "AgentDeck cannot read that picture. Try a PNG or JPEG.", "Agent picture"); return; }
             picture = dialog.FileName;
             preview.Content = new Ellipse { Width = 56, Height = 56, Fill = new ImageBrush(image) { Stretch = Stretch.UniformToFill } };
         };
