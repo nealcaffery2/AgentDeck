@@ -167,6 +167,35 @@ public partial class MainWindow
             jarvisTest.Content = "Hear this voice"; jarvisTest.IsEnabled = true;
             await SayAsync("Good evening. All systems are online. What shall we work on?", JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)]);
         };
+        // Big voices: Fish Audio or Higgs Audio, run on this PC or on another of your PCs over Tailscale.
+        var engineOf = VoiceEngines.ToDictionary(v => v.Name, v => v.Id);
+        var jarvisEngine = Pick(VoiceEngines.Select(v => v.Name).ToArray(), VoiceEngines.FirstOrDefault(v => v.Id == settings.JarvisEngine)?.Name ?? VoiceEngines[0].Name);
+        System.Windows.Automation.AutomationProperties.SetName(jarvisEngine, "Voice engine");
+        var engineNote = Note("");
+        var jarvisServer = new TextBox { Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
+        System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
+        var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
+        var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
+        void ShowEngine()
+        {
+            var picked = VoiceEngines.First(v => v.Name == (string)jarvisEngine.SelectedItem);
+            var installed = picked.Id == "kokoro" || VoiceInstalled(picked.Id);
+            engineNote.Text = picked.Note + (picked.Id == "kokoro" ? "" : " Free for personal, non-commercial use (the makers' license); AgentDeck downloads it from them, it is not bundled."
+                + (installed ? " Installed on this PC." : jarvisServer.Text.Trim().Length > 0 ? " Using the server above." : " Not installed on this PC yet."));
+            engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
+            engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
+        }
+        jarvisEngine.SelectionChanged += (_, _) => ShowEngine();
+        jarvisServer.TextChanged += (_, _) => ShowEngine();
+        ShowEngine();
+        engineInstall.Click += async (_, _) =>
+        {
+            var id = engineOf[(string)jarvisEngine.SelectedItem];
+            engineInstall.IsEnabled = false;
+            try { await InstallVoiceAsync(id, text => Dispatcher.Invoke(() => engineNote.Text = text), CancellationToken.None); ShowEngine(); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { engineNote.Text = "Install stopped: " + ex.Message; }
+            engineInstall.IsEnabled = true;
+        };
 
         void Save()
         {
@@ -186,6 +215,7 @@ public partial class MainWindow
                 LibraryPath = library.Text.Trim() is { Length: > 0 } path && Directory.Exists(path) ? path : null,
                 CaptureChats = captureChats.IsChecked == true, BrainSearch = brainSearch.IsChecked == true,
                 Jarvis = jarvisOn.IsChecked == true, JarvisVoice = JarvisVoices[Math.Max(0, jarvisVoice.SelectedIndex)],
+                JarvisEngine = engineOf[(string)jarvisEngine.SelectedItem], JarvisServer = jarvisServer.Text.Trim(), JarvisShare = jarvisShare.IsChecked == true,
                 LocalServers = servers.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where(u => LocalServers.Parse(u) is not null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } urls ? urls : null };
             LocalServers.Urls = settings.LocalServers ?? [];
             settings = applyLlm(settings);
@@ -374,7 +404,8 @@ public partial class MainWindow
         Section(Page("Library", "", () => library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder"), "Markdown library folder", library,
             Note("Leave empty for AgentDeck's own. Point it at your Obsidian vault to share notes and MAIN.md across projects."), browse, captureChats, brainSearch);
 
-        Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote);
+        Section(Page("Jarvis", "", () => jarvisOn.IsChecked == true ? $"On, {jarvisVoice.SelectedItem} voice" : "Off"), "Voice assistant", jarvisOn, new TextBlock { Text = "Voice" }, jarvisVoice, jarvisTest, jarvisNote,
+            new TextBlock { Text = "Voice engine" }, jarvisEngine, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare);
         Section(Page("Updates", "", () => $"{BuildLabel}, update notices {OnOff(notify)}"), "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
 
         var loginsPage = Page("Saved logins", "", () => Vault.Load(store).Count is > 0 and var n ? $"{n} saved" : "None saved");

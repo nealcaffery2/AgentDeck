@@ -29,6 +29,7 @@ static async Task<int> RunAsync(string[] args)
             return 0;
         }
         if (Array.IndexOf(args, "--audit") is var a and >= 0) { Exception? fail = null; var t = new Thread(() => { try { RenderAudit.Run(args[a + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (Array.IndexOf(args, "--voice-live") is var vl and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.VoiceLive(args[vl + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }

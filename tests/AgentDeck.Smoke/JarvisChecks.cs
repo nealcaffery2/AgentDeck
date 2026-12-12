@@ -47,6 +47,99 @@ internal static class JarvisChecks
         Require(Source("MainWindow.xaml").Contains("x:Name=\"JarvisButton\" Visibility=\"Collapsed\"") && Source("MainWindow.Composer.cs").Contains("ApplyJarvis();")
             && Source("MainWindow.Settings.cs").Contains("Page(\"Jarvis\""), "Jarvis button, startup and Settings page are wired");
         Require(Source("AgentDeck.csproj").Contains(@"voices\bm_*.npy"), "Only Jarvis's British voices ship in the installer");
+
+        // Big voices (Fish Audio, Higgs Audio): their WAV comes back as Kokoro-shaped PCM, and the installer stays pinned and local.
+        var stereo = new MemoryStream();
+        using (var writer = new NAudio.Wave.WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(stereo), new NAudio.Wave.WaveFormat(44100, 16, 2))) writer.Write(new byte[44100 * 4], 0, 44100 * 4);
+        Require(MainWindow.ToKokoroPcm(stereo.ToArray()).Length is > 47000 and < 49000, "A 44.1 kHz stereo second from a voice server becomes one 24 kHz mono second");
+        Require(new Settings() is { JarvisEngine: "kokoro", JarvisServer: "", JarvisShare: false }, "Jarvis starts on Kokoro, with no voice server and nothing shared");
+        Require(MainWindow.TailscaleAddress() is null or ['1', '0', '0', '.', ..], "A shared voice listens only on this PC's Tailscale address");
+        Require(MainWindow.VoiceEngines.Select(v => v.Id).SequenceEqual(["kokoro", "fish-s1-mini", "fish-s2-pro", "higgs-v2"]), "Kokoro, Fish S1-mini, Fish S2 Pro and Higgs v2 are the voice engines");
+        var install = Source(@"Voice\install.ps1");
+        Require(install.Contains("d3df50503b36314a964f66cac1af1e19e95bcfa3") && install.Contains("1ff3c3ed2f80d3106a83909dd25b83129c3d816f") && install.Contains("05a145bb490501b534563bf51bf2f7aa2326b271")
+            && !install.Contains("iex") && install.Contains("repo.radeon.com/rocm/windows/rocm-rel-7.2.1"), "Voice installs use pinned sources and AMD's own ROCm wheels, never a piped script");
+        Require(Source("AgentDeck.csproj").Contains(@"Voice\install.ps1") && Source("AgentDeck.csproj").Contains(@"Voice\higgs_server.py")
+            && Source("MainWindow.Voices.cs").Contains("HF_HUB_OFFLINE"), "Voice installer and Higgs server ship with the app; the server runs offline");
+    }
+
+    // Opt-in (--voice-live <folder>): inside a real AgentDeck window, Jarvis speaks through a voice server (a stand-in that answers like Fish/Higgs),
+    // falls back to Kokoro when it stops answering, and the Settings > Jarvis page shows the engine picker.
+    public static void VoiceLive(string shots)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "agentdeck-voice-live-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder); Directory.CreateDirectory(shots);
+        SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        if (System.Windows.Application.Current is null) { var app = new App { IsTestHost = true, ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown }; app.InitializeComponent(); }
+        var probe = System.Net.Sockets.TcpListener.Create(0); probe.Start(); var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
+        var url = $"http://127.0.0.1:{port}";
+        using var store = new DeckStore(Path.Combine(folder, "voice.db"));
+        store.Save("settings", new Settings { SetupComplete = true, Jarvis = true, JarvisEngine = "fish-s2-pro", JarvisServer = url });
+        var window = new MainWindow(store, folder);
+        window.Show();
+        void Pump(Task task)
+        {
+            while (!task.IsCompleted)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => frame.Continue = false);
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                Thread.Sleep(15);
+            }
+            task.GetAwaiter().GetResult();
+        }
+        void Shot(System.Windows.Window w, string name)
+        {
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render((System.Windows.Media.Visual)w.Content);
+            var png = new System.Windows.Media.Imaging.PngBitmapEncoder(); png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(shots, name + ".png")); png.Save(file);
+        }
+        string Status() => ((System.Windows.Controls.TextBlock)window.FindName("ComposerStatus")).Text;
+        foreach (var extra in System.Windows.Application.Current!.Windows.Cast<System.Windows.Window>().Where(w => w is not MainWindow).ToArray()) extra.Close();
+
+        // The stand-in server: answers /v1/tts with a 44.1 kHz stereo WAV (the Windows voice), as Fish does.
+        var requests = new List<string>();
+        var listener = new System.Net.HttpListener(); listener.Prefixes.Add(url + "/"); listener.Start();
+        _ = Task.Run(async () =>
+        {
+            while (listener.IsListening)
+            {
+                System.Net.HttpListenerContext context;
+                try { context = await listener.GetContextAsync(); } catch (Exception) { return; }
+                using var reader = new StreamReader(context.Request.InputStream);
+                var json = System.Text.Json.JsonDocument.Parse(await reader.ReadToEndAsync()).RootElement;
+                lock (requests) requests.Add(json.GetProperty("text").GetString() + "|" + json.GetProperty("references")[0].GetProperty("audio").GetString()!.Length);
+                var wav = new MemoryStream();
+                using (var voice = new SpeechSynthesizer()) { voice.SetOutputToAudioStream(wav, new SpeechAudioFormatInfo(44100, AudioBitsPerSample.Sixteen, AudioChannel.Stereo)); voice.Speak(json.GetProperty("text").GetString()!); }
+                var file = new MemoryStream();
+                using (var writer = new NAudio.Wave.WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(file), new NAudio.Wave.WaveFormat(44100, 16, 2))) writer.Write(wav.ToArray(), 0, (int)wav.Length);
+                context.Response.ContentType = "audio/wav";
+                await context.Response.OutputStream.WriteAsync(file.ToArray());
+                context.Response.Close();
+            }
+        });
+        Pump(window.LoadVoiceForCheck()); // Kokoro renders the reference clip that fixes the voice
+        Pump(window.SayAsync("Voice server online. This sentence came from the server. So did this one."));
+        Console.WriteLine($"voice-live: server got {requests.Count} requests: {string.Join(", ", requests)}; status '{Status()}'");
+        Require(requests.Count == 3 && requests.All(r => int.Parse(r.Split('|')[1]) > 100_000) && !Status().Contains("isn't answering"),
+            "Live: each sentence is spoken by the voice server, with the Kokoro reference clip that keeps one voice");
+        listener.Stop(); listener.Close();
+        Pump(window.SayAsync("The server is gone, so Kokoro takes over."));
+        Console.WriteLine($"voice-live: after the server stopped, status '{Status()}'");
+        Require(Status().Contains("isn't answering") && Status().Contains("Kokoro"), "Live: a dead voice server falls back to Kokoro and says so");
+
+        typeof(MainWindow).GetMethod("EditSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.Invoke(window, [false]);
+        var rows = ((System.Windows.Controls.StackPanel)((System.Windows.Controls.StackPanel)window.FindName("SettingsBody")).Children[0]).Children.OfType<System.Windows.Controls.Button>();
+        var jarvisRow = rows.First(b => b.Content is System.Windows.Controls.DockPanel d && d.Children.OfType<System.Windows.Controls.StackPanel>().SelectMany(s => s.Children.OfType<System.Windows.Controls.TextBlock>()).Any(t => t.Text == "Jarvis"));
+        jarvisRow.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Pump(Task.Delay(500));
+        var names = new List<string>();
+        void Walk(System.Windows.DependencyObject node) { if (node is System.Windows.Controls.ComboBox c && c.IsVisible) names.Add(string.Join("/", c.Items.Cast<object>())); foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(node).OfType<System.Windows.DependencyObject>()) Walk(child); }
+        Walk((System.Windows.DependencyObject)window.FindName("SettingsBody"));
+        Console.WriteLine("voice-live: Jarvis page pickers: " + string.Join(" || ", names));
+        Require(names.Any(n => n.Contains("Fish Audio S2 Pro") && n.Contains("Higgs Audio v2") && n.Contains("Kokoro")), "Live: Settings > Jarvis lists Kokoro, Fish Audio and Higgs Audio");
+        Shot(window, "voice-settings");
+        window.Close();
     }
 
     // Opt-in (--jarvis-live <folder>): real Kokoro voice, real Whisper and a real smart-routed run on this PC, with HUD screenshots.

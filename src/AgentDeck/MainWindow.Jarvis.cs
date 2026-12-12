@@ -33,6 +33,7 @@ public partial class MainWindow
     internal void ApplyJarvis()
     {
         JarvisButton.Visibility = settings.Jarvis ? Visibility.Visible : Visibility.Collapsed;
+        ApplyVoiceServer();
         if (!settings.Jarvis) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); jarvisUi?.Close(); return; }
         _ = LoadVoiceAsync(null);
         if (wake is not null) return;
@@ -251,9 +252,10 @@ public partial class MainWindow
         var sentences = Regex.Split(text, @"(?<=[.!?])\s+").Where(s => s.Trim().Length > 0).ToArray();
         var model = kokoro is { IsCompleted: true } ready ? await ready : null;
         var picked = voice ?? settings.JarvisVoice;
-        Task<byte[]> Render(string sentence) => Task.Run(() => model is not null
-            ? model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(JarvisVoices.Contains(picked) ? picked : JarvisVoices[0]))
-            : Task.FromResult(WindowsVoice(sentence)));
+        if (!JarvisVoices.Contains(picked)) picked = JarvisVoices[0];
+        // A big voice (Fish or Higgs) when one is picked and its server answers; else Kokoro; else the Windows voice.
+        Task<byte[]> Render(string sentence) => Task.Run(async () => await ServerVoiceAsync(sentence, picked)
+            ?? (model is not null ? await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(picked)) : WindowsVoice(sentence)));
         try
         {
             var next = sentences.Length > 0 ? Render(sentences[0]) : null;
