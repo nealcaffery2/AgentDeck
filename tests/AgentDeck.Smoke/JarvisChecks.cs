@@ -234,7 +234,7 @@ internal static class JarvisChecks
         Pump(Task.Delay(300));
         Console.WriteLine("q-live: shot"); Shot(window, "question-answered");
         var answerEntry = entries.LastOrDefault(e => e.Answer);
-        Require(answerEntry is not null && answerEntry.Text.EndsWith(": Red") && prompt.Text == "my half-written next message",
+        Require(answerEntry is not null && MainWindow.AnswerOf(answerEntry.Text) == "Red" && prompt.Text == "my half-written next message",
             "Live: the answer is kept in chat history as a hidden entry; your draft stays in the composer");
         var chosen = ((System.Windows.Controls.StackPanel)questionCard.Child).Children.OfType<System.Windows.Controls.Button>().ToArray();
         Require(chosen.Single(b => b.Opacity == 1) == red && !((System.Windows.Controls.StackPanel)questionCard.Child).Children.OfType<System.Windows.Controls.DockPanel>().Any() && conversation.Children.Count <= bubblesBefore + 1,
