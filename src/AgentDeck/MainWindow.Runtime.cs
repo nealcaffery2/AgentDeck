@@ -111,7 +111,7 @@ public partial class MainWindow
             return;
         computeProbes = devices;
         models = models.Concat(ComputeDevices.Models(devices)).ToArray();
-        roster = new Roster(results[0].Ready, results[1].Ready, models);
+        roster = new Roster(results[0].Ready, results[1].Ready, models, CliAgent.Gemini.Ready, CliAgent.Grok.Ready);
         CodexHealth.Text = results[0].Label;
         ClaudeHealth.Text = results[1].Label;
         foreach (var row in new[] { CodexHealth, ClaudeHealth })
@@ -280,6 +280,7 @@ public partial class MainWindow
         string context;
         WorkspaceAccess access = new();
         Roster? capabilityRoster = null;
+        var autoCli = false; // Smart routing chose Gemini CLI or Grok Build as a category leader, so a failure may move the task on
         try
         {
             if (images.Length > 6 || images.Sum(x => x.Bytes) > 24 * 1024 * 1024)
@@ -378,6 +379,7 @@ public partial class MainWindow
                     if (routed.Pick is not null && route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
                         throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
                     if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
+                    autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000 } localHermes))
                     {
@@ -520,6 +522,18 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
                     route = backup;
                     await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                }
+                // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
+                catch (Exception ex) when (autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
+                {
+                    var failed = route.Agent;
+                    capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
+                    var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
+                    routeTrace.Fail($"{failed} failed: {ShortError(ex)}");
+                    route = fallback.Choice;
+                    routeLine = "Fallback: " + fallback.Describe() + $" · {failed} failed";
+                    ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
+                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
