@@ -8,7 +8,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
 {
     public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
-    public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
+    public string Primary => Download ? "download" : Desktop ? "desktop" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
@@ -45,7 +45,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
             : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(prompt).Item1;
-        if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        if (browser || files || terminal || routines || generate || connector || download || document || desktop) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         // The wider agent toolkit (what ChatGPT, Claude, Grok, Gemini, Venice and Manus offer), mapped onto what AgentDeck can run.
         var research = !routines && Has(@"\b(deep research|research report|in-depth (report|analysis|research)|comprehensive (report|overview|analysis)|literature review|market research|due diligence|compare .{0,40}sources|find everything)\b");
@@ -83,9 +83,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead);
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
-        Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+        Research ? "deep research" : null, Desktop ? "screen control" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
-internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
+internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
 {
     public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
@@ -99,10 +99,11 @@ internal static class CapabilityRouter
         CheckAccess(needs, access);
         return SelectEligible(settings, roster, needs, history, now);
     }
+    internal const string DesktopOff = "Screen control is off. Turn on Settings > Screen control to let agents see and click your screen, then ask again. Each action asks you first, and Ctrl+Alt+Backspace stops it.";
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
-        if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
+        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException(DesktopOff);
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
@@ -171,9 +172,15 @@ internal static class CapabilityRouter
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
-        var minimum = needs.Browser ? 8.5 : 7;
+        var minimum = needs.Browser || needs.Desktop ? 8.5 : 7;
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0) capable = qualified;
+        // Claude only and GPT only are the user's hard choice of provider: they win over the uncensored and long-PDF routes below.
+        var only = settings.Mode is "GPT only" or "Claude only";
+        if (only && needs.Explicit)
+            throw new InvalidOperationException($"{settings.Mode} mode never sends work to an uncensored local model, and {(settings.Mode == "GPT only" ? "Codex" : "Claude")} refuses explicit requests. Switch the routing mode to Smart to use one.");
+        if (needs.Pdf && settings.Mode == "Claude only")
+            throw new InvalidOperationException("Claude only mode cannot open long PDFs: Claude has no file tools for the extracted text here. Switch the routing mode to GPT only or Smart, or attach a shorter PDF.");
         if (needs.Explicit)
             return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")
                 : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");
@@ -183,9 +190,11 @@ internal static class CapabilityRouter
         // Hard tasks take the smartest eligible model; everything else the cheapest that works.
         // Browsing is many dependent steps (search, pick the link, open, check), where a small model loops, and small vision models misread
         // screenshots: both take the strongest able model too.
-        var candidate = needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
+        // Screen control works best when the model can see the screenshot; text-only models still get desktop_elements.
+        var candidate = needs.Desktop ? capable.OrderByDescending(m => m.Vision).ThenByDescending(ModelCatalog.Score).FirstOrDefault()
+            : needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
             + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
-        var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
+        var strict = only || settings.Mode == "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
             var pinned = able.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);

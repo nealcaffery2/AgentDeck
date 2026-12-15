@@ -18,6 +18,11 @@ internal static class GlobalKeys
     public static bool Register(nint window) => RegisterHotKey(window, 0x4447, 0x0001 | 0x0002 | 0x4000, 0x44); // Alt + Ctrl, no auto-repeat, D
     public static void Unregister(nint window) => UnregisterHotKey(window, 0x4447);
 
+    // Screen control's panic key. Ctrl+Shift+Esc belongs to Task Manager; Ctrl+Alt+Backspace is free and hard to hit by accident.
+    public const int PanicId = 0x4448;
+    public static bool RegisterPanic(nint window) => RegisterHotKey(window, PanicId, 0x0001 | 0x0002 | 0x4000, 0x08); // Alt + Ctrl, no auto-repeat, Backspace
+    public static void UnregisterPanic(nint window) => UnregisterHotKey(window, PanicId);
+
     public static void Paste()
     {
         Input Key(ushort vk, bool up) => new() { Type = 1, Ki = new KeyboardInput { Vk = vk, Flags = up ? 2u : 0u } };
