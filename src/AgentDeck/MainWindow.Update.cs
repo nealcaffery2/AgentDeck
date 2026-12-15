@@ -114,7 +114,13 @@ public partial class MainWindow
         {
             var setup = Path.Combine(Path.GetTempPath(), "AgentDeck-Setup.exe");
             using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-            var bytes = await http.GetByteArrayAsync($"https://github.com/{Releases}/releases/latest/download/AgentDeck-Setup.exe");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("AgentDeck");
+            // Digest and installer come from one release read now: "latest" at click time can be newer than the poll that found the update,
+            // and a digest from the older release would reject the newer installer.
+            using var release = System.Text.Json.JsonDocument.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Releases}/releases/latest"));
+            var tag = release.RootElement.GetProperty("tag_name").GetString() ?? throw new InvalidOperationException("The release has no tag.");
+            onlineDigest = SetupDigest(release.RootElement);
+            var bytes = await http.GetByteArrayAsync($"https://github.com/{Releases}/releases/download/{Uri.EscapeDataString(tag)}/AgentDeck-Setup.exe");
             // An installer runs with the user's rights: check it against the checksum GitHub publishes, and ask before running one that has none.
             var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
             if (onlineDigest is { } expected && hash != expected)
@@ -131,7 +137,8 @@ public partial class MainWindow
             await File.WriteAllBytesAsync(setup, bytes);
             Relaunch(setup); // the installer replaces this install in place and reopens AgentDeck
         }
-        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or IOException or UnauthorizedAccessException
+            or System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException)
         {
             UpdateText.Text = "Download failed. Get the installer from agentdeck-preview.pages.dev.";
         }

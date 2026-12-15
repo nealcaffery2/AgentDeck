@@ -8,20 +8,15 @@ namespace AgentDeck;
 /// </summary>
 internal static partial class AutoSkills
 {
-    static (string? Root, DateTimeOffset At, Capability[] Items) cache;
     static readonly HashSet<string> Stop = ["the", "and", "for", "you", "can", "are", "not", "but", "any", "all", "our", "how", "has", "its", "get", "use", "new", "this", "that", "with", "from", "have", "into", "your", "what", "when", "then", "than", "them", "they", "will", "would", "should", "could", "make", "need", "want", "please", "about", "like", "just", "also", "some", "does", "were", "been", "here", "there", "which", "using", "used", "uses", "skill", "skills", "task", "work", "help", "write", "tool", "tools", "file", "files"];
 
     [GeneratedRegex("[a-z][a-z0-9]{2,}")]
     private static partial Regex Words();
 
-    /// <summary>Discovery scans folders, so it runs off the UI thread and is reused for a minute.</summary>
-    public static async Task<Capability[]> CatalogAsync(string? root)
-    {
-        if (cache.Items is { } items && cache.Root == root && DateTimeOffset.Now - cache.At < TimeSpan.FromMinutes(1)) return items;
-        var found = await Task.Run(() => CapabilityRegistry.Discover(root));
-        cache = (root, DateTimeOffset.Now, found);
-        return found;
-    }
+    /// <summary>Discovery scans folders, so it runs off the UI thread. It shares CapabilityRegistry's 30-second cache with the / suggestions,
+    /// so automatic picks and the list the user sees never disagree after a skill is added or removed.</summary>
+    public static async Task<Capability[]> CatalogAsync(string? root) =>
+        CapabilityRegistry.Cached(root) ?? await Task.Run(() => CapabilityRegistry.DiscoverCached(root));
 
     static HashSet<string> Tokens(string text) => [.. Words().Matches(text.ToLowerInvariant()).Select(m => m.Value.TrimEnd('s')).Where(w => w.Length >= 3 && !Stop.Contains(w))];
 

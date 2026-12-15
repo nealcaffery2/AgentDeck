@@ -33,7 +33,6 @@ public partial class MainWindow
             if (settings.LibraryPath is { Length: > 0 } custom) { if (!Directory.Exists(custom)) return; vault = custom; }
             else if (!store.Load("brain-default-adopted", false)) vault = DefaultVault;
             else return;
-            store.Save("brain-default-adopted", true);
             // The template fills in only AgentDeck's own vault and vaults the user chose to set up. One attached "as it is" is never changed;
             // a folder picked in Settings keeps the old behavior (folders only).
             var mode = new Dictionary<string, bool>(store.Load("brain-mode", new Dictionary<string, bool>()), StringComparer.OrdinalIgnoreCase);
@@ -41,6 +40,7 @@ public partial class MainWindow
             if (setUp != false) CreateVault(vault, Path.Combine(data, "library"), setUp == true || IsDefaultVault(vault) ? BrainTemplate : null);
             if (settings.LibraryPath != vault) { settings = settings with { LibraryPath = vault }; store.Save("settings", settings); }
             RegisterVault(vault, ObsidianConfig);
+            store.Save("brain-default-adopted", true); // only once the vault exists and is registered, so a failed first start retries
             // Obsidian, Node.js and qmd are installed only from a button that names them (the tour's "Install Obsidian", Settings' search box).
             if (settings.BrainSearch) await StartBrainSearch(vault, userAsked: false);
         }
@@ -152,17 +152,29 @@ public partial class MainWindow
         return panel;
     }
 
+    private int brainSearchGeneration; // UI thread only: lets StopBrainSearch void a setup still in flight
+
     /// <summary>Starts qmd for the vault, then hands "Second brain search" to every agent. Node.js and qmd are installed only when the user
     /// turned search on just now (<paramref name="userAsked"/>) and says yes to a box that names them; a plain start never installs anything.</summary>
     internal async Task StartBrainSearch(string vault, bool userAsked)
     {
+        var generation = ++brainSearchGeneration;
+        bool up;
         try
         {
-            Connectors.BrainUp = await SecondBrainServices.SetUpSearch(vault, Log, what => userAsked && Dispatcher.Invoke(() =>
+            up = await SecondBrainServices.SetUpSearch(vault, Log, what => userAsked && Dispatcher.Invoke(() =>
                 DeckBox.Show(this, $"Second brain search needs software that is not on this PC yet:\n\n{what}\n\nInstall it now? It downloads from the publishers and runs on this PC only.",
                     "Second brain search", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK));
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { App.LogError(ex); Connectors.BrainUp = false; }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { App.LogError(ex); up = false; }
+        // Setup can take minutes. If search was turned off meanwhile (or a newer start took over), this result is stale: publishing it would
+        // turn search back on against the user's choice, so end the server it may have started instead.
+        if (generation != brainSearchGeneration || !settings.BrainSearch)
+        {
+            if (!settings.BrainSearch) SecondBrainServices.StopSearch();
+            return;
+        }
+        Connectors.BrainUp = up;
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
         RefreshOverview();
     }
@@ -170,6 +182,7 @@ public partial class MainWindow
     /// <summary>Search turned off: end the qmd server AgentDeck started and take the tool away from agents.</summary>
     internal void StopBrainSearch()
     {
+        brainSearchGeneration++;
         SecondBrainServices.StopSearch();
         Connectors.BrainUp = false;
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
