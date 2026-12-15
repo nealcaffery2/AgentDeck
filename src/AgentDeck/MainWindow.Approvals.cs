@@ -135,7 +135,7 @@ public partial class MainWindow
             card.BorderBrush = (Brush)FindResource("Line");
             System.Windows.Automation.AutomationProperties.SetName(card, $"{word}: {title}");
         }
-        var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
         allow.Click += (_, _) => Answer(true, "Allowed");
         deny.Click += (_, _) => Answer(false, "Denied");

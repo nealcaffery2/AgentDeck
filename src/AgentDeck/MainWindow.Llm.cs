@@ -109,7 +109,7 @@ public partial class MainWindow
             Hint("Breaks the work down, decides the design, reviews. Never writes the code itself. Few tokens, so a strong model pays off here."),
             new TextBlock { Text = "Worker" }, worker,
             Hint("Writes the code from fully specified tasks. Workers use most of the tokens, so a local model saves the most."));
-        var save = new Button { Content = "Use this team", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
+        var save = new Button { Content = "Use this team", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         save.Click += (_, _) =>
         {
             var w = worker.SelectedItem as string is "None" or null ? null : (string)worker.SelectedItem;

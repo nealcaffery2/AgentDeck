@@ -91,7 +91,7 @@ public partial class MainWindow
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
         var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
-        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
+        MonitorColumn.MaxWidth = Math.Max(220, width - left - 340); // at the 800 px minimum window the side panel gives way before the chat does
         if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
             MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
     }
@@ -817,7 +817,7 @@ public partial class MainWindow
     // Keep following new output only while the reader is already at the bottom.
     private void FollowEnd()
     {
-        if (ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160)
-            ConversationScroll.ScrollToEnd();
+        // The user's own scroll decides: scrolled up to read, the stream no longer drags them back down.
+        if (StickToBottom) ConversationScroll.ScrollToEnd();
     }
 }

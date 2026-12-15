@@ -45,6 +45,9 @@ static async Task<int> RunAsync(string[] args)
         LocalSkillChecks.Run();
         SmartChecks.Run();
         await JevChecks.RunAsync();
+        await SweepSecurityChecks.RunAsync();
+        await SweepCoreChecks.RunAsync();
+        await SweepUxChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

@@ -98,7 +98,7 @@ internal static class BrowserDriver
 
     private static async Task<string> Script(CoreWebView2 core, string js)
     {
-        var raw = await core.ExecuteScriptAsync(js);
+        var raw = await MainWindow.PageScriptAsync(core, js);
         var value = JsonSerializer.Deserialize<string>(raw) ?? "";
         return value.Length > 12000 ? value[..12000] + "\n[truncated]" : value;
     }
@@ -108,7 +108,7 @@ internal static class BrowserDriver
         await Task.Delay(500);
         for (var i = 0; i < 40; i++)
         {
-            if (await core.ExecuteScriptAsync("document.readyState") == "\"complete\"") return;
+            if (await MainWindow.PageScriptAsync(core, "document.readyState", 5) == "\"complete\"") return;
             await Task.Delay(200);
         }
     }

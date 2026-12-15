@@ -66,8 +66,8 @@ internal static class AdaptiveRoutingChecks
         Check(ModelAdvisor.Suggest(download, "Download the latest 7-Zip installer", [tools], []) is null, "No suggestion when an installed model already covers the task");
         var plain = TaskNeeds.Analyze("Say hello", null, false);
         Check(TaskNeeds.Analyze("open a morgan wallen song in the browser", null, false).Browser && !plain.Browser
-            && File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name == \"browser_run_js\" && scope.Needs.Browser"),
-            "Asking for the browser in your own words lets the agent drive it with no permission box");
+            && !File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs")).Contains("name == \"browser_run_js\" && scope.Needs.Browser"),
+            "Asking for the browser in your own words routes to it, and page scripts still follow the agent's approval mode");
         var appFolder = Path.GetDirectoryName(RoutingIntentChecks.SourceFile("DeckBox.cs"))!;
         Check(Directory.GetFiles(appFolder, "*.cs").Where(f => !f.EndsWith("DeckBox.cs")).All(f => !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(f), @"(?<![A-Za-z])MessageBox\.Show\(")),
             "Every prompt and error uses AgentDeck's own dialog, never the grey Windows MessageBox");

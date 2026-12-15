@@ -219,7 +219,7 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 8), FontFamily = box.FontFamily, Opacity = 0.8 };
         box.TextChanged += (_, _) => hint.Visibility = box.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var field = new Grid(); field.Children.Add(box); field.Children.Add(hint);
-        var primary = new Button { Content = "Add to chat", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
+        var primary = new Button { Content = "Add to chat", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 8, 0) };
         var edit = new Button { Content = "Edit line", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 0, 8, 0), Visibility = canEdit ? Visibility.Visible : Visibility.Collapsed };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton") };
         var editing = false;
