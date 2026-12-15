@@ -18,8 +18,8 @@ public partial class MainWindow
         new("WELCOME ABOARD", "Hop on deck.",
             "AgentDeck puts Codex, Claude Code, Ollama and Hermes on one bridge. You give the mission. Your crew does the work."),
         new("PRE-FLIGHT CHECK", "Engines.",
-            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime, so set it up here before moving on. Add Codex, Claude, Gemini or Grok when you want more power. Each signs in with its own account, no key to paste.", PreflightList,
-            () => HermesClient.Installed(HermesSettings)),
+            "Ollama is free and runs models on this PC. Hermes is AgentDeck's own agent runtime: set it up here, unless Codex or Claude is already signed in. Add Codex, Claude, Gemini or Grok when you want more power. Each signs in with its own account, no key to paste.", PreflightList,
+            EngineReady),
         new("LOCAL MODELS", "Sized for this PC.", LocalModelsBrief()),
         new("YOUR CREW", "Chats and agents live on the left.",
             "Press + to start a chat, open a project folder, or hire an agent. A blue dot means someone answered you. Right-click a chat to pick who works on it."),
@@ -32,6 +32,23 @@ public partial class MainWindow
         new("T-MINUS ZERO", "Ready for launch.",
             "Pick your theme. Change it any time in Settings, and replay this tour from Help.", ThemePicker),
     ];
+
+    // The pre-flight step needs one engine that can run: Hermes, or a signed-in Codex or Claude. Requiring Hermes alone blocked people who already had one.
+    private bool EngineReady() => HermesClient.Installed(HermesSettings) || roster.Codex || roster.Claude;
+
+    // What Codex or Claude still needs before the roster can use it, as a step the user can take; null when it is ready.
+    // The gate reads the roster, so the row and the hint must too: an installed CLI is not a usable engine.
+    private string? EngineStep(bool codex)
+    {
+        var (name, command, usable, paused) = codex ? ("Codex", "codex", roster.Codex, settings.CodexPaused) : ("Claude", "claude", roster.Claude, settings.ClaudePaused);
+        if (usable) return null;
+        if (paused) return $"turn {name} back on in Settings";
+        if (ToolPath.Find(command) is null) return $"install {name}";
+        if (!codex && !settings.ClaudeCreditsOff) return "confirm Claude's usage credits are off in Settings";
+        // A label with limits under it means Codex answered while signed in, so what is missing is usage, not a sign-in.
+        if (codex && CodexHealth.Text.Contains('\n')) return "wait for Codex usage to reset";
+        return $"sign in to {name}";
+    }
 
     // The setup specs check: what this PC can hold decides which models AgentDeck offers and lets you install.
     private string LocalModelsBrief()
@@ -49,13 +66,13 @@ public partial class MainWindow
         (string Name, bool Ready, Action Get)[] engines =
         [
             ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, () => Open("https://ollama.com/download")),
-            ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
-            ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
+            ("Codex", roster.Codex, () => Open("https://developers.openai.com/codex/cli")),
+            ("Claude Code", roster.Claude, () => Open("https://claude.com/claude-code")),
             // Hermes is built in: its button installs and checks it right here, and the step waits for it.
             // Gemini and Grok: Set up installs the CLI if needed and runs its own browser sign-in in a console window.
             ("Gemini CLI", ToolPath.Find("gemini") is not null, () => { }),
             ("Grok Build", ToolPath.Find("grok") is not null, () => { }),
-            ("Hermes  ·  built in, required", HermesClient.Installed(HermesSettings), () => { }),
+            ("Hermes  ·  built in", HermesClient.Installed(HermesSettings), () => { }),
         ];
         static TextBlock ReadyLabel() => new() { Text = "Ready", FontSize = 13, Foreground = TourAccent, VerticalAlignment = VerticalAlignment.Center };
         foreach (var (name, ready, get) in engines)
@@ -64,8 +81,12 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10), MinHeight = 36 };
             var dot = new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             // A Button, not a TextBlock: the tour window starts DragMove on mouse down, which swallowed the TextBlock's click.
+            // Installed but not usable yet: name the missing step instead of a download button for something already installed.
+            var codexRow = name == "Codex";
+            var pending = !ready && (codexRow || name == "Claude Code") && ToolPath.Find(codexRow ? "codex" : "claude") is not null ? EngineStep(codexRow) : null;
             FrameworkElement state = ready
                 ? ReadyLabel()
+                : pending is not null ? new TextBlock { Text = char.ToUpperInvariant(pending[0]) + pending[1..], FontSize = 12, Foreground = Brushes.White, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 300, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }
                 : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
             // Set up during the tour: swap the button for the same label and dot an engine that was ready at the start gets.
             void ShowReady()
@@ -177,7 +198,7 @@ public partial class MainWindow
             var size = random.NextDouble() < 0.12 ? 2.4 : 1.2;
             var star = new Ellipse { Width = size, Height = size, Fill = Brushes.White, Opacity = 0.25 + random.NextDouble() * 0.6 };
             Canvas.SetLeft(star, random.NextDouble() * 760);
-            Canvas.SetTop(star, random.NextDouble() * 520);
+            Canvas.SetTop(star, random.NextDouble() * 820); // the window grows with its content, up to the work area
             sky.Children.Add(star);
         }
         var kicker = new TextBlock { Foreground = TourAccent, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
@@ -189,13 +210,18 @@ public partial class MainWindow
         var back = new Button { Content = "Back", Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(8, 0, 0, 0) };
         var next = new Button { Padding = new Thickness(22, 10, 22, 10), Margin = new Thickness(8, 0, 0, 0), IsDefault = true, FontWeight = FontWeights.SemiBold,
             Background = TourAccent, Foreground = new SolidColorBrush(Color.FromRgb(0x07, 0x0B, 0x1A)), BorderBrush = TourAccent };
-        var footer = new DockPanel { Margin = new Thickness(0, 28, 0, 0) };
+        var footer = new DockPanel { Margin = new Thickness(0, 20, 0, 0) };
+        // Says why Next is off in words; a tooltip on a disabled button never shows.
+        var gateHint = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(0xC4, 0xCB, 0xE8)), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+            TextWrapping = TextWrapping.Wrap, MaxWidth = 220, TextAlignment = TextAlignment.Right, Visibility = Visibility.Collapsed };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal };
         buttons.Children.Add(skip);
         buttons.Children.Add(back);
         buttons.Children.Add(next);
         DockPanel.SetDock(buttons, Dock.Right);
+        DockPanel.SetDock(gateHint, Dock.Right);
         footer.Children.Add(buttons);
+        footer.Children.Add(gateHint);
         footer.Children.Add(dots);
         var content = new DockPanel { Margin = new Thickness(48, 44, 48, 36) };
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -205,15 +231,18 @@ public partial class MainWindow
         words.Children.Add(title);
         words.Children.Add(body);
         words.Children.Add(extra);
-        content.Children.Add(words);
+        // Six engine rows plus setup progress outgrew a fixed 520 px window and pushed the footer, with its only Next button, out of sight.
+        // The words scroll; the footer is docked and always visible. Not focusable, so a click still drags the window.
+        content.Children.Add(new ScrollViewer { Content = words, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false });
         var root = new Grid
         {
             Background = new LinearGradientBrush(Color.FromRgb(0x05, 0x07, 0x14), Color.FromRgb(0x14, 0x12, 0x33), 60),
             Children = { sky, content },
         };
+        var tallest = Math.Max(360, Math.Min(760, SystemParameters.WorkArea.Height - 48));
         var dialog = new Window
         {
-            Owner = LiveOwner(this), Width = 760, Height = 520, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
+            Owner = LiveOwner(this), Width = 760, SizeToContent = SizeToContent.Height, MinHeight = Math.Min(520, tallest), MaxHeight = tallest, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Title = "Welcome to AgentDeck",
             Content = new Border { Child = root, BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x33, 0x58)), BorderThickness = new Thickness(1) },
         };
@@ -227,7 +256,12 @@ public partial class MainWindow
             back.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
             skip.Visibility = index == steps.Length - 1 ? Visibility.Collapsed : Visibility.Visible;
             next.Content = index == 0 ? "Let's go" : index == steps.Length - 1 ? "Launch" : "Next";
-            tourGate = () => { next.IsEnabled = steps[index].Ready?.Invoke() ?? true; next.ToolTip = next.IsEnabled ? null : "Set up Hermes first"; };
+            tourGate = () =>
+            {
+                next.IsEnabled = steps[index].Ready?.Invoke() ?? true;
+                gateHint.Text = next.IsEnabled ? "" : $"To continue, set up Hermes, or {EngineStep(true)}, or {EngineStep(false)}.";
+                gateHint.Visibility = next.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
+            };
             tourGate();
             dots.Children.Clear();
             for (var i = 0; i < steps.Length; i++)

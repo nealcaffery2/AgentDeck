@@ -57,6 +57,7 @@ internal static class DeckTools
             """{"type":"object","properties":{"query":{"type":"string","description":"What the skill should do, or its exact name."}},"required":["query"]}"""),
         Tool("files_list", "List bounded project files in the active task's project, without reading private configuration.", """{"type":"object","properties":{"folder":{"type":"string"}}}"""),
         Tool("file_read", "Read a supported project text file under 20 KB. Credentials and paths outside the task project are denied.", """{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"""),
+        Tool("document_create", "Save a real document file for the user: PDF, Word (docx), Excel (xlsx), HTML, Markdown, CSV or text, in Documents\\AgentDeck. Use it whenever the user asks for a PDF, a Word document, a spreadsheet or any file to keep, instead of writing a script. Write the full document in content as markdown (headings, lists, tables, bold, links); for xlsx or csv give a markdown table or CSV rows, first row the headers. Returns the saved path; tell the user the path.", """{"type":"object","properties":{"format":{"type":"string","enum":["pdf","docx","xlsx","html","md","csv","txt"]},"title":{"type":"string","description":"Document title; also the sheet name for xlsx."},"file_name":{"type":"string","description":"Optional file name without folder."},"content":{"type":"string","description":"The whole document as markdown, or a markdown table / CSV for xlsx and csv."}},"required":["format","content"]}"""),
         Tool("image_generate", "Generate an actual image using the user's explicitly enabled image provider. Returns the saved image artifact. Write the prompt as a full scene caption (subject, setting, lighting, camera, style, any exact words to show); a short prompt gives generic output.", """{"type":"object","properties":{"prompt":{"type":"string"},"model":{"type":"string","enum":["auto","klein","ideogram","flux-schnell","sdxl"],"description":"Local ComfyUI only. auto/klein: FLUX 3 Klein, photos and general images. ideogram: Ideogram 4.6, words in the image (posters, signs, logos, ads). flux-schnell: fastest draft. sdxl: Stable Diffusion XL."}},"required":["prompt"]}"""),
         Tool("speech_generate", "Turn text into a spoken audio file (WAV) with the Windows voice. Returns the saved file path.", """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}"""),
         Tool("routine_create", "Create a recurring task in this project, using Smart routing or a saved agent. An interval or a daily/weekly local time and time zone is required. Return the confirmed schedule to the user.", """{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":"string","description":"HH:mm local time"},"timezone":{"type":"string","description":"IANA or Windows time zone"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string","description":"Smart routing or a saved agent name"}},"required":["title","prompt"]}"""),
@@ -64,14 +65,31 @@ internal static class DeckTools
         Tool("mesh_find_best_agent", "Show which executor AgentDeck would pick for a task, the capabilities it needs, and why each other executor was left out. Read only: it does not run the task.", """{"type":"object","properties":{"task":{"type":"string"}},"required":["task"]}"""),
         Tool("routine_list", "List the user's saved routines and their next run, status and recent result.", """{"type":"object","properties":{}}"""),
         Tool("routine_update", "Pause, resume, run now, or change a saved routine. No routine is deleted by this tool.", """{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["edit","pause","resume","run_now"]},"title":{"type":"string"},"prompt":{"type":"string"},"every_minutes":{"type":"integer"},"time":{"type":["string","null"]},"timezone":{"type":"string"},"days":{"type":"array","items":{"type":"string"}},"agent":{"type":"string"}},"required":["id","action"]}"""),
+        Tool("desktop_screenshot", "Capture the user's Windows screen (all monitors, or one monitor by index) as an image. Returns the saved PNG path, its pixel size, its scale from real screen pixels and the virtual-screen bounds. " +
+            "x and y for desktop_click and desktop_scroll are in the pixels of the latest screenshot. A model that cannot see images should use desktop_elements instead.",
+            """{"type":"object","properties":{"monitor":{"type":["string","integer"],"description":"all (default) or a monitor index from 0."}}}"""),
+        Tool("desktop_elements", "List the UI elements (name, control type, bounding box and center in screenshot pixels, enabled) of the app in front, or of the open window whose title contains window. Up to 150 entries. Works for models that cannot see images.",
+            """{"type":"object","properties":{"window":{"type":"string","description":"Part of a window title, for example Spotify. Default: the app in front."}}}"""),
+        Tool("desktop_click", "Click on the user's screen: at x,y in the latest desktop_screenshot's pixels, or on a UI element by its name from desktop_elements (more reliable; pressed directly when the app supports it). " +
+            "The user approves screen actions, and anything that buys, pays, sends, deletes, installs or signs out always asks first.",
+            """{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"element":{"type":"string","description":"Element name instead of x,y."},"window":{"type":"string","description":"Part of the window title to look in for element."},"button":{"type":"string","enum":["left","right","middle"]},"double":{"type":"boolean"}}}"""),
+        Tool("desktop_type", "Type text into the focused field of the app in front, like a keyboard. Click the field first. Never types into password fields: ask the user to type passwords themselves.",
+            """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"""),
+        Tool("desktop_key", "Press a key or shortcut in the app in front, for example enter, tab, esc, ctrl+s, ctrl+shift+t, alt+tab, win+d.",
+            """{"type":"object","properties":{"keys":{"type":"string"}},"required":["keys"]}"""),
+        Tool("desktop_scroll", "Scroll the mouse wheel at x,y in the latest desktop_screenshot's pixels. amount is in notches: positive scrolls up, negative scrolls down.",
+            """{"type":"object","properties":{"x":{"type":"integer"},"y":{"type":"integer"},"amount":{"type":"integer"}},"required":["x","y","amount"]}"""),
+        Tool("desktop_open_app", "Open an installed app by its Start menu name (Spotify, Notepad, Excel) or an exe on PATH. Takes no command line or arguments.",
+            """{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"""),
+        Tool(CodeRunner.Tool, CodeRunner.Describe(["the other tools listed for this task"]), """{"type":"object","properties":{"code":{"type":"string","description":"JavaScript to run. Call tools as tools.<name>({...}); the last expression is the result."}},"required":["code"]}"""),
     ];
     internal static JsonArray Definitions(string[]? names = null) => names is null ? (JsonArray)Tools.DeepClone() : new JsonArray(Tools.OfType<JsonObject>().Where(t => names.Contains(t["name"]!.GetValue<string>())).Select(t => (JsonNode)t.DeepClone()).ToArray());
 
     private static JsonObject Tool(string name, string description, string schema)
     {
-        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status";
+        var readOnly = name is "terminal_read" or "browser_read" or "browser_screenshot" or "files_list" or "file_read" or "routine_list" or "github_status" or "desktop_screenshot" or "desktop_elements";
         return new() { ["name"] = name, ["description"] = description, ["inputSchema"] = JsonNode.Parse(schema),
-            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications",
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = readOnly, ["destructiveHint"] = name is CodeRunner.Tool or "terminal_run" or "browser_run_js" or "routine_update" or "github_sync" or "communications" or "desktop_click" or "desktop_type" or "desktop_key" or "desktop_open_app",
                 ["idempotentHint"] = readOnly, ["openWorldHint"] = name.StartsWith("browser_", StringComparison.Ordinal) || name is "terminal_run" or "download_file" or "image_generate" or "github_sync" or "communications" } };
     }
 
@@ -134,17 +152,19 @@ internal static class DeckTools
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
             JsonObject request;
-            try { request = JsonNode.Parse(line)!.AsObject(); } catch (JsonException) { continue; }
+            // A null, array or number line is not a request; skipping it keeps the server alive for the next one.
+            try { if (JsonNode.Parse(line) is not JsonObject parsed) continue; request = parsed; } catch (JsonException) { continue; }
             if (!request.TryGetPropertyValue("id", out var id)) continue;
-            switch (request["method"]?.GetValue<string>())
+            var call = request["params"] as JsonObject;
+            switch (Text(request["method"]))
             {
                 case "initialize":
                     Send(id, new JsonObject
                     {
-                        ["protocolVersion"] = request["params"]?["protocolVersion"]?.GetValue<string>() ?? "2025-06-18",
+                        ["protocolVersion"] = Text(call?["protocolVersion"]) ?? "2025-06-18",
                         ["capabilities"] = new JsonObject { ["tools"] = new JsonObject() },
                         ["serverInfo"] = new JsonObject { ["name"] = Server, ["version"] = typeof(DeckTools).Assembly.GetName().Version!.ToString(3) },
-                        ["instructions"] = "These tools drive the Terminal and Browser tabs inside AgentDeck, which the user can see.",
+                        ["instructions"] = "These tools drive the Terminal and Browser tabs inside AgentDeck, which the user can see, and, when the user allows it, their screen.",
                     });
                     break;
                 case "tools/list":
@@ -164,7 +184,7 @@ internal static class DeckTools
                             fromDeck = new StreamReader(pipe, new UTF8Encoding(false));
                             toDeck = new StreamWriter(pipe, new UTF8Encoding(false)) { AutoFlush = true };
                         }
-                        toDeck!.WriteLine(new JsonObject { ["tool"] = request["params"]?["name"]?.GetValue<string>(), ["args"] = request["params"]?["arguments"]?.DeepClone(), ["session"] = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_SESSION") }.ToJsonString());
+                        toDeck!.WriteLine(new JsonObject { ["tool"] = Text(call?["name"]), ["args"] = call?["arguments"]?.DeepClone(), ["session"] = Environment.GetEnvironmentVariable("AGENTDECK_TOOL_SESSION") }.ToJsonString());
                         text = JsonSerializer.Deserialize<string>(fromDeck!.ReadLine() ?? throw new IOException("AgentDeck closed the connection"))!;
                         failed = text.StartsWith("Error: ", StringComparison.Ordinal);
                     }
@@ -176,12 +196,12 @@ internal static class DeckTools
                         pipe = null;
                     }
                     var blocks = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text });
-                    if (!failed && request["params"]?["name"]?.GetValue<string>() == "browser_screenshot")
+                    if (!failed && Text(call?["name"]) is "browser_screenshot" or "desktop_screenshot")
                     {
                         try
                         {
-                            var path = JsonNode.Parse(text)?["path"]?.GetValue<string>();
-                            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "browser-shots") + Path.DirectorySeparatorChar;
+                            var path = Text((JsonNode.Parse(text.Split('\n')[0]) as JsonObject)?["path"]);
+                            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", Text(call?["name"]) == "desktop_screenshot" ? "desktop-shots" : "browser-shots") + Path.DirectorySeparatorChar;
                             if (path is not null && Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase) && new FileInfo(path).Length <= 20 * 1024 * 1024)
                                 blocks.Add(new JsonObject { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(File.ReadAllBytes(path)) });
                         }
@@ -197,4 +217,7 @@ internal static class DeckTools
         }
         return 0;
     }
+
+    // A string field or null: a number or object where a string belongs must not throw out of the read loop.
+    private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
 }

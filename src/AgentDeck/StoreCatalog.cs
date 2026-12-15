@@ -86,6 +86,9 @@ internal static partial class StoreCatalog
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct), new JsonDocumentOptions { AllowTrailingCommas = true }).RootElement.Clone();
     }
 
+    // Search results carry the flag on the skill (native.skill.isSuspicious); filtered here too in case the search endpoint ignores the query flag.
+    private static bool Clean(JsonElement s) => !s.True("isSuspicious") && !s.Get("skill").True("isSuspicious") && !s.Get("native").Get("skill").True("isSuspicious");
+
     private static StoreItem Skill(JsonElement s)
     {
         var owner = s.Str("ownerHandle") ?? s.Get("owner").Str("handle") ?? "";
@@ -105,7 +108,7 @@ internal static partial class StoreCatalog
     internal static async Task<StoreItem[]> SkillsAsync(string period, string category, string query, CancellationToken ct, int count = 50)
     {
         if (query.Trim().Length >= 2)
-            return (await Get($"https://clawhub.ai/api/v1/search?q={Uri.EscapeDataString(query.Trim())}&limit={count}", ct)).Get("results").Items().Select(Skill).ToArray();
+            return (await Get($"https://clawhub.ai/api/v1/search?q={Uri.EscapeDataString(query.Trim())}&limit={count}&nonSuspiciousOnly=true", ct)).Get("results").Items().Where(Clean).Select(Skill).ToArray();
         var sort = period switch { "Trending now" => "trending", "Top rated" => "stars", "Newest" => "createdAt", _ => "downloads" };
         var filter = category is "" or "All" ? "" : "&category=" + Uri.EscapeDataString(category);
         var top = (await Get($"https://clawhub.ai/api/v1/skills?sort={sort}&limit={Math.Max(count, 100)}&nonSuspiciousOnly=true{filter}", ct)).Get("items").Items().Select(Skill)
@@ -114,7 +117,7 @@ internal static partial class StoreCatalog
             foreach (var tag in MediaTags.Where(t => !top.Any(s => s.Tags.Contains(t))))
             {
                 // Search ranks by relevance; take the most-downloaded real match so every creative kind has a slot.
-                var found = (await Get($"https://clawhub.ai/api/v1/search?q={Uri.EscapeDataString(tag.ToLowerInvariant())}&limit=10", ct)).Get("results").Items().Select(Skill)
+                var found = (await Get($"https://clawhub.ai/api/v1/search?q={Uri.EscapeDataString(tag.ToLowerInvariant())}&limit=10&nonSuspiciousOnly=true", ct)).Get("results").Items().Where(Clean).Select(Skill)
                     .Where(s => s.Tags.Contains(tag)).OrderByDescending(s => s.Count).FirstOrDefault();
                 if (found is not null) { if (top.Count >= count) top.RemoveAt(top.Count - 1); top.Add(found); }
             }

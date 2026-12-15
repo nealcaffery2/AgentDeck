@@ -43,7 +43,13 @@ public partial class MainWindow
     internal async void RunDueRoutine()
     {
         if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
-        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && (r.AgentId.Length == 0 || r.AgentId == "smart" || agentProfiles.Any(a => a.Id == r.AgentId)));
+        bool AgentGone(Routine r) => r.AgentId.Length > 0 && r.AgentId != "smart" && agentProfiles.All(a => a.Id != r.AgentId);
+        // A routine whose agent was deleted used to be skipped forever without a word: pause it and say why.
+        var orphans = routines.Where(r => r.Due(DateTimeOffset.Now) && AgentGone(r)).ToArray();
+        foreach (var orphan in orphans)
+            SaveRoutine(orphan with { On = false, RunOnce = false, LastStatus = "Paused: its agent was deleted. Edit it to pick another agent or Smart routing." });
+        if (orphans.Length > 0) { Log($"Paused {orphans.Length} routine(s) whose agent was deleted."); RefreshOverview(); }
+        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && !AgentGone(r));
         if (routine is not null) await RunRoutineAsync(routine);
     }
 
@@ -58,6 +64,8 @@ public partial class MainWindow
         var previousPlan = approvedPlan; var previousFresh = freshContext;
         var now = DateTimeOffset.Now;
         var before = runs.Select(r => r.Id).ToHashSet();
+        // Switching in restores the target chat's parked draft into the composer, where the routine prompt overwrites it: keep it aside.
+        (string Text, List<Attachment> Files)? targetDraft = owner.Id != previous?.Id && drafts.TryGetValue(owner.Id, out var parked) ? parked : null;
         try
         {
             SaveRoutine(routine with { LastRun = now, NextRun = routine.Next(now), LastStatus = "Running", RunOnce = false });
@@ -68,7 +76,10 @@ public partial class MainWindow
             freshContext = true;
             draft.Clear(); selectedSkills = []; RefreshDraft();
             ProjectsList.IsEnabled = false;
-            await SubmitPromptAsync();
+            using var stop = prepareStop = new CancellationTokenSource();
+            try { await SubmitPromptAsync(stop); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { ComposerStatus.Text = "Stopped before it was sent."; }
+            finally { prepareStop = null; }
             var result = runs.FirstOrDefault(r => !before.Contains(r.Id));
             var status = result?.Status ?? "Not started: " + ComposerStatus.Text;
             var output = result is null ? ComposerStatus.Text : entries.LastOrDefault(e => e.Author != "You")?.Text ?? status;
@@ -78,10 +89,17 @@ public partial class MainWindow
         catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }
         finally
         {
+            // What you typed or attached while the routine ran stays, after the draft it had pushed aside. Read before the chat switches back.
+            var typed = Prompt.Text.Trim() == routine.Prompt.Trim() ? "" : Prompt.Text; var added = draft.Where(a => !attachments.Contains(a)).ToArray();
             if (previous is not null) ProjectsList.SelectedItem = previous;
+            // Switching back parked the routine's own prompt as that chat's draft: put back what was there before, or nothing.
+            if (targetDraft is { } kept) drafts[owner.Id] = kept;
+            else drafts.Remove(owner.Id);
             AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
-            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
+            Prompt.Text = typed.Length == 0 ? prompt : prompt.Length == 0 ? typed : prompt + "\n" + typed;
+            draft.Clear(); draft.AddRange(attachments); draft.AddRange(added); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
             routineRunning = preparing = false;
+            if (activeRun is null) SetBusy(false); // setup shows busy before a run exists
             ProjectsList.IsEnabled = RunButton.IsEnabled = true;
             RefreshOverview();
         }
@@ -299,7 +317,7 @@ public partial class MainWindow
         var days = Input(existing?.Days is { Length: > 0 } selected ? string.Join(", ", selected) : "", "Weekdays, comma-separated");
         var weekdays = new CheckBox { Content = "Weekdays only", IsChecked = existing?.WeekdaysOnly ?? false, Margin = new Thickness(0, 10, 0, 0) };
         var error = Label(""); error.Foreground = Brushes.IndianRed;
-        var save = new Button { Content = "Save routine", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) };
+        var save = new Button { Content = "Save routine", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 0) };
         save.Click += (_, _) =>
         {
             try

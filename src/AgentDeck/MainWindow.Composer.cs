@@ -118,10 +118,15 @@ public partial class MainWindow
         UsageArc.Stroke = shown >= 90 ? new SolidColorBrush(Color.FromRgb(0xE8, 0x7A, 0x6B)) : (Brush)FindResource("Mint");
     }
 
+    private TranslateTransform? shimmerMove;
+
     // The "Thinking" text gets a soft highlight that sweeps across it while an agent works.
+    // The sweep is stopped explicitly: a Forever animation on a dropped brush keeps its clock ticking.
     private void SetShimmer(bool on)
     {
-        if (!on || !Motion.On) { ThinkingLabel.Foreground = (Brush)FindResource("Muted"); return; }
+        shimmerMove?.BeginAnimation(TranslateTransform.XProperty, null);
+        shimmerMove = null;
+        if (!on || !Motion.On || WindowState == WindowState.Minimized) { ThinkingLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); return; }
         var dim = ((SolidColorBrush)FindResource("Muted")).Color;
         var bright = ((SolidColorBrush)FindResource("Text")).Color;
         var move = new TranslateTransform(-1, 0);
@@ -131,6 +136,7 @@ public partial class MainWindow
         }, new Point(0, 0), new Point(1, 0)) { RelativeTransform = move };
         ThinkingLabel.Foreground = brush;
         move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-1, 1, TimeSpan.FromSeconds(1.7)) { RepeatBehavior = RepeatBehavior.Forever });
+        shimmerMove = move;
     }
 
     // Codex-style activity: a collapsed "Running ..." row that opens to the shell block with the command and its output.

@@ -10,8 +10,16 @@ namespace AgentDeck;
 // Adaptive routing: the built-in download route, the per-PC track record, and the inspector that explains each decision.
 public partial class MainWindow
 {
-    private RouteTrace? routeTrace;
-    private bool downloadVerified;
+    // Per chat, not per window: two chats running at once each keep their own trace and their own download check.
+    private sealed class RunTrace(RouteTrace trace) { public RouteTrace Trace { get; } = trace; public bool Downloaded { get; set; } }
+    private readonly Dictionary<string, RunTrace> traces = [];
+    // A tool call runs with its task's session current (WorkspaceTool sets it); the run's own code runs with RunChat.
+    private RunTrace? CurrentTrace => (WorkspaceSession.Current.Value?.ProjectId is { Length: > 0 } id ? id : RunChat.Value ?? project?.Id) is { } chat
+        && traces.TryGetValue(chat, out var run) ? run : null;
+    private RouteTrace? routeTrace => CurrentTrace?.Trace;
+    private bool downloadVerified { get => CurrentTrace?.Downloaded == true; set { if (CurrentTrace is { } run) run.Downloaded = value; } }
+
+    private RunTrace StartTrace(string chat, string prompt) => traces[chat] = new RunTrace(new RouteTrace(prompt));
 
     private void InitializeRouting()
     {
@@ -184,7 +192,7 @@ public partial class MainWindow
         RecordOutcome(parts[0], parts[1], rating > 0, rating > 0, rating > 0 ? FailureKind.None : FailureKind.Unknown, 0, null);
         try { store.Append("route-feedback", new { At = DateTimeOffset.Now, Executor = parts[0], Capability = parts[1], Rating = rating, Why = why }); }
         catch (InvalidOperationException) { }
-        if (!string.IsNullOrWhiteSpace(why)) Learn("```field-guide\n- User feedback on a " + parts[1] + " answer: " + why.Trim() + "\n```");
+        if (!string.IsNullOrWhiteSpace(why)) Learn("```field-guide\n- User feedback on a " + parts[1] + " answer: " + why.Trim() + "\n```", fromUser: true);
         ComposerStatus.Text = rating > 0 ? "Thanks. Smart routing will lean toward this model for " + parts[1] + " tasks." : "Noted. Smart routing will try another model for " + parts[1] + " tasks.";
     }
 

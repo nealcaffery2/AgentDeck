@@ -197,6 +197,40 @@ internal static class TeamWorkers
             text.Length > ResultLimit ? text[..(ResultLimit - 6)] + "\n[cut]" : text, state, model, edits, validationExit), replace: Result(folder, request) is null);
     }
 
+    /// <summary>Deletes job records (requests, results, running and cancel markers) and stray temp files last written before the cutoff.
+    /// Worker offers stay: each PC keeps rewriting its own. A job whose result carries code edits is kept until
+    /// <paramref name="editsCutoffUtc"/> (default 30 days): importing is recorded only on the requester's PC, so the shared folder cannot
+    /// tell an imported result from one still waiting, and a week was short enough to lose edits nobody had opened. Returns how many files went.</summary>
+    internal static int Prune(string folder, DateTime cutoffUtc, DateTime? editsCutoffUtc = null)
+    {
+        var removed = 0;
+        var editsCutoff = editsCutoffUtc ?? DateTime.UtcNow.AddDays(-30);
+        if (editsCutoff > cutoffUtc) editsCutoff = cutoffUtc;
+        try
+        {
+            var dir = WorkerDirectory(folder);
+            if (!Directory.Exists(dir)) return 0;
+            var files = new DirectoryInfo(dir).EnumerateFiles().ToList();
+            var withEdits = files.Where(f => f.Name.StartsWith("result-", StringComparison.Ordinal) && f.LastWriteTimeUtc < cutoffUtc)
+                .Where(f => Read<TeamWorkResult>(f.FullName) is { Edits.Length: > 0 })
+                .Select(f => JobId(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in files)
+            {
+                var name = file.Name;
+                var record = name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && new[] { "request-", "code-", "review-", "result-", "running-", "cancel-" }.Any(p => name.StartsWith(p, StringComparison.Ordinal));
+                var cutoff = withEdits.Contains(JobId(name)) ? editsCutoff : cutoffUtc; // the request and markers stay with the result
+                if (!record || (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.LastWriteTimeUtc >= cutoff) continue;
+                try { file.Delete(); removed++; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return removed;
+    }
+
+    private static string JobId(string name) => Path.GetFileNameWithoutExtension(name) is var stem && stem.IndexOf('-') is var dash and >= 0 && dash < stem.Length - 1 ? stem[(dash + 1)..] : "";
+
     private static void CheckWorker(TeamWorkRequest request, string machine)
     {
         if (!Same(request.To, machine)) throw new InvalidOperationException("This request is addressed to another worker.");

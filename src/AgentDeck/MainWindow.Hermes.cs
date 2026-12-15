@@ -67,7 +67,7 @@ public partial class MainWindow
         var names = roster.Models.Where(m => m.Source == "local" && m.Completion).Select(m => m.Name).ToArray();
         var local = new ComboBox { Style = (Style)FindResource("DeckComboBox"), ItemsSource = names, SelectedItem = names.Contains(saved.Model) ? saved.Model : null, Margin = new Thickness(0, 4, 0, 10) };
         System.Windows.Automation.AutomationProperties.SetName(local, "Model Hermes uses");
-        var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas") };
+        var setup = new Button { HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(14, 8, 14, 8), Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent") };
         var off = new Button { Content = "Turn Hermes off", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 6, 0, 0) };
         var cancel = new Button { Content = "Cancel", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left }; CancellationTokenSource? pending = null;
         cancel.Click += (_, _) => pending?.Cancel();

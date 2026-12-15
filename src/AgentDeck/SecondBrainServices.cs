@@ -26,6 +26,7 @@ internal static partial class SecondBrainServices
         var fresh = entries.Where(e => e.At is { } at && (since is null || at > since) && e.Text.Trim().Length > 0).ToList();
         if (fresh.Count == 0 || !fresh.Any(e => e.Author == "You")) return null; // nothing said by the user: no note worth keeping
         var first = fresh[0].At!.Value.ToLocalTime();
+        chatName = TextSafety.Clean(chatName); // auto-named from the first message, so a pasted key would land in the title and file name
         var folder = Path.Combine(vault, "raw", "agentdeck");
         Directory.CreateDirectory(folder);
         var name = $"{first:yyyy-MM-dd-HHmm}-{Slug(chatName)}";
@@ -41,7 +42,7 @@ internal static partial class SecondBrainServices
             .AppendLine("---").AppendLine();
         foreach (var e in fresh)
         {
-            var body = TextSafety.Answer(e.Text).Trim();
+            var body = TextSafety.Clean(TextSafety.Answer(e.Text)).Trim(); // raw/ is plain files that sync and get read by agents: no keys in it
             if (body.Length > MaxMessage) body = body[..MaxMessage] + "\n\n[trimmed]";
             text.AppendLine(e.Author == "You" ? "## Me" : "## " + e.Author).AppendLine(body);
             if (e.Attachments.Length > 0) text.AppendLine("Attached: " + string.Join(", ", e.Attachments.Select(a => a.Name)));
@@ -89,16 +90,42 @@ internal static partial class SecondBrainServices
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
     }
 
-    private static async Task<(int Code, string Output)> Run(string exe, string args, int seconds = 600)
+    // background: qmd's own work (index, embeddings) runs below normal priority and ends with AgentDeck. Installers (winget, npm) are left
+    // out of the job so a closed app never cuts one off halfway.
+    private static async Task<(int Code, string Output)> Run(string exe, string args, int seconds = 600, bool background = false, CancellationToken stop = default)
     {
         var start = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start " + exe);
+        if (background)
+        {
+            ProcessJob.Add(process);
+            try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
+        }
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         try { await process.WaitForExitAsync(limit.Token); }
-        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } return (-1, "timed out"); }
+        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } return (-1, stop.IsCancellationRequested ? "stopped" : "timed out"); }
         return (process.ExitCode, await output + await error);
+    }
+
+    // The qmd MCP server AgentDeck started, so it can be ended on exit and when search is turned off. One a user started stays theirs.
+    private static Process? server;
+
+    // Cancelled by StopSearch so turning search off also ends a running `qmd update`/`qmd embed`, which can otherwise run for an hour.
+    private static CancellationTokenSource indexing = new();
+
+    /// <summary>Ends the qmd server AgentDeck started and any re-index it is running. Safe to call any time.</summary>
+    internal static void StopSearch()
+    {
+        Interlocked.Exchange(ref indexing, new CancellationTokenSource()).Cancel();
+        var running = Interlocked.Exchange(ref server, null);
+        if (running is null) return;
+        try { if (!running.HasExited) running.Kill(entireProcessTree: true); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        running.Dispose();
     }
 
     internal static int NodeMajor(string version) => Regex.Match(version, @"v?(\d+)\.") is { Success: true } m ? int.Parse(m.Groups[1].Value) : 0;
@@ -113,15 +140,18 @@ internal static partial class SecondBrainServices
         return null;
     }
 
-    /// <summary>Installs node and qmd if needed, indexes the vault's wiki/ and projects/, and starts the qmd MCP server. Returns true when search answers.</summary>
-    internal static async Task<bool> SetUpSearch(string vault, Action<string> log, Func<bool> mayInstallNode)
+    /// <summary>Indexes the vault's wiki/ and projects/ and starts the qmd MCP server. Returns true when search answers.
+    /// Node.js and qmd are installed only when <paramref name="mayInstall"/> says yes to the named software; nothing is installed silently.</summary>
+    internal static async Task<bool> SetUpSearch(string vault, Action<string> log, Func<string, bool> mayInstall)
     {
         if (Indexed(vault) && await SearchUp()) return true;
         var node = ToolPath.Find("node");
         var version = node is null ? "" : (await Run(node, "--version", 30)).Output;
+        var asked = false;
         if (NodeMajor(version) < 22)
         {
-            if (!mayInstallNode()) { log("Second brain search needs Node.js 22 or newer."); return false; }
+            if (!mayInstall(NodeAndQmd)) { log("Second brain search needs Node.js 22 or newer and qmd. Turn it on in Settings to install them."); return false; }
+            asked = true;
             log("Installing Node.js for second brain search…");
             await Run("winget", "install --id OpenJS.NodeJS.LTS -e --silent --accept-source-agreements --accept-package-agreements", 900);
             node = ToolPath.Find("node") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
@@ -132,35 +162,90 @@ internal static partial class SecondBrainServices
         var qmd = Path.Combine(globalRoot, "@tobilu", "qmd", "dist", "cli", "qmd.js");
         if (!File.Exists(qmd))
         {
+            if (!asked && !mayInstall(QmdOnly)) { log("Second brain search needs qmd. Turn it on in Settings to install it."); return false; }
             log("Installing qmd (local search)…");
             await Run(File.Exists(npm) ? npm : "npm.cmd", "install -g @tobilu/qmd", 900);
             if (!File.Exists(qmd)) { log("qmd did not install; search stays off."); return false; }
         }
         // The npm shim is unreliable on Windows: call qmd's JS entry with node directly.
-        Task<(int, string)> Qmd(string args, int seconds = 600) => Run(node!, $"\"{qmd}\" {args}", seconds);
+        Task<(int, string)> Qmd(string args, int seconds = 600, bool background = false) => Run(node!, $"\"{qmd}\" {args}", seconds, background);
+        // The server is down here, so check qmd still has the collections: one `collection list` per start. A reinstall or cleared qmd
+        // cache drops them, and trusting the marker alone left search silently empty. The slower per-collection `show` pass runs only
+        // when AgentDeck's own collections are missing.
         var listed = (await Qmd("collection list", 60)).Item2;
         var names = Regex.Matches(listed, @"^(\S+) \(qmd://", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
-        var shown = new List<(string, string)>();
-        foreach (var name in names) shown.Add((name, (await Qmd($"collection show \"{name}\"", 60)).Item2));
-        foreach (var part in new[] { "wiki", "projects" })
+        if (!Indexed(vault) || new[] { "wiki", "projects" }.Any(part => Directory.Exists(Path.Combine(vault, part)) && !names.Contains("agentdeck-" + part)))
         {
-            var folder = Path.Combine(vault, part);
-            if (!Directory.Exists(folder) || CollectionFor(shown, folder) is not null) continue;
-            var mine = "agentdeck-" + part; // AgentDeck's own names, so a user's existing collections are never touched
-            if (names.Contains(mine)) await Qmd($"collection remove {mine}", 60);
-            await Qmd($"collection add \"{folder}\" --name {mine}", 120);
+            var shown = new List<(string, string)>();
+            foreach (var name in names) shown.Add((name, (await Qmd($"collection show \"{name}\"", 60)).Item2));
+            foreach (var part in new[] { "wiki", "projects" })
+            {
+                var folder = Path.Combine(vault, part);
+                if (!Directory.Exists(folder) || CollectionFor(shown, folder) is not null) continue;
+                var mine = "agentdeck-" + part; // AgentDeck's own names, so a user's existing collections are never touched
+                if (names.Contains(mine)) await Qmd($"collection remove {mine}", 60);
+                await Qmd($"collection add \"{folder}\" --name {mine}", 120);
+            }
         }
         if (!await SearchUp())
         {
-            Process.Start(new ProcessStartInfo(node!, $"\"{qmd}\" mcp --http --host 127.0.0.1 --port 8181") { UseShellExecute = false, CreateNoWindow = true });
+            StopSearch();
+            var started = Process.Start(new ProcessStartInfo(node!, $"\"{qmd}\" mcp --http --host 127.0.0.1 --port 8181") { UseShellExecute = false, CreateNoWindow = true });
+            ProcessJob.Add(started);
+            server = started;
             for (var i = 0; i < 20 && !await SearchUp(); i++) await Task.Delay(1000);
         }
-        // Keyword search works now; vectors build in the background (a one-time model download on a new PC).
-        _ = Task.Run(async () => { await Qmd("update", 1800); await Qmd("embed", 3600); });
+        // Keyword search works now. Re-index and re-embed only when the notes changed since the last finished pass: embedding loads a model
+        // and can run for an hour, so it is not repeated on every start.
+        var stamp = await Task.Run(() => VaultStamp(vault));
+        var stop = indexing.Token;
+        if (stamp != EmbeddedStamp(vault))
+            _ = Task.Run(async () =>
+            {
+                if ((await Run(node!, $"\"{qmd}\" update", 1800, true, stop)).Code == 0 && !stop.IsCancellationRequested
+                    && (await Run(node!, $"\"{qmd}\" embed", 3600, true, stop)).Code == 0) MarkEmbedded(vault, stamp);
+            });
         var up = await SearchUp();
         if (up) MarkIndexed(vault);
         log(up ? "Second brain search is on." : "qmd is installed but its server did not answer on port 8181; search stays off.");
         return up;
+    }
+
+    internal const string NodeAndQmd = "Node.js LTS (winget install OpenJS.NodeJS.LTS) and qmd (npm install -g @tobilu/qmd)";
+    internal const string QmdOnly = "qmd (npm install -g @tobilu/qmd)";
+
+    /// <summary>Count, total size and newest write of the notes qmd indexes. Changes whenever a note is added, edited or removed.</summary>
+    internal static string VaultStamp(string vault)
+    {
+        long count = 0, bytes = 0, newest = 0;
+        foreach (var part in new[] { "wiki", "projects" })
+        {
+            var folder = Path.Combine(vault, part);
+            if (!Directory.Exists(folder)) continue;
+            try
+            {
+                foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*.md", SearchOption.AllDirectories))
+                {
+                    count++; bytes += file.Length; newest = Math.Max(newest, file.LastWriteTimeUtc.Ticks);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return $"{count}:{bytes}:{newest}";
+    }
+
+    private static string EmbeddedFile(string vault) => Path.Combine(vault, ".obsidian", "agentdeck-embedded");
+
+    private static string? EmbeddedStamp(string vault)
+    {
+        try { return File.Exists(EmbeddedFile(vault)) ? File.ReadAllText(EmbeddedFile(vault)).Trim() : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static void MarkEmbedded(string vault, string stamp)
+    {
+        try { Directory.CreateDirectory(Path.Combine(vault, ".obsidian")); File.WriteAllText(EmbeddedFile(vault), stamp); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     // ponytail: a marker file says this vault's folders were added to qmd; delete it to force a recheck.

@@ -53,6 +53,9 @@ public partial class MainWindow
         return button;
     }
 
+    // The real clipboard retries without freezing the window; a swapped seam (tests) runs as is, so no path touches the shared clipboard.
+    private static Task<bool> CopyTextAsync(string text) => CopyText == (Func<string, bool>)TryCopy ? TryCopyAsync(text) : Task.FromResult(CopyText(text));
+
     // Double-click copies the whole thing (a message, an author or agent name) instead of one word, and selects it where text can be selected.
     // Dragging still selects part of a message.
     internal static Func<string, bool> CopyText = TryCopy; // tests swap this so they never touch the shared clipboard
@@ -68,16 +71,40 @@ public partial class MainWindow
         return element;
     }
 
+    private const string CopyIcon = "M9,9 H20 V20 H9 Z M5,15 V4 H15", CheckIcon = "M4,12 L9,17 L20,6";
+
     // Copy and reply under each message; faint until the pointer is over the message.
     private FrameworkElement MessageActions(Entry entry)
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
-        bar.Children.Add(ActionButton("M9,9 H20 V20 H9 Z M5,15 V4 H15", "Copy", () =>
+        Button? copy = null;
+        copy = ActionButton(CopyIcon, "Copy", async () =>
         {
-            ComposerStatus.Text = TryCopy(TextSafety.Answer(entry.Text)) ? "Copied." : "Copy failed. Try again.";
-        }));
+            if (await CopyTextAsync(TextSafety.Answer(entry.Text))) Copied(copy!);
+            else ComposerStatus.Text = "Copy failed. Try again.";
+        });
+        bar.Children.Add(copy);
         bar.Children.Add(ActionButton("M9,14 L4,9 L9,4 M4,9 H14 A6,6 0 0 1 14,21 H11", "Reply", () => ReplyTo(entry)));
         return bar;
+    }
+
+    // "Copied." in the status line was far from the click; the icon itself turns into a check for 1.2 s instead.
+    private void Copied(Button button)
+    {
+        if (button.Content is not System.Windows.Shapes.Path icon) return;
+        void Swap(string path, bool done)
+        {
+            icon.Data = Geometry.Parse(path);
+            icon.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, done ? "Mint" : "Text");
+            icon.Opacity = done ? 1 : 0.7;
+            button.ToolTip = done ? "Copied" : "Copy";
+            System.Windows.Automation.AutomationProperties.SetName(button, done ? "Copied" : "Copy");
+            Motion.Fade(icon, 140);
+        }
+        Swap(CheckIcon, true);
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
+        timer.Tick += (_, _) => { timer.Stop(); Swap(CopyIcon, false); };
+        timer.Start();
     }
 
     // Quotes the message into the composer so the agent knows exactly what you mean.
@@ -93,8 +120,32 @@ public partial class MainWindow
     [GeneratedRegex(@"(?<![\w/])[A-Za-z]:[\\/][^\s""'<>|*?\r\n`]+\.[A-Za-z0-9]{1,8}\b")]
     private static partial Regex FilePaths();
 
-    internal static string[] HandedFiles(string text) =>
-        FilePaths().Matches(text).Select(m => m.Value.TrimEnd('.', ',', ')', ';')).Distinct(StringComparer.OrdinalIgnoreCase).Where(File.Exists).Take(8).ToArray();
+    // Paths with spaces: inside quotes or backticks, as a markdown link target, or alone on a line (a list bullet allowed).
+    [GeneratedRegex(@"[""'`]([A-Za-z]:[\\/][^""'`\r\n<>|*?]+?\.[A-Za-z0-9]{1,8})[""'`]|\]\(<?([A-Za-z]:[\\/][^)\r\n<>|*?]+?\.[A-Za-z0-9]{1,8})>?\)|^[ \t]*(?:[-*•][ \t]+)?([A-Za-z]:[\\/][^\r\n""<>|*?]+\.[A-Za-z0-9]{1,8})[ \t]*\r?$", RegexOptions.Multiline)]
+    private static partial Regex SpacedPaths();
+
+    [GeneratedRegex(@"file:///([A-Za-z]:/[^\s""'<>)\]`]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex FileLinks();
+
+    /// <summary>Every local file path a reply names, in order, without checking the disk.</summary>
+    internal static IEnumerable<string> NamedPaths(string text) =>
+        SpacedPaths().Matches(text).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value)
+            .Concat(FileLinks().Matches(text).Select(m => Uri.UnescapeDataString(m.Groups[1].Value).Replace('/', '\\')))
+            .Concat(FilePaths().Matches(text).Select(m => m.Value))
+            .Select(p => p.Trim().TrimEnd('.', ',', ')', ';'))
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+
+    internal static string[] HandedFiles(string text) => NamedPaths(text).Where(File.Exists).Take(8).ToArray();
+
+    private static readonly HashSet<string> RunnableTypes = new(StringComparer.OrdinalIgnoreCase) {
+        ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".lnk", ".com", ".vbe", ".jse", ".wsf", ".hta", ".psm1",
+        // Also run, install or change settings when opened through the shell.
+        ".jar", ".pif", ".cpl", ".reg", ".application", ".appref-ms", ".msix", ".msixbundle", ".appx", ".appxbundle", ".msp", ".wsh",
+        ".ps1xml", ".gadget", ".inf", ".scf", ".url", ".library-ms", ".settingcontent-ms", ".diagcab", ".xll",
+    };
+
+    /// <summary>File types that run code when opened: an agent's file card asks before opening one.</summary>
+    internal static bool Runnable(string path) => RunnableTypes.Contains(Path.GetExtension(path));
 
     private void AddFileCards(Panel card, string raw)
     {
@@ -132,12 +183,23 @@ public partial class MainWindow
             };
             return b;
         }
-        actions.Children.Add(Act("", "Open", () => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true })));
+        actions.Children.Add(Act("", "Open", () =>
+        {
+            // Opening a program or script runs it. An agent wrote this file, so the user confirms first.
+            if (Runnable(path) && DeckBox.Show(this, $"{info.Name} is a program or script. Opening it runs it on this PC.\n\nRun it?", "Run a file an agent made?",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }));
         actions.Children.Add(Act("", "Show in folder", () => Process.Start("explorer.exe", $"/select,\"{path}\"")));
         actions.Children.Add(Act("", "Save a copy", () =>
         {
             var save = new Microsoft.Win32.SaveFileDialog { FileName = info.Name };
-            if (save.ShowDialog(this) == true) File.Copy(path, save.FileName, true);
+            if (save.ShowDialog(this) != true) return;
+            var target = save.FileName;
+            // A video or a big export blocked the window for the whole copy; copy in the background and report when done.
+            ComposerStatus.Text = $"Saving a copy of {info.Name}…";
+            _ = Task.Run(() => File.Copy(path, target, true)).ContinueWith(t => ComposerStatus.Text = t.Exception?.GetBaseException().Message ?? $"Saved a copy to {target}.",
+                TaskScheduler.FromCurrentSynchronizationContext());
         }));
         DockPanel.SetDock(actions, Dock.Right);
         grid.Children.Add(actions);

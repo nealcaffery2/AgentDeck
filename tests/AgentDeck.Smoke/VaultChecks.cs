@@ -22,14 +22,19 @@ internal static class VaultChecks
         Require(raw.Contains("github.com") && !raw.Contains(secret), "Database files never hold the plain password");
 
         var log = new List<VaultAudit>();
-        Require(Vault.Resolve("{{vault:github.password}}", entries, "gist.github.com", log.Add) == secret, "Placeholder fills on the saved site and its subdomains");
+        Require(Vault.Resolve("{{vault:github.password}}", entries, "www.github.com", log.Add) == secret, "Placeholder fills on the saved site and its www twin");
+        Throws(() => Vault.Resolve("{{vault:github.password}}", entries, "gist.github.com", log.Add), "A subdomain, which may host other people's pages, is refused");
         Require(Vault.Resolve("user={{vault:github.username}}", entries, "github.com", log.Add) == "user=trevor", "Username placeholder fills inside text");
         Throws(() => Vault.Resolve("{{vault:github.password}}", entries, "github.com.evil.io", log.Add), "Look-alike host is refused");
         Throws(() => Vault.Resolve("{{vault:github.password}}", entries, null, log.Add), "Unknown page is refused");
         Throws(() => Vault.Resolve("{{vault:nope.password}}", entries, "github.com", log.Add), "Unknown label is refused");
-        Require(log.Count(a => a.Allowed) == 2 && log.Count(a => !a.Allowed) == 3, "Every fill and refusal is audited");
+        Require(log.Count(a => a.Allowed) == 2 && log.Count(a => !a.Allowed) == 4, "Every fill and refusal is audited");
         Require(!Vault.Prompt(entries).Contains(secret) && Vault.Prompt(entries).Contains("{{vault:github.password}}"), "Model prompt lists placeholders, not passwords");
         Require(Vault.Scrub($"value is {secret}!", [secret]) == "value is [vault secret]!", "Replies are scrubbed of saved passwords");
+        Require(Vault.Scrub("{\"v\":\"pa\\\"ss\\\\word\"}", ["pa\"ss\\word"]) == "{\"v\":\"[vault secret]\"}", "A password with a quote or backslash is scrubbed from JSON script results too");
+        var relaxed = new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var twice = System.Text.Json.JsonSerializer.Serialize(System.Text.Json.JsonSerializer.Serialize(new { v = "pa\"ss\\word" }, relaxed), relaxed); // what ExecuteScriptAsync returns for JSON.stringify
+        Require(!Vault.Scrub(twice, ["pa\"ss\\word"]).Contains("ss") , "A script that returns JSON.stringify(...) is scrubbed through both encodings");
         Vault.Remove(store, "GitHub");
         Require(Vault.Load(store).Count == 0, "Entry can be removed");
         TwoFactor(store, db);
@@ -59,7 +64,7 @@ internal static class VaultChecks
         Require(entries.Single(e => e.Label == "bank").Totp is { } stored && Vault.Unprotect(stored) == sha1 && !raw.Contains(sha1), "2FA key is stored encrypted, never in plain text");
         var log = new List<VaultAudit>();
         var before = DateTimeOffset.UtcNow;
-        var code = Vault.Resolve("{{vault:bank.code}}", entries, "login.bank.com", log.Add);
+        var code = Vault.Resolve("{{vault:bank.code}}", entries, "bank.com", log.Add);
         Require(code == Vault.Totp(sha1, before) || code == Vault.Totp(sha1, DateTimeOffset.UtcNow), "{{vault:label.code}} fills the current 2FA code on the saved site");
         Throws(() => Vault.Resolve("{{vault:bank.code}}", entries, "bank.com.evil.io", log.Add), "A 2FA code is refused on a look-alike site");
         Throws(() => Vault.Resolve("{{vault:mail.code}}", entries, "mail.com", log.Add), "A code is refused for a login with no 2FA key");

@@ -74,8 +74,14 @@ internal static class Appearance
         catch (FormatException) { return null; }
     }
 
+    private static (Window Window, string Theme, string? Background)? applied;
+
+    // Switching chats called this every time and replaced every theme brush, which re-resolved every DynamicResource in the window.
+    // Same window, theme and picture: nothing to repaint.
     public static void Apply(Window window, string theme, string? backgroundImage)
     {
+        if (applied is { } last && last.Window == window && last.Theme == theme && last.Background == backgroundImage) return;
+        applied = null; // recorded again only after the repaint finishes, so an exception midway does not block the next try
         var colors = (Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"]).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
         var picture = Picture(backgroundImage);
         for (var i = 0; i < Keys.Length; i++)
@@ -85,8 +91,11 @@ internal static class Appearance
             if (picture is not null && Keys[i] == "Panel") color.A = 0xD0;
             Application.Current.Resources[Keys[i]] = new SolidColorBrush(color);
         }
+        Application.Current.Resources["OnAccent"] = new SolidColorBrush(OnAccent(colors[0], colors[4], colors[6]));
         Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
-        if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
+        // A picture that failed to load is not remembered as applied, so the next call (a fixed file, a reconnected drive) tries it again.
+        var remembered = picture is null && !string.IsNullOrWhiteSpace(backgroundImage) ? null : backgroundImage;
+        if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); applied = (window, theme, remembered); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();
         shaded.Children.Add(new GeometryDrawing(new SolidColorBrush(colors[0]), null, new RectangleGeometry(size)));
@@ -96,6 +105,7 @@ internal static class Appearance
         var brush = new DrawingBrush(shaded) { Stretch = Stretch.UniformToFill };
         brush.Freeze();
         window.Background = brush;
+        applied = (window, theme, remembered);
     }
 
     private static BitmapImage? Picture(string? path)
@@ -112,12 +122,28 @@ internal static class Appearance
             bitmap.Freeze();
             return bitmap;
         }
-        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidOperationException or UriFormatException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(Palette(settings.Theme)[6])!.Value; // no custom color: the theme accent
 
-    /// <summary>Black or white, whichever reads better on this background.</summary>
-    public static Brush ReadableOn(Color background) =>
-        0.299 * background.R + 0.587 * background.G + 0.114 * background.B > 150 ? Brushes.Black : Brushes.White;
+    /// <summary>Black or white, whichever has the higher WCAG contrast on this background.</summary>
+    public static Brush ReadableOn(Color background) => Contrast(Colors.Black, background) >= Contrast(Colors.White, background) ? Brushes.Black : Brushes.White;
+
+    /// <summary>Text color for the accent: the theme's own canvas or text color when either reaches 4.5:1, so it keeps the theme's tint; else black or white.</summary>
+    public static Color OnAccent(Color canvas, Color text, Color accent)
+    {
+        var themed = Contrast(canvas, accent) >= Contrast(text, accent) ? canvas : text;
+        if (Contrast(themed, accent) >= 4.5) return themed;
+        return ((SolidColorBrush)ReadableOn(accent)).Color;
+    }
+
+    /// <summary>WCAG 2 contrast ratio, 1 to 21.</summary>
+    public static double Contrast(Color a, Color b)
+    {
+        static double Channel(byte c) { var v = c / 255.0; return v <= 0.03928 ? v / 12.92 : Math.Pow((v + 0.055) / 1.055, 2.4); }
+        static double Luminance(Color c) => 0.2126 * Channel(c.R) + 0.7152 * Channel(c.G) + 0.0722 * Channel(c.B);
+        var (x, y) = (Luminance(a), Luminance(b));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
 }

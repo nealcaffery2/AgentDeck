@@ -46,19 +46,40 @@ internal static class OllamaClient
         return new Uri($"{uri.Scheme}://{name}:{port}/");
     }
 
-    // Installed but not running (no tray app at sign-in): start the server once, quietly.
-    private static bool startTried;
-    private static async Task StartIfInstalledAsync(CancellationToken ct)
+    // Installed but not running (no tray app at sign-in): start the server for a run that needs it, never just to list models.
+    // It joins AgentDeck's job, so it ends with AgentDeck instead of idling in the background afterwards.
+    private static readonly SemaphoreSlim Starting = new(1, 1);
+    private static DateTime lastStartTry;
+    private static string UsedMarker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "ollama-used");
+
+    /// <summary>True once AgentDeck has run or downloaded an Ollama model on this PC; only then may the model list start the server.</summary>
+    internal static bool UsedBefore => File.Exists(UsedMarker);
+
+    private static async Task<bool> UpAsync(CancellationToken ct)
     {
-        if (startTried || ToolPath.Find("ollama") is not { } exe) return;
-        startTried = true;
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
-        catch (System.ComponentModel.Win32Exception) { return; }
-        for (var i = 0; i < 20; i++)
+        using var quick = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        quick.CancelAfter(TimeSpan.FromSeconds(2));
+        try { using var r = await Http.GetAsync("api/version", quick.Token); return r.IsSuccessStatusCode; }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    /// <summary>Starts `ollama serve` when it is installed and not answering. Called by a local run or download, so the user asked for it.</summary>
+    internal static async Task EnsureRunningAsync(CancellationToken ct)
+    {
+        try { Directory.CreateDirectory(Path.GetDirectoryName(UsedMarker)!); if (!File.Exists(UsedMarker)) File.WriteAllText(UsedMarker, ""); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        if (await UpAsync(ct) || ToolPath.Find("ollama") is not { } exe) return;
+        await Starting.WaitAsync(ct);
+        try
         {
-            await Task.Delay(500, ct);
-            try { using var r = await Http.GetAsync("api/version", ct); if (r.IsSuccessStatusCode) return; } catch (HttpRequestException) { }
+            if (await UpAsync(ct) || DateTime.UtcNow - lastStartTry < TimeSpan.FromMinutes(1)) return; // one start attempt a minute, not one per call
+            lastStartTry = DateTime.UtcNow;
+            try { ProcessJob.Add(System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false })); }
+            catch (System.ComponentModel.Win32Exception) { return; }
+            for (var i = 0; i < 20 && !await UpAsync(ct); i++) await Task.Delay(500, ct);
         }
+        finally { Starting.Release(); }
     }
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
@@ -98,6 +119,7 @@ internal static class OllamaClient
 
     internal static async Task PullAsync(string model, Action<string> report, CancellationToken ct, HttpClient? client = null)
     {
+        if (client is null) await EnsureRunningAsync(ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, "api/pull") { Content = JsonContent.Create(new { model, stream = true }) };
         using var response = await (client ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Ollama download returned {(int)response.StatusCode}. Start Ollama, check the model's access requirements, and retry.");
@@ -145,9 +167,9 @@ internal static class OllamaClient
     {
         JsonElement list;
         try { list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct); }
-        catch (HttpRequestException)
+        catch (HttpRequestException) when (UsedBefore)
         {
-            await StartIfInstalledAsync(ct);
+            await EnsureRunningAsync(ct);
             list = await Http.GetFromJsonAsync<JsonElement>("api/tags", ct);
         }
         var loaded = new HashSet<string>();
@@ -193,6 +215,7 @@ internal static class OllamaClient
     {
         var content = messages.ToArray();
         using var remote = ComputeDevices.Client(model);
+        if (remote is null) await EnsureRunningAsync(ct);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         using var response = await (remote ?? Http).PostAsJsonAsync("api/chat", new
         {
@@ -236,6 +259,7 @@ internal static class OllamaClient
             }, options: new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull })
         };
         using var remote = ComputeDevices.Client(model);
+        if (remote is null) await EnsureRunningAsync(ct);
         using var slot = model.Source == "local" ? await AcquireInferenceSlotAsync(ct) : null;
         using var response = await (remote ?? Http).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();

@@ -91,7 +91,7 @@ public partial class MainWindow
         CompactMenu.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
         UsageButton.Visibility = compact ? Visibility.Collapsed : Visibility.Visible; // the composer ring remains available
         var left = ProjectsPanel.Visibility == Visibility.Visible ? ProjectsColumn.Width.Value : 0;
-        MonitorColumn.MaxWidth = Math.Max(300, width - left - 340);
+        MonitorColumn.MaxWidth = Math.Max(220, width - left - 340); // at the 800 px minimum window the side panel gives way before the chat does
         if (MonitorPanel.Visibility == Visibility.Visible && MonitorColumn.Width.Value > MonitorColumn.MaxWidth)
             MonitorColumn.Width = new GridLength(MonitorColumn.MaxWidth);
     }
@@ -382,14 +382,114 @@ public partial class MainWindow
         catch (System.ComponentModel.Win32Exception) { return "git is not installed or not on PATH."; }
     }
 
-    // One environment for every WebView2 in the app (they must agree on options). With agent control on it opens the local debugging port
-    // that Codex and Claude Code reach through chrome-devtools-mcp.
-    private Task<CoreWebView2Environment>? webEnvironment;
-    private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
+    // The Browser tab's environment. With agent control on it opens the local debugging port that Codex and Claude Code reach through
+    // chrome-devtools-mcp; that port has no auth, so nothing else (the terminal above all) may live in this environment.
+    // Cleared when the browser process dies so the next use starts a fresh one.
+    private Task<CoreWebView2Environment>? browserEnvironment;
+    private Task<CoreWebView2Environment> BrowserEnvironment() => browserEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview"),
         new CoreWebView2EnvironmentOptions(BrowserDriver.Control ? $"--remote-debugging-port={BrowserDriver.Port}" : ""));
 
+    // Every other WebView2 (terminal, document rendering): its own profile folder and never a debugging port, so a local DevTools client
+    // cannot type into the terminal. A separate folder is required: environments sharing a folder must share options.
+    private Task<CoreWebView2Environment>? webEnvironment;
+    private Task<CoreWebView2Environment> WebEnvironment() => webEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview-app"),
+        new CoreWebView2EnvironmentOptions(""));
+
+    // Per task: hosts whose saved-login fill was approved (later fields on the same site do not ask again) and hosts a login was typed into.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorkspaceSession, HashSet<string>> signInApproved = new(), vaultFilled = new();
+
+    // After a saved login is typed into a page, a script that reads field values could carry the password off the page (scrubbing only covers
+    // text that comes back). Heuristic: on that site, scripts naming passwords or reading values are refused; clicking submit still works.
+    // Plain "value" also catches el['value'], defaultValue and getAttribute('value'). Best effort only: every script still needs approval.
+    [System.Text.RegularExpressions.GeneratedRegex(@"password|value|FormData|\.elements\b|\.forms\b|innerHTML|outerHTML|querySelectorAll\s*\(\s*['""`][^'""`]*input", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    internal static partial System.Text.RegularExpressions.Regex ReadsFields();
+
+    // When a saved login or code was last typed into each host, for any task: a screenshot sent to a paired PC could show it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> vaultTypedAt = new(StringComparer.OrdinalIgnoreCase);
+    internal static void MarkVaultTyped(string? host) { if (host is not null) vaultTypedAt[host] = DateTime.UtcNow; }
+    internal static bool VaultTypedRecently(string? host) => host is not null && vaultTypedAt.TryGetValue(host, out var at) && DateTime.UtcNow - at < TimeSpan.FromMinutes(5);
+
+    internal static string ClipScript(string text, int max) => text.Length <= max ? text : text[..max] + $"\n[{text.Length - max:N0} more characters not shown]";
+
+    // A page dialog or a busy script would otherwise hang the tool (and the run) forever.
+    internal static async Task<string> PageScriptAsync(CoreWebView2 core, string script, int seconds = 20)
+    {
+        var run = core.ExecuteScriptAsync(script);
+        if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(seconds))) == run) return await run;
+        _ = run.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        throw new InvalidOperationException($"the page did not answer within {seconds} seconds (a dialog or a busy script may be blocking it).");
+    }
+
+    // browser_run_js through DevTools Runtime.evaluate: unlike ExecuteScriptAsync (and ExecuteScriptWithResultAsync) it awaits a promise
+    // instead of returning {}, and reports a thrown error instead of null. Top-level await works (replMode).
+    private static async Task<string> RunPageScriptAsync(CoreWebView2 core, string script, int seconds)
+    {
+        var args = System.Text.Json.JsonSerializer.Serialize(new { expression = script, awaitPromise = true, returnByValue = true, userGesture = true, replMode = true });
+        var run = core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", args);
+        if (await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(seconds))) != run)
+        {
+            _ = run.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            return $"Error: the script did not finish within {seconds} seconds (a dialog, a busy page or a promise that never settles).";
+        }
+        using var reply = System.Text.Json.JsonDocument.Parse(await run);
+        var root = reply.RootElement;
+        if (root.Get("exceptionDetails") is { ValueKind: System.Text.Json.JsonValueKind.Object } thrown)
+            return "Error: the script threw: " + (thrown.Get("exception").Str("description") ?? thrown.Str("text") ?? "unknown error");
+        return root.Get("result").Get("value") is { ValueKind: not System.Text.Json.JsonValueKind.Undefined } value ? value.GetRawText() : "null";
+    }
+
+    // Script dialogs are off by default (AreDefaultScriptDialogsEnabled false) so an agent never hangs on one: while an agent works the page,
+    // AgentDeck dismisses the dialog and its text goes into the tool result; otherwise the person answers it in AgentDeck's own dialog.
+    private int agentOnPage;
+    private readonly List<string> pageDialogs = [];
+
+    private void PageDialog(CoreWebView2ScriptDialogOpeningEventArgs e)
+    {
+        var message = e.Message.Length > 500 ? e.Message[..500] + "…" : e.Message;
+        if (agentOnPage > 0)
+        {
+            lock (pageDialogs) pageDialogs.Add($"{e.Kind}: {message}");
+            if (e.Kind == CoreWebView2ScriptDialogKind.Beforeunload) e.Accept(); // leaving the page is what the agent asked for
+            return; // no Accept: alert closes, confirm answers Cancel, prompt answers null
+        }
+        var deferral = e.GetDeferral();
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                var buttons = e.Kind == CoreWebView2ScriptDialogKind.Alert ? MessageBoxButton.OK : MessageBoxButton.OKCancel;
+                if (DeckBox.Show(this, message + (e.Kind == CoreWebView2ScriptDialogKind.Prompt ? "\n\n(Answered with the page's default text.)" : ""), new Uri(e.Uri).Host, buttons) == MessageBoxResult.OK)
+                {
+                    if (e.Kind == CoreWebView2ScriptDialogKind.Prompt) e.ResultText = e.DefaultText;
+                    e.Accept();
+                }
+            }
+            catch (UriFormatException) { }
+            finally { deferral.Complete(); }
+        });
+    }
+
+    private string TakePageDialogs()
+    {
+        lock (pageDialogs)
+        {
+            if (pageDialogs.Count == 0) return "";
+            var text = "\n\n[AgentDeck: the page showed a dialog and AgentDeck dismissed it: " + string.Join(" | ", pageDialogs) + "]";
+            pageDialogs.Clear();
+            return text;
+        }
+    }
+
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.
-    private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args)
+    private async Task<string> AgentTool(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct = default)
+    {
+        if (!name.StartsWith("browser", StringComparison.Ordinal)) return await AgentToolCore(name, args, ct);
+        agentOnPage++;
+        try { return await AgentToolCore(name, args, ct) + TakePageDialogs(); }
+        finally { agentOnPage--; }
+    }
+
+    private async Task<string> AgentToolCore(string name, System.Text.Json.Nodes.JsonObject args, CancellationToken ct)
     {
         string Arg(string key) => args[key]?.GetValue<string>() ?? throw new InvalidOperationException($"{key} is required.");
         int Num(string key, int fallback, int max) => Math.Clamp(args[key]?.GetValue<int>() ?? fallback, 1, max);
@@ -400,12 +500,11 @@ public partial class MainWindow
             case "terminal_run":
             {
                 var command = Arg("command");
-                var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
-                if (await ApproveAsync("Run in the Terminal?", command, permission is "Ask" or "Plan") is { Ok: false } no) return no.Why;
+                if (await ApproveAsync("Run in the Terminal?", command, true) is { Ok: false } no) return no.Why;
                 // Runs in AgentDeck's own terminal without switching panels; the Terminal tab and Activity show it when you look.
                 Log("Agent ran in Terminal: " + command);
                 var root = WorkspaceSession.Current.Value?.Root ?? Root;
-                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)));
+                return await RunTerminalForAgent("Set-Location -LiteralPath '" + root.Replace("'", "''") + "'; " + command, TimeSpan.FromSeconds(Num("timeout_seconds", 120, 600)), ct);
             }
             case "terminal_read":
                 var all = TerminalText;
@@ -418,45 +517,73 @@ public partial class MainWindow
                     : new Uri("https://www.google.com/search?q=" + Uri.EscapeDataString(text));
                 var web = await AgentBrowser();
                 var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) => done.TrySetResult(e.IsSuccess);
+                // Only this call's navigation counts: an earlier one still finishing would otherwise report its own result.
+                ulong? mine = null;
+                void Starting(object? s, CoreWebView2NavigationStartingEventArgs e) { if (mine is null && !e.IsRedirected) mine = e.NavigationId; }
+                void Loaded(object? s, CoreWebView2NavigationCompletedEventArgs e) { if (e.NavigationId == mine) done.TrySetResult(e.IsSuccess); }
+                web.CoreWebView2.NavigationStarting += Starting;
                 web.CoreWebView2.NavigationCompleted += Loaded;
                 Log("Agent opened " + url.AbsoluteUri);
-                web.CoreWebView2.Navigate(url.AbsoluteUri);
-                var ok = await Task.WhenAny(done.Task, Task.Delay(30_000)) == done.Task && done.Task.Result;
-                web.CoreWebView2.NavigationCompleted -= Loaded;
+                bool ok;
+                try
+                {
+                    web.CoreWebView2.Navigate(url.AbsoluteUri);
+                    ok = await Task.WhenAny(done.Task, Task.Delay(30_000, ct)) == done.Task && done.Task.Result;
+                }
+                finally
+                {
+                    web.CoreWebView2.NavigationStarting -= Starting;
+                    web.CoreWebView2.NavigationCompleted -= Loaded;
+                }
+                ct.ThrowIfCancellationRequested();
                 return $"{(ok ? "Loaded" : "Still loading or failed")}: {web.CoreWebView2.DocumentTitle}\n{web.Source}" + await SignInHint(web);
             }
             case "browser_download":
             {
-                var permission = WorkspaceSession.Current.Value?.Permission ?? RunMode.SelectedItem as string ?? "Ask";
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
-                async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, permission is "Ask" or "Plan")).Ok;
-                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, true)).Ok;
+                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)), ct: ct);
             }
             case "browser_read":
             {
                 var web = await AgentBrowser();
                 // innerText has no URLs, so a model could not open a result it read about; the visible links go along with the text.
-                var json = await web.CoreWebView2.ExecuteScriptAsync(BrowserReadScript);
+                var json = await PageScriptAsync(web.CoreWebView2, BrowserReadScript);
                 var page = System.Text.Json.JsonSerializer.Deserialize<string>(json) ?? "";
                 var max = Num("max_chars", 20_000, 100_000);
-                return (page.Length > max ? page[..max] + "\n[truncated]" : page) + await SignInHint(web);
+                return await JevScreenAsync(name, page.Length > max ? page[..max] + "\n[truncated]" : page, ct) + await SignInHint(web);
             }
-            case "browser_run_js" or "browser_sign_in":
+            case "browser_sign_in":
             {
-                // Your own request asking for the browser is the permission; only saved-password sign-in still asks.
-                if (WorkspaceSession.Current.Value is { } scope)
-                {
-                    var wouldAsk = !scope.BrowserApproved && !settings.BrowserControl && !(name == "browser_run_js" && scope.Needs.Browser);
-                    if (await ApproveAsync(name == "browser_sign_in" ? "Sign in with a saved login?" : "Control pages in AgentDeck's browser?", scope.Goal, wouldAsk) is { Ok: false } no) return no.Why;
-                    scope.BrowserApproved = true;
-                }
                 var web = await AgentBrowser();
-                if (name == "browser_sign_in")
-                    return await SignInAsync(web, Arg("label"), Arg("field"), args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
-                Log("Agent ran a script in the Browser");
-                return await web.CoreWebView2.ExecuteScriptAsync(Arg("script"));
+                var label = Arg("label"); var field = Arg("field");
+                if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
+                // Saved logins only go to https pages; the host is read from the browser, never from the model.
+                var host = web.Source is { } page && Vault.SecurePage(page) ? page.IdnHost : null;
+                if (host is null) return "Error: saved logins are only typed into https pages. Open the site's https sign-in page first.";
+                if (WorkspaceSession.Current.Value is { } scope && !signInApproved.GetOrCreateValue(scope).Contains(host))
+                {
+                    if (await ApproveAsync("Sign in with a saved login?", $"{Approvals.PagePrefix}{host}\nType the saved {field} for '{label}' into this page.", true) is { Ok: false } no) return no.Why;
+                    signInApproved.GetOrCreateValue(scope).Add(host);
+                }
+                var result = await SignInAsync(web, label, field, args["selector"]?.GetValue<string>(), Vault.Load(store), a => { try { store.Append("vault-audit", a); } catch (Exception) { } });
+                if (!result.StartsWith("Error:", StringComparison.Ordinal) && WorkspaceSession.Current.Value is { } filled) vaultFilled.GetOrCreateValue(filled).Add(host);
+                return result;
+            }
+            case "browser_run_js":
+            {
+                var script = Arg("script");
+                var web = await AgentBrowser();
+                var host = web.Source?.IdnHost ?? "this page";
+                var session = WorkspaceSession.Current.Value;
+                if (session is not null && vaultFilled.TryGetValue(session, out var signedIn) && signedIn.Contains(host) && ReadsFields().IsMatch(script))
+                    return $"Error: a saved login was typed into {host}, so scripts that read passwords or field values are refused on it. Click or submit with a script that does not read fields.";
+                // Every page script asks (or follows the agent's approval mode). Approving one never approves sign-ins.
+                if (await ApproveAsync("Control pages in AgentDeck's browser?", $"{Approvals.PagePrefix}{host}\n\nRun this script on the page:\n{ClipScript(script, 2000)}", true) is { Ok: false } no) return no.Why;
+                Log("Agent ran a script in the Browser on " + host);
+                return await RunPageScriptAsync(web.CoreWebView2, script, Num("timeout_seconds", 30, 120));
             }
             default: return $"Error: unknown tool {name}.";
         }
@@ -483,30 +610,40 @@ public partial class MainWindow
     {
         if (field is not ("username" or "password" or "code")) return "Error: field must be username, password or code.";
         if (!System.Text.RegularExpressions.Regex.IsMatch(label, "^[A-Za-z0-9 _-]{1,40}$")) return $"Error: no saved login named '{label}'.";
-        var host = web.Source is { Scheme: "http" or "https" } page ? page.IdnHost : null;
+        var host = web.Source is { } page && Vault.SecurePage(page) ? page.IdnHost : null;
         string value;
         try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
         catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
-        var result = System.Text.Json.JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(selector, field, value, host!)));
+        var result = System.Text.Json.JsonSerializer.Deserialize<string>(await PageScriptAsync(web.CoreWebView2, Vault.FillScript(selector, field, value, host!)));
+        if (result == "ok") MarkVaultTyped(host);
         return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
     }
 
     // Runs in the visible terminal; output is teed to a temp file so the agent gets exactly that command's output.
-    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout)
+    // Stop cancels ct: the command gets Ctrl+C so it does not keep running after the run ends.
+    internal async Task<string> RunTerminalForAgent(string command, TimeSpan timeout, CancellationToken ct = default)
     {
         var id = Guid.NewGuid().ToString("N")[..8];
         var file = Path.Combine(Path.GetTempPath(), $"agentdeck-{id}.txt");
         RunTerminal($"& {{ {command} }} *>&1 | Tee-Object -FilePath '{file}'; 'AGENTDECK-DONE-' + '{id}'");
         var until = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < until)
+        try
         {
-            if (TerminalText.Contains("AGENTDECK-DONE-" + id))
+            while (DateTime.UtcNow < until)
             {
-                var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
-                try { File.Delete(file); } catch (IOException) { }
-                return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
+                if (TerminalText.Contains("AGENTDECK-DONE-" + id))
+                {
+                    var output = File.Exists(file) ? File.ReadAllText(file).Trim() : "";
+                    try { File.Delete(file); } catch (IOException) { }
+                    return output.Length == 0 ? "(no output)" : output.Length > 30_000 ? output[^30_000..] : output;
+                }
+                await Task.Delay(150, ct).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
             }
-            await Task.Delay(150).ConfigureAwait(false); // polls a thread-safe log, so it never needs the UI thread
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            pty?.Write("\u0003");
+            throw;
         }
         return $"Error: the command was still running after {timeout.TotalSeconds:0}s. Call terminal_read later for its output.";
     }
@@ -687,7 +824,7 @@ public partial class MainWindow
     // Keep following new output only while the reader is already at the bottom.
     private void FollowEnd()
     {
-        if (ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 160)
-            ConversationScroll.ScrollToEnd();
+        // The user's own scroll decides: scrolled up to read, the stream no longer drags them back down.
+        if (StickToBottom) ConversationScroll.ScrollToEnd();
     }
 }

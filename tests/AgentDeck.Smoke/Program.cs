@@ -44,6 +44,16 @@ static async Task<int> RunAsync(string[] args)
         if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
         LocalSkillChecks.Run();
         SmartChecks.Run();
+        await JevChecks.RunAsync();
+        await SweepSecurityChecks.RunAsync();
+        await SweepCoreChecks.RunAsync();
+        await SweepUxChecks.RunAsync();
+        await SweepPerfChecks.RunAsync();
+        await DocumentChecks.RunAsync();
+        await SweepDesktopChecks.RunAsync();
+        await ReviewBrowserChecks.RunAsync();
+        await ReviewRoutingChecks.RunAsync();
+        await ReviewPerfChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

@@ -23,7 +23,9 @@ public partial class MainWindow
             var service = legacy.Id == "agentmail" ? "email" : "phone";
             if (store.Load<CommunicationAccount?>("communication:" + service, null) is null) store.Save("communication:" + service, new CommunicationAccount(legacy.On, legacy.Secret));
         }
-        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        // Moved to native accounts above: drop the old MCP entries, or every later Connectors.Apply(connectors) hands their keys to the agent CLIs again.
+        if (connectors.RemoveAll(c => c.Id is "agentmail" or "agentphone") > 0) store.Save("connectors", connectors);
+        Connectors.Apply(connectors);
         if (store.Load("remote", false))
         {
             try { StartRemote(); }
@@ -303,7 +305,7 @@ public partial class MainWindow
             Muted(Connectors.OnPath(Connectors.PhoneHarness) ? "phone-harness is installed." : "phone-harness is not on PATH yet."),
             Link("Install guide", "https://github.com/phone-harness/phone-harness"));
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
-        var save = new Button { Content = "Save connectors", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
+        var save = new Button { Content = "Save connectors", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;
@@ -317,8 +319,9 @@ public partial class MainWindow
                     var typed = key.Password.Trim();
                     var state = typed.Length > 0 ? new ConnectorState(def.Id, on.IsChecked == true, Connectors.Protect(typed))
                         : saved is null ? new ConnectorState(def.Id, false, null) : saved with { On = on.IsChecked == true };
-                    if (state.On && state.Secret is null && !state.SignedIn && !def.Keyless) throw new InvalidOperationException($"{def.Name}: sign in with MCP or paste its key.");
-                    if (def.Id == "composio" && state.On && !state.SignedIn && (typed.Length > 0 || state.Url is null))
+                    // A sign-in connector (Composio) works with no key: the agent CLIs ask for the browser sign-in the first time it is used.
+                    if (state.On && state.Secret is null && !state.SignedIn && !def.Keyless && def.SignIn is null) throw new InvalidOperationException($"{def.Name}: sign in with MCP or paste its key.");
+                    if (def.Id == "composio" && state.On && !state.SignedIn && state.Secret is not null && (typed.Length > 0 || state.Url is null))
                     {
                         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                         var (url, headers) = await Connectors.ComposioSessionAsync(Connectors.Unprotect(state.Secret!), timeout.Token);

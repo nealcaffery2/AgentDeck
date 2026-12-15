@@ -44,7 +44,8 @@ public partial class MainWindow
         if (kind == "code")
         {
             audit(new(DateTimeOffset.Now, "one-time code", host, "code", true, "typed by the person"));
-            var typed = JsonSerializer.Deserialize<string>(await web!.CoreWebView2.ExecuteScriptAsync(Vault.FillScript(null, "code", form.Code, host)));
+            var typed = JsonSerializer.Deserialize<string>(await PageScriptAsync(web!.CoreWebView2, Vault.FillScript(null, "code", form.Code, host)));
+            if (typed == "ok") MarkVaultTyped(host);
             return typed == "ok" ? $"Typed the code the person entered into {host}. Click the page's verify or continue button."
                 : $"Error: {typed}. Ask the person to type the code in the Browser tab, then continue when they say they are done.";
         }
@@ -118,7 +119,10 @@ public partial class MainWindow
     private async Task<string> SignInHint(WebView2 web)
     {
         if (web.Source is not { Scheme: "http" or "https" } page) return "";
-        var kind = JsonSerializer.Deserialize<string>(await web.CoreWebView2.ExecuteScriptAsync(Vault.SignInProbe)) ?? "";
+        string kind;
+        // Only a hint: a busy page or a failed probe must not turn the browser_open or browser_read result into an error.
+        try { kind = JsonSerializer.Deserialize<string>(await PageScriptAsync(web.CoreWebView2, Vault.SignInProbe)) ?? ""; }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { return ""; }
         if (kind.Length == 0) return "";
         var saved = Vault.Load(store).FirstOrDefault(e => Vault.HostMatches(e.Site, page.IdnHost));
         return "\n\n[AgentDeck: " + (kind == "code"

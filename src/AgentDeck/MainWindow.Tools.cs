@@ -62,7 +62,7 @@ public partial class MainWindow
     {
         var remote = computeProbes.FirstOrDefault(p => p.Node.Id == store.Load("compute-tool-target", ""))?.Manifest;
         return new WorkspaceAccess(Browser: true, Files: root is not null, Terminal: true, ImageGeneration: store.Load("image-provider", new ImageProvider()).On,
-            Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0);
+            Routines: true, PersonalBrowser: settings.BrowserAccess, RemoteComputer: remote is { Browser: true }, Connectors: Connectors.Active.Count > 0, Desktop: settings.DesktopControl);
     }
     private Task<string> SessionTool(string name, JsonObject args, string? session)
     {
@@ -74,7 +74,18 @@ public partial class MainWindow
     {
         // The shimmering status line says what the agent is doing right now, not just that it is busy.
         _ = Dispatcher.InvokeAsync(() => { if (project?.Id == session.ProjectId && ThinkingRow.IsVisible) ThinkingLabel.Text = Doing(name, args); });
-        return Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+        var result = Vault.Scrub(await WorkspaceToolCore(name, args, session, ct), Vault.Secrets(store));
+        // Local browser_read screens its page text before AgentDeck's own sign-in hint; a remote PC's page is screened here.
+        return name == "browser_read" && session.Needs.Target != ToolTarget.RemoteComputer ? result : await JevScreenAsync(name, result, ct);
+    }
+
+    /// <summary>Jev's injection warning in front of untrusted tool content, when Settings turns it on. Secrets are scrubbed before the text leaves.</summary>
+    private async Task<string> JevScreenAsync(string tool, string content, CancellationToken ct)
+    {
+        if (!settings.JevScreen || !Jev.Ready || content.StartsWith(Jev.InjectionWarning, StringComparison.Ordinal)) return content; // a paired PC may have screened it already
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(8)); // a slow screen must not stall the agent; no answer means no warning, as before Jev
+        return Jev.Flag(content, await Jev.InjectionAsync(tool, Vault.Scrub(content, Vault.Secrets(store)), limit.Token));
     }
 
     internal static string Doing(string tool, JsonObject args)
@@ -94,6 +105,10 @@ public partial class MainWindow
             "files_list" => "Looking through the files",
             "file_read" => Arg("path") is { } path ? "Reading " + System.IO.Path.GetFileName(path) : "Reading a file",
             "image_generate" => "Making the image",
+            "document_create" => "Writing the document",
+            "desktop_screenshot" or "desktop_elements" => "Looking at your screen",
+            "desktop_click" or "desktop_type" or "desktop_key" or "desktop_scroll" => "Using your screen",
+            "desktop_open_app" => "Opening an app",
             "speech_generate" => "Recording the voice",
             "routine_create" or "routine_update" or "routine_list" => "Setting up the routine",
             "communications" => "Checking messages",
@@ -143,7 +158,9 @@ public partial class MainWindow
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
-                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
+                    // Always the person's own answer, even in Full mode or for a run-everything agent: a skill is code and instructions every agent then follows.
+                    if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)) == Approvals.ReadOnly) return "Error: this agent is read only, so it cannot install skills.";
+                    if (!ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
                         return "Error: the user declined installing " + found.Name + ".";
                     var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -166,7 +183,10 @@ public partial class MainWindow
                 {
                     if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
                     var folder = NativeTools.DownloadFolder(session.Root);
-                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download this file to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
+                    if (link.Scheme is not ("http" or "https")) return "Error: url must be a full http(s) link.";
+                    // Same gate as browser_download, so the agent's approval mode (read only, reviews, run everything) applies.
+                    if (await ApproveAsync("Save this file?", $"Download {link.GetLeftPart(UriPartial.Path)} from {link.Host} into {folder}? It is saved only, never opened or run.", true) is { Ok: false } no)
+                        return no.Why.Contains("declined") ? "Error: the download was declined. Do not retry it." : no.Why;
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {
@@ -182,10 +202,12 @@ public partial class MainWindow
                     }
                 }
                 case "image_generate": return await GenerateImageForTask(args, ct);
+                case "document_create": return await CreateDocumentAsync(args, ct);
+                case var desktop when desktop.StartsWith("desktop_", StringComparison.Ordinal): return await DesktopToolAsync(name, args, ct);
                 case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);
-                default: return await AgentTool(name, args);
+                default: return await AgentTool(name, args, ct);
             }
         }
         finally { WorkspaceSession.Current.Value = previous; }
@@ -199,14 +221,20 @@ public partial class MainWindow
         await using (var file = File.Create(path)) await web.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, file);
         AgentActivity.Report(ActivityKind.Browser, "Captured current page");
         if (remote) return JsonSerializer.Serialize(new { image = Convert.ToBase64String(await File.ReadAllBytesAsync(path)) });
-        if (WorkspaceSession.Current.Value is { } session) session.CapturedImage = path;
-        AddCapturedImage(path);
+        var session = WorkspaceSession.Current.Value;
+        if (session is not null) session.CapturedImage = path;
+        AddCapturedImage(path, session?.ProjectId);
         return JsonSerializer.Serialize(new { path });
     }
 
-    private void AddCapturedImage(string path)
+    // The screenshot belongs to the chat whose task took it, not whichever chat is on screen (an MCP call carries no RunChat of its own).
+    private void AddCapturedImage(string path, string? chat = null)
     {
+        if (chat is not null && chat != project?.Id && !live.ContainsKey(chat)) return; // that chat is gone; the tool result still has the path
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+        var prior = RunChat.Value;
+        if (chat is not null) RunChat.Value = chat;
+        try { AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)])); }
+        finally { RunChat.Value = prior; }
     }
 }

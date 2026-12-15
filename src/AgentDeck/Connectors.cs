@@ -93,6 +93,11 @@ internal static class Connectors
         Active = active;
     }
 
+    /// <summary>Every connector header value in use (and the key inside a "Bearer key" value), for scrubbing text a model or terminal reads.</summary>
+    public static IEnumerable<string> SecretValues() =>
+        Active.SelectMany(a => a.Headers).Select(h => Environment.GetEnvironmentVariable(h.Env)).OfType<string>()
+            .SelectMany(v => v.LastIndexOf(' ') is var space and > 0 ? new[] { v, v[(space + 1)..] } : [v]);
+
     /// <summary>True once qmd answers on 127.0.0.1:8181. Set by second brain setup.</summary>
     internal static bool BrainUp { get; set; }
 

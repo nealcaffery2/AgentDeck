@@ -9,11 +9,14 @@ public partial class MainWindow
 
     private async void ResumeObjective(object sender, RoutedEventArgs e)
     {
-        if (project is null || activeRun is not null) return;
+        // preparing: a message being set up in this chat has no run yet, and resuming then started a second one.
+        if (project is null || activeRun is not null || preparing) return;
         await RunObjectiveAsync(project, null);
     }
 
-    private async Task RunObjectiveAsync(Project owner, string? context)
+    /// <param name="stop">The submit path's Stop, so Stop during setup and during the run are the same button.</param>
+    /// <param name="said">What the chat shows as your message (a question-card answer, not the composer); null shows nothing.</param>
+    private async Task RunObjectiveAsync(Project owner, string? context, CancellationTokenSource? stop = null, string? said = null, Attachment[]? sent = null, bool answer = false)
     {
         string key = ObjectiveKey(owner.Id);
         try
@@ -43,14 +46,18 @@ public partial class MainWindow
             var current = context is null ? previous! : new ObjectiveRun(Guid.NewGuid().ToString("N"), context, [], []);
             if (context is not null && previous is not null)
                 store.Save($"objective-run:{previous.Id}", previous);
-            using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(12));
-            BeginRun(owner, entries, cancellation, true);
+            using var own = stop is null ? new CancellationTokenSource() : null;
+            var user = stop ?? own!;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(user.Token);
+            cancellation.CancelAfter(TimeSpan.FromMinutes(12));
+            BeginRun(owner, entries, user, true);
             ProjectsList.IsEnabled = false;
             try
             {
-                if (context is not null)
+                if (context is not null && said is not null)
+                    AddEntry(new Entry("You", said, sent ?? [], Answer: answer));
+                if (context is not null && !answer) // an answer leaves whatever you are writing in the composer alone
                 {
-                    AddEntry(new Entry("You", TextSafety.Clean(Prompt.Text.Trim()), draft.ToArray()));
                     Prompt.Clear();
                     selectedSkills = [];
                     RefreshSkillsLabel();
@@ -61,33 +68,35 @@ public partial class MainWindow
                 var eventCount = context is null ? current.Events.Length : 0;
                 if (context is null)
                     foreach (var item in current.Events.TakeLast(16))
-                        Log($"{item.Stage} Â· {item.Provider} Â· {item.Detail}");
+                        Log($"{item.Stage} · {item.Provider} · {item.Detail}");
 
                 void Save(ObjectiveRun state)
                 {
                     store.Save(key, state);
                     current = state;
-                    ExecutionStatus.Text = $"{state.Status} Â· {state.Calls}/{ObjectiveWorkflow.MaxCalls} calls";
+                    ExecutionStatus.Text = $"{state.Status} · {state.Calls}/{ObjectiveWorkflow.MaxCalls} calls";
                     foreach (var item in state.Events.Skip(eventCount))
-                        Log($"{item.Stage} Â· {item.Provider} Â· {item.Detail}" +
-                            (item.ElapsedMs is long elapsed ? $" Â· {elapsed:N0} ms" : ""));
+                        Log($"{item.Stage} · {item.Provider} · {item.Detail}" +
+                            (item.ElapsedMs is long elapsed ? $" · {elapsed:N0} ms" : ""));
                     eventCount = state.Events.Length;
                     ObjectiveTasks.Text = string.Join("\n", state.Steps.Select(s =>
-                        $"{s.Task.Id} Â· {s.Task.Status}{(s.Provider is Agent agent ? $" Â· {agent}" : "")}" +
-                        (s.Task.DependsOn.Length > 0 ? $" Â· after {string.Join(", ", s.Task.DependsOn)}" : "")));
+                        $"{s.Task.Id} · {s.Task.Status}{(s.Provider is Agent agent ? $" · {agent}" : "")}" +
+                        (s.Task.DependsOn.Length > 0 ? $" · after {string.Join(", ", s.Task.DependsOn)}" : "")));
                 }
 
+                // Text only: Orchestrate has no session, so with tools on Codex and Claude got every connector and your Chrome,
+                // and nothing was there to ask before they acted.
                 var engine = new ObjectiveWorkflow(providers, snapshot.Mode,
                     (agent, prompt, schema, ct) => Coordinator.ExecuteAsync(agent, agent == Agent.Ollama ? model : null,
-                        "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct),
+                        "Objective", prompt, [], schema, Workspace, _ => { }, RecordAssignment, ct, useTools: false),
                     Save, usage.ToArray(), Math.Clamp(snapshot.ObjectiveConcurrency, 1, 3),
                     priorEvents: context is null ? [] : previous?.Events);
                 try { await engine.RunAsync(current, cancellation.Token); }
                 catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
 
-                var status = $"{current.Status} Â· {current.ReportedTokens:N0} reported tokens";
+                var status = $"{current.Status} · {current.ReportedTokens:N0} reported tokens";
                 var details = string.Join("\n", current.Steps.Select(s =>
-                    $"{s.Task.Id} Â· {s.Task.Status} Â· {s.Provider}\n{s.Task.Result}"));
+                    $"{s.Task.Id} · {s.Task.Status} · {s.Provider}\n{s.Task.Result}"));
                 var summary = string.Join("\n\n", new[] { status, current.Answer, current.Feedback, details }
                     .Where(part => !string.IsNullOrWhiteSpace(part)));
                 AddEntry(new Entry("AgentDeck · Orchestrate", summary, []));

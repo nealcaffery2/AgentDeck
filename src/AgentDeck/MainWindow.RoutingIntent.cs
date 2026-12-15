@@ -6,9 +6,12 @@ namespace AgentDeck;
 public partial class MainWindow
 {
     private readonly HashSet<string> localOnlyChats = [];
+    // Chats already asked the Jev privacy question this session: one answer per chat, Allow or Deny.
+    private readonly HashSet<string> privacyAnswered = [];
 
-    /// <summary>This chat is limited to local models ("use only local models"), until /routing auto.</summary>
-    internal bool LocalOnly => project is { } p && localOnlyChats.Contains(p.Id);
+    /// <summary>This chat is limited to local models ("use only local models"), until /routing auto. Inside a run it means the
+    /// run's own chat: reading the visible one let a local-only run fall back to Codex after you switched chats.</summary>
+    internal bool LocalOnly => (RunChat.Value ?? project?.Id) is { } id && localOnlyChats.Contains(id);
 
     internal string[] RoutingChoices() => agentProfiles.Where(a => !a.Archived).Select(a => a.Name).Concat(ModelChoices()).Distinct().ToArray();
 

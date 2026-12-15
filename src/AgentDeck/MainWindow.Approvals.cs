@@ -8,19 +8,29 @@ namespace AgentDeck;
 /// <summary>How an agent's actions (terminal commands, downloads, page scripts) get approved, per agent, like Grok Bot's approval modes.</summary>
 internal static class Approvals
 {
-    public const string Ask = "ask", AutoReview = "auto_review", RunEverything = "run_everything", ReadOnly = "read_only";
+    public const string Ask = "ask", AutoReview = "auto_review", JevReview = "jev_review", RunEverything = "run_everything", ReadOnly = "read_only";
     public static readonly (string Key, string Label, string Hint)[] Modes =
     [
         (Ask, "Ask me in the chat", "Each command, download or page script waits for Allow or Deny in the chat."),
         (AutoReview, "Auto review", "A local model allows actions that clearly serve your request and asks you about the rest."),
+        (JevReview, "Jev review", "Jev (TypeSafe) allows actions it is sure are safe and on task and asks you about the rest. Sends the request and the action to TypeSafe."),
         (RunEverything, "Run everything", "Runs commands, downloads and page scripts without asking."),
         (ReadOnly, "Read only", "Never runs commands, downloads or page scripts. It can still open and read pages."),
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
 
-    /// <summary>What "Always allow" remembers: the exact command or file, but browser control as a whole (its detail is the chat goal, which changes every message).</summary>
+    /// <summary>What "Always allow" remembers: the exact command or file. Page scripts and saved-login fills are remembered per site: their card's
+    /// first line is "Page: host", so allowing one site never allows another. Without that line the browser card covers the whole chat.</summary>
     public static string AlwaysKey(string title, string detail) =>
-        title is "Control pages in AgentDeck's browser?" or "Sign in with a saved login?" ? title : title + "\n" + detail;
+        title is not ("Control pages in AgentDeck's browser?" or "Sign in with a saved login?") ? title + "\n" + detail
+        : detail.StartsWith(PagePrefix, StringComparison.Ordinal) ? title + "\n" + detail.Split('\n')[0] : title;
+
+    public const string PagePrefix = "Page: ";
+
+    /// <summary>Whether the card may be skipped. The agent's own mode decides; the chat's run mode only lets "Full" skip it for agents that
+    /// are not set to ask. Swarm, Build and the rest never skip it. canSkip false (the first screen-control action) always asks.</summary>
+    public static bool Skips(string mode, string? permission, bool canSkip) =>
+        canSkip && (mode == RunEverything || permission == "Full" && mode != Ask);
 
     /// <summary>Reads the reviewer's JSON reply; anything unclear is not an approval.</summary>
     public static (bool Allow, string Reason) Verdict(string reply)
@@ -44,13 +54,13 @@ internal static class Approvals
 
 public partial class MainWindow
 {
-    /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk)
+    /// <summary>The one gate for agent actions. canSkip false means the card shows even in Full mode (Approvals.Skips).</summary>
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool canSkip)
     {
         var session = WorkspaceSession.Current.Value;
         var mode = Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId));
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
-        if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");
+        if (Approvals.Skips(mode, session?.Permission, canSkip)) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
         if (session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
         string? note = null;
@@ -59,6 +69,15 @@ public partial class MainWindow
             var (allow, reason) = await AutoReviewAsync(session?.Goal ?? "", title, detail, session?.Stop ?? default);
             if (allow) { Log($"Auto review allowed {title}: {reason}"); return (true, ""); }
             note = "Auto review didn't allow this: " + reason;
+        }
+        else if (mode == Approvals.JevReview)
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(session?.Stop ?? default);
+            limit.CancelAfter(TimeSpan.FromSeconds(8));
+            var secrets = Vault.Secrets(store);
+            var (allow, verdict) = await Jev.ReviewActionAsync(Vault.Scrub(session?.Goal ?? "", secrets), title, Vault.Scrub(detail, secrets), limit.Token);
+            if (allow) { Log($"Jev review allowed {title}: {verdict}"); return (true, ""); }
+            note = verdict;
         }
         return await AskInChatAsync(title, detail, note, key) ? (true, "") : (false, "Error: the user declined. Do not retry the same action.");
     }
@@ -102,19 +121,37 @@ public partial class MainWindow
             Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 16), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
         };
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
+        // Announced to screen readers without moving focus: a card arriving mid-typing must not take the next Enter as Allow.
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(card, System.Windows.Automation.AutomationLiveSetting.Assertive);
+        Action? unhookKeys = null;
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
+            unhookKeys?.Invoke();
             if (chat.Pending == card) chat.Pending = null;
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13 });
             card.BorderBrush = (Brush)FindResource("Line");
             System.Windows.Automation.AutomationProperties.SetName(card, $"{word}: {title}");
         }
-        var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
+        var allow = new Button { Content = "Allow", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Padding = new Thickness(18, 6, 18, 6), Margin = new Thickness(0, 0, 8, 0) };
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
         allow.Click += (_, _) => Answer(true, "Allowed");
         deny.Click += (_, _) => Answer(false, "Denied");
+        // Alt+A / Alt+D answer from the keyboard. Not access keys: WPF fires those on a bare "a" when focus is on a read-only message,
+        // so typing a word could approve a command. Only Alt with the key counts, and only for a card that is on screen.
+        System.Windows.Input.KeyEventHandler? keys = null;
+        keys = (_, e) =>
+        {
+            if (e.Handled || !card.IsVisible || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Alt) return;
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (key is System.Windows.Input.Key.A or System.Windows.Input.Key.D) { e.Handled = true; Answer(key == System.Windows.Input.Key.A, key == System.Windows.Input.Key.A ? "Allowed" : "Denied"); }
+        };
+        PreviewKeyDown += keys;
+        unhookKeys = () => PreviewKeyDown -= keys;
+        allow.ToolTip = "Alt+A"; deny.ToolTip = "Alt+D";
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(allow, "Alt+A");
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(deny, "Alt+D");
         buttons.Children.Add(allow);
         if (alwaysKey is not null)
         {
@@ -146,7 +183,8 @@ public partial class MainWindow
             WelcomePanel.Visibility = Visibility.Collapsed;
             Motion.Enter(card);
             ConversationScroll.ScrollToEnd();
-            allow.Focus();
+            (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(card) ?? System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(card))
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         }
         return done.Task;
     }

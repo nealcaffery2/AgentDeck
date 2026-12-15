@@ -113,10 +113,59 @@ internal static class Media
             DockPanel.SetDock(toolbar, Dock.Top);
             panel.Children.Add(toolbar);
             toolbar.Children.Add(new TextBlock { Text = $"{attachment.Name}  ·  {attachment.Detail}", Margin = new Thickness(0, 8, 8, 0), MaxWidth = 270, TextTrimming = TextTrimming.CharacterEllipsis });
-            using var input = File.OpenRead(attachment.Path);
-            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-            var frames = decoder.Frames;
-            var image = new Image { Source = frames[0], Stretch = Stretch.Uniform, Width = Math.Min(attachment.Width, 520) };
+            var shown = attachment.Width > 0 ? Math.Min(attachment.Width, 520) : 520;
+            var image = new Image { Stretch = Stretch.Uniform, Width = shown };
+            var animated = Path.GetExtension(attachment.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+            var decoded = 0; // pixel width decoded so far; 0 while loading, int.MaxValue once full size
+            var closed = false;
+            window.Closed += (_, _) => closed = true;
+            // The Image has no height until a picture arrives, so a failure needs its own visible line, not a tooltip.
+            var unavailable = new TextBlock { Text = "Preview unavailable", Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
+            DockPanel.SetDock(unavailable, Dock.Top);
+            panel.Children.Add(unavailable);
+            if (!File.Exists(attachment.Path)) throw new FileNotFoundException($"{attachment.Name} is no longer on this PC.", attachment.Path);
+            // Called after a decode and after each zoom: a zoom made while the first decode was still running is honored once it lands.
+            void FullIfZoomed()
+            {
+                if (decoded <= 0 || decoded == int.MaxValue || image.Width <= decoded / 2.0) return;
+                decoded = int.MaxValue; // one full decode, not one per click
+                _ = Task.Run(() => Decode(attachment.Path, 0)).ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion && !closed) image.Source = t.Result; else _ = t.Exception; }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+            // async void: every exception is caught here, since one escaping would end the app.
+            async void Load(int width)
+            {
+                try
+                {
+                    if (animated)
+                    {
+                        // A GIF needs every frame for playback, so it is decoded whole, on a worker like photos: a large one froze the window.
+                        var (frames, delays) = await Task.Run(() => DecodeGif(attachment.Path));
+                        if (closed) return;
+                        image.Source = frames[0];
+                        decoded = int.MaxValue;
+                        if (frames.Length < 2) return;
+                        var position = 0;
+                        var timer = new DispatcherTimer { Interval = delays[0] };
+                        timer.Tick += (_, _) => { position = (position + 1) % frames.Length; image.Source = frames[position]; timer.Interval = delays[position]; };
+                        timer.Start();
+                        window.Closed += (_, _) => timer.Stop();
+                        return;
+                    }
+                    var picture = await Task.Run(() => Decode(attachment.Path, width));
+                    if (closed) return;
+                    image.Source = picture;
+                    decoded = width == 0 ? int.MaxValue : width;
+                    FullIfZoomed();
+                }
+                catch (Exception ex)
+                {
+                    App.LogError(ex);
+                    if (image.Source is null) unavailable.Visibility = Visibility.Visible;
+                }
+            }
+            // A full-size photo decoded on the UI thread froze the window. Decode about 2x the shown width on a worker, and decode
+            // full size only when zoom asks for more pixels than that.
+            Load(animated || attachment.Width > 0 && attachment.Width <= shown * 2 ? 0 : (int)shown * 2);
             var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = image, PanningMode = PanningMode.Both };
             Point? drag = null;
@@ -138,19 +187,12 @@ internal static class Media
             foreach (var (label, factor) in new[] { ("−", 0.8), ("+", 1.25) })
             {
                 var button = new Button { Content = label, Padding = new Thickness(7, 2, 7, 2) };
-                button.Click += (_, _) => image.Width = Math.Clamp(image.Width * factor, 40, 16000);
+                button.Click += (_, _) =>
+                {
+                    image.Width = Math.Clamp(image.Width * factor, 40, 16000);
+                    FullIfZoomed();
+                };
                 toolbar.Children.Add(button);
-            }
-            if (decoder is GifBitmapDecoder && frames.Count > 1)
-            {
-                var position = 0;
-                var timer = new DispatcherTimer();
-                TimeSpan Delay(BitmapFrame frame) => TimeSpan.FromMilliseconds(
-                    frame.Metadata is BitmapMetadata meta && meta.GetQuery("/grctlext/Delay") is ushort delay ? Math.Max(20, delay * 10) : 100);
-                timer.Interval = Delay(frames[0]);
-                timer.Tick += (_, _) => { position = (position + 1) % frames.Count; image.Source = frames[position]; timer.Interval = Delay(frames[position]); };
-                timer.Start();
-                window.Closed += (_, _) => timer.Stop();
             }
             panel.Children.Add(scroller);
             Grid.SetColumn(panel, index);
@@ -158,6 +200,38 @@ internal static class Media
         }
         window.Content = grid;
         window.Show();
+    }
+
+    // Frames are frozen and their delays read here, on the worker, so the UI thread only swaps finished pictures.
+    private static (BitmapSource[] Frames, TimeSpan[] Delays) DecodeGif(string path)
+    {
+        using var input = File.OpenRead(path);
+        var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        var frames = new BitmapSource[decoder.Frames.Count];
+        var delays = new TimeSpan[frames.Length];
+        for (var i = 0; i < frames.Length; i++)
+        {
+            var frame = decoder.Frames[i];
+            delays[i] = TimeSpan.FromMilliseconds(frame.Metadata is BitmapMetadata meta && meta.GetQuery("/grctlext/Delay") is ushort delay ? Math.Max(20, delay * 10) : 100);
+            frame.Freeze();
+            frames[i] = frame;
+        }
+        if (frames.Length == 0) throw new FileFormatException("The GIF has no frames.");
+        return (frames, delays);
+    }
+
+    // OnLoad reads the file once and closes it, so a screenshot or generated image is never left locked; frozen to cross threads.
+    private static BitmapSource Decode(string path, int width)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        if (width > 0) image.DecodePixelWidth = width;
+        image.StreamSource = new MemoryStream(bytes);
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     public static void PreviewVideo(Window owner, Attachment attachment)

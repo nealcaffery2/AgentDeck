@@ -6,17 +6,25 @@ internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null)
 {
-    public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => CodeRun || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
-    public string Primary => Download ? "download" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
+    public string Primary => Download ? "download" : Desktop ? "desktop" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
     {
         var text = prompt.Trim();
         if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
-        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
-        var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+        // A document to hand over (PDF, Word, Excel, CSV): document_create makes it. "create a Word document file" is not a code edit.
+        var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
+            || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
+        if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
+        // "a PDF report with a photo" names a picture inside the document, not a picture to generate: a document needs the verb on the image itself.
+        var generate = !edit && (!document || Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce) (me )?(an? |some |the |new )*(image|picture|pic|photo|illustration|logo|icon|drawing|painting|artwork)s?\b")) && (Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce)\b.{0,70}\b(image|picture|pic|photo|illustration|logo|thumbnail|artwork|poster|wallpaper|icon|banner|meme|avatar|portrait|sticker|cover art|drawing|painting)s?\b")
+            || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
+        var browser = Has(@"\b(scrape|browse|look up|search the web|search online|google|visit|open the site|research|verify online|check online|surf the web)\b") || Has(@"https?://")
+            || Has(@"\b(go to|open|visit|search|check|find .{0,40} on|look .{0,20} on|shop on|buy .{0,40} on|order .{0,40} (on|from))\b\W{0,3}(?:on |at )?(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|facebook marketplace|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
+            || Has(@"\bgo to [a-z0-9-]+\.(com|net|org|io|ai|co|dev|gov|edu)\b")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
@@ -32,18 +40,18 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
-        var desktop = Has(@"\b(remote into|control my (computer|desktop)|use my (computer|desktop)|click.{0,35}desktop|open.{0,35}desktop app)\b");
+        var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc|screen|mouse)|take over my (screen|computer|desktop|pc|mouse)|click.{0,35}desktop|open.{0,35}desktop app|click around (in|on) )\b");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
             : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(prompt).Item1;
-        if (browser || files || terminal || routines || generate || connector || download) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        if (browser || files || terminal || routines || generate || connector || download || document || desktop) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         // The wider agent toolkit (what ChatGPT, Claude, Grok, Gemini, Venice and Manus offer), mapped onto what AgentDeck can run.
         var research = !routines && Has(@"\b(deep research|research report|in-depth (report|analysis|research)|comprehensive (report|overview|analysis)|literature review|market research|due diligence|compare .{0,40}sources|find everything)\b");
         var codeRun = !routines && (Has(@"\b(analy[sz]e|chart|graph|plot|visuali[sz]e|pivot|regression|statistics|summari[sz]e)\b.{0,60}\b(data|dataset|csv|spreadsheet|excel|xlsx|table|numbers|sales|metrics)\b")
-            || Has(@"\b(create|make|build|generate|export|convert)\b.{0,60}\b(spreadsheet|excel|xlsx|csv|word doc(ument)?|docx|powerpoint|pptx|slide deck|slides|pdf)\b"));
+            || Has(@"\b(create|make|build|generate|export|convert)\b.{0,60}\b(powerpoint|pptx|slide deck|slides)\b"));
         var reasoning = Has(@"\b(prove|proof|derive|derivation|solve (this|the|for)|integral|equation|step.by.step|optimi[sz]e|big.o|complexity|puzzle|logic problem)\b");
         var speech = !routines && (Has(@"\b(read (this|it|that) (aloud|out loud)|text.to.speech|tts|voice ?over|narrat(e|ion)|say (this|it) out loud|audio version)\b")
             || Has(@"\b(make|create|generate|record|produce)\b.{0,40}\b(audio|voice|mp3|wav|spoken)\b.{0,30}\b(file|clip|recording|message|saying|that says|of)\b"));
@@ -57,6 +65,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
         if (codeRun) terminal = true;
+        // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
+        if (document && !routines) codeRun = true;
         if (research || reasoning) tier = Tier.Heavy;
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).
@@ -74,9 +84,9 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             personalMail ? (Has(@"\boutlook\b") ? "Outlook" : "Gmail") : null, lead);
     }
     public string Describe() => string.Join(", ", new[] { Download ? "file download" : null, Browser ? "live browser" : null, Vision ? "vision" : null, Files ? "project files" : null, Terminal ? "terminal" : null, ImageGeneration ? "image generation" : null, Routines ? "routines" : null, Connector ? "connected apps" : null, Communications ? "agent email and phone" : null, Pdf ? "long PDF" : null, Explicit ? "uncensored model" : null,
-        Research ? "deep research" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
+        Research ? "deep research" : null, Desktop ? "screen control" : null, CodeRun ? "code run for data or documents" : null, Speech ? "voice audio" : null }.OfType<string>()) is { Length: > 0 } tools ? tools : "text";
 }
-internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false);
+internal sealed record WorkspaceAccess(bool Browser = false, bool Files = false, bool Terminal = false, bool ImageGeneration = false, bool Routines = false, bool PersonalBrowser = false, bool RemoteComputer = false, bool Connectors = false, bool Desktop = false);
 internal sealed record CapabilityRoute(Agent Agent, LocalModel? Model, string Reason)
 {
     public (Agent Agent, LocalModel? Model) Choice => (Agent, Model);
@@ -90,10 +100,11 @@ internal static class CapabilityRouter
         CheckAccess(needs, access);
         return SelectEligible(settings, roster, needs, history, now);
     }
+    internal const string DesktopOff = "Screen control is off. Turn on Settings > Screen control to let agents see and click your screen, then ask again. Each action asks you first, and Ctrl+Alt+Backspace stops it.";
     internal static void CheckAccess(TaskNeeds needs, WorkspaceAccess access)
     {
         if (needs.NoExecutor is { } kind) throw new InvalidOperationException($"No {kind} tool is connected yet. Open the Store (bag icon, top bar) and connect a {kind} app such as Runway or fal.ai, then ask again. Images, voice audio, research, data analysis and documents work now.");
-        if (needs.Desktop) throw new InvalidOperationException("Native desktop control is not available in this build. Device sharing supports model inference and separately approved browser actions.");
+        if (needs.Desktop && !access.Desktop) throw new InvalidOperationException(DesktopOff);
         if (needs.Browser && !access.Browser) throw new InvalidOperationException("Enable browser tools in Settings to perform this live research task.");
         if (needs.Target == ToolTarget.PersonalBrowser && !access.PersonalBrowser) throw new InvalidOperationException("Enable access to your browser in Settings. Your browser will ask before connecting.");
         if (needs.Target == ToolTarget.RemoteComputer && !access.RemoteComputer) throw new InvalidOperationException("Pair a remote device and obtain its browser/computer-control permission in Settings.");
@@ -162,9 +173,15 @@ internal static class CapabilityRouter
         var qualified = needs.Tier == Tier.Heavy ? local.Where(m => m.Parameters >= 20 || m.Parameters == 0).ToArray() : local;
         // Tool work needs a model that actually calls tools: below about 7B they tend to describe the action instead, so prefer larger ones.
         // Multi-step browsing (search, pick the link, click, verify) is still unreliable below about 9B.
-        var minimum = needs.Browser ? 8.5 : 7;
+        var minimum = needs.Browser || needs.Desktop ? 8.5 : 7;
         var capable = needs.Tools || needs.Browser ? qualified.Where(m => m.Parameters == 0 || m.Parameters >= minimum).DefaultIfEmpty().Where(m => m is not null).Cast<LocalModel>().ToArray() : qualified;
         if (capable.Length == 0) capable = qualified;
+        // Claude only and GPT only are the user's hard choice of provider: they win over the uncensored and long-PDF routes below.
+        var only = settings.Mode is "GPT only" or "Claude only";
+        if (only && needs.Explicit)
+            throw new InvalidOperationException($"{settings.Mode} mode never sends work to an uncensored local model, and {(settings.Mode == "GPT only" ? "Codex" : "Claude")} refuses explicit requests. Switch the routing mode to Smart to use one.");
+        if (needs.Pdf && settings.Mode == "Claude only")
+            throw new InvalidOperationException("Claude only mode cannot open long PDFs: Claude has no file tools for the extracted text here. Switch the routing mode to GPT only or Smart, or attach a shorter PDF.");
         if (needs.Explicit)
             return able.OrderByDescending(ModelCatalog.Score).FirstOrDefault() is { } open ? new(Agent.Ollama, open, needs.Describe() + "; uncensored model for an explicit request")
                 : throw new InvalidOperationException("No uncensored model can take this. Install one in Ollama, for example: ollama pull huihui_ai/qwen3-abliterated:8b (it also handles browser tools).");
@@ -174,9 +191,11 @@ internal static class CapabilityRouter
         // Hard tasks take the smartest eligible model; everything else the cheapest that works.
         // Browsing is many dependent steps (search, pick the link, open, check), where a small model loops, and small vision models misread
         // screenshots: both take the strongest able model too.
-        var candidate = needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
+        // Screen control works best when the model can see the screenshot; text-only models still get desktop_elements.
+        var candidate = needs.Desktop ? capable.OrderByDescending(m => m.Vision).ThenByDescending(ModelCatalog.Score).FirstOrDefault()
+            : needs.Tier == Tier.Heavy || needs.Browser || needs.Vision ? capable.OrderByDescending(ModelCatalog.Score).FirstOrDefault() : capable.OrderBy(m => (m.Bytes > 0 ? m.Bytes / 1073741824d : 10) + m.LatencyMs / 500d - (m.Loaded ? 2 : 0) + (m.Source == "local" ? 0 : 0.5)
             + (1 - stats.Score(m.Id, needs.Primary, now)) * 12).FirstOrDefault(); // what has actually worked here outweighs a few GB of size
-        var strict = settings.Mode is "GPT only" or "Claude only" or "Manual assignment";
+        var strict = only || settings.Mode == "Manual assignment";
         if (settings.Mode == "Manual assignment" && settings.ManualAgent == Agent.Ollama)
         {
             var pinned = able.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel);

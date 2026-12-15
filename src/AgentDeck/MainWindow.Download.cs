@@ -26,7 +26,7 @@ public partial class MainWindow
 
     // Starts a download in the visible browser tab (by URL or by clicking a link) and reports the saved file only after
     // WebView2 says it completed, with its size and SHA-256 so the caller can verify the artifact.
-    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null)
+    internal async Task<string> BrowserDownloadAsync(string? url, string? click, Func<string, Task<bool>> approve, TimeSpan timeout, string? folder = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(url) == string.IsNullOrWhiteSpace(click)) return "Error: give either url or click (a CSS selector or the link's visible text).";
         Uri? address = null;
@@ -66,27 +66,34 @@ public partial class MainWindow
             else
             {
                 Log("Agent clicked to download: " + click);
-                var clicked = await core.ExecuteScriptAsync("(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
+                var clicked = await PageScriptAsync(core, "(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
                     "if(!el){const t=q.trim().toLowerCase();el=[...document.querySelectorAll('a,button,[role=button],input[type=submit]')].find(x=>(x.innerText||x.value||x.getAttribute('aria-label')||'').trim().toLowerCase().includes(t))}" +
                     "if(!el)return 'none';el.click();return 'clicked'})(" + JsonSerializer.Serialize(click) + ")");
                 if (clicked.Contains("none")) return $"Error: no element matching \"{click}\" on {core.Source}. Use browser_read to find the link.";
             }
-            if (await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(30))) != started.Task)
+            if (await Task.WhenAny(started.Task, Task.Delay(TimeSpan.FromSeconds(30), ct)) != started.Task)
+            {
+                ct.ThrowIfCancellationRequested();
                 return $"Error: no download started within 30 seconds. The page is {core.DocumentTitle} at {core.Source}; it may need another click or a sign-in.";
+            }
             var download = await started.Task;
             if (download is null) return "Error: the user declined this download.";
             var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             void Changed(object? s, object e) { if (download.State != CoreWebView2DownloadState.InProgress) finished.TrySetResult(); }
             download.StateChanged += Changed;
             Changed(null, EventArgs.Empty);
-            if (await Task.WhenAny(finished.Task, Task.Delay(timeout)) != finished.Task)
+            // Stop cancels the transfer too, not only the wait: a stopped task should not keep filling the disk.
+            if (await Task.WhenAny(finished.Task, Task.Delay(timeout, ct).ContinueWith(_ => { }, TaskScheduler.Default)) != finished.Task)
             {
                 download.Cancel();
+                ct.ThrowIfCancellationRequested();
                 return $"Error: the download did not finish within {timeout.TotalSeconds:0} seconds and was cancelled.";
             }
             if (download.State != CoreWebView2DownloadState.Completed)
                 return $"Error: the download failed ({download.InterruptReason}).";
             var path = download.ResultFilePath;
+            // WebView2 normally marks downloads itself; this covers a runtime or policy that does not, so SmartScreen still checks the file.
+            NativeTools.MarkFromInternet(path, Uri.TryCreate(download.Uri, UriKind.Absolute, out var from) ? from : null);
             string hash;
             await using (var file = File.OpenRead(path)) hash = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
             var bytes = new FileInfo(path).Length;

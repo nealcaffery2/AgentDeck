@@ -31,6 +31,9 @@ public partial class MainWindow
     [GeneratedRegex(@"(?<![A-Za-z0-9])(I?Q\d(?:_[A-Z0-9]+)*|BF16|F16)(?=[.-])", RegexOptions.IgnoreCase)]
     private static partial Regex QuantTag();
 
+    /// <summary>Runs the GPU probe (nvidia-smi can take up to 3 s) once off the UI thread at startup, so model pages and routing read a cached answer.</summary>
+    internal static Task PrimeHardwareAsync() => Task.Run(() => { var found = DetectHardware(); Interlocked.CompareExchange(ref hardware, found, null); });
+
     internal static Hardware DetectHardware()
     {
         var memory = ComputeHost.Memory();
@@ -154,8 +157,8 @@ public partial class MainWindow
         SettingsTitle.Text = "Find a model";
         var body = SettingsBody;
         body.Children.Clear();
-        hardware ??= DetectHardware();
-        var pc = hardware;
+        // The GPU probe stays cached, but free RAM moves with every app the user opens: read it now for the text and the fit verdicts.
+        var pc = (hardware ??= DetectHardware()) with { AvailableRam = ComputeHost.Memory().Available };
         body.Children.Add(new TextBlock { Text = $"This PC: {pc.Gpu}{(pc.VramGb > 0 ? $" · {pc.VramGb:0} GB VRAM" : "")} · {pc.RamGb:0} GB RAM", Foreground = (Brush)FindResource("Muted"),
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 0, 12) });
         body.Children.Add(new TextBlock { Text = $"Available RAM: {pc.AvailableRam:0.0} GiB. Fit is a memory estimate with a 1.5 GiB runtime allowance, not a speed or quality benchmark. Longer contexts need more memory. Gated/private HF models require access on your Hugging Face account and Ollama's SSH key setup.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted"), FontSize = 12, Margin = new Thickness(4, 0, 0, 12) });

@@ -12,21 +12,38 @@ internal static class ImageGeneration
     public static async Task<string> GenerateAsync(ImageProvider provider, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null, string? model = null)
     {
         if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
-        if (provider.On && ComputeDevices.Endpoint(provider.Url) is { IsLoopback: true, Port: 8188 } comfy)
-            return await ComfyAsync(comfy, model is { Length: > 0 } and not "auto" ? model : provider.Model, prompt.Trim(), folder, ct, handler);
+        if (provider.On && ComputeDevices.Endpoint(provider.Url) is { } endpoint && (endpoint is { IsLoopback: true, Port: 8188 } || await IsComfyAsync(endpoint, handler, ct)))
+            return await ComfyAsync(endpoint, model is { Length: > 0 } and not "auto" ? model : provider.Model, prompt.Trim(), folder, ct, handler);
         if (!provider.On || provider.Model.Length == 0) throw new InvalidOperationException("Configure and enable an image provider in Settings first.");
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }, handler is null) { BaseAddress = ComputeDevices.Endpoint(provider.Url), Timeout = TimeSpan.FromMinutes(4) };
         if (provider.ProtectedKey.Length > 0) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Connectors.Unprotect(provider.ProtectedKey));
-        using var request = new HttpRequestMessage(HttpMethod.Post, "images/generations") { Content = JsonContent.Create(new { model = provider.Model, prompt, n = 1, response_format = "b64_json" }) };
-        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"Image provider returned {(int)response.StatusCode}. Check the endpoint, model and account.");
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream(); var bytes = new byte[16384]; int count;
-        while ((count = await stream.ReadAsync(bytes, ct)) > 0)
+        // gpt-image models always return base64 and reject response_format; DALL-E and most compatible servers need it to send base64.
+        object body = provider.Model.StartsWith("gpt-image", StringComparison.OrdinalIgnoreCase)
+            ? new { model = provider.Model, prompt, n = 1 } : new { model = provider.Model, prompt, n = 1, response_format = "b64_json" };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "images/generations") { Content = JsonContent.Create(body) };
+        HttpResponseMessage sent;
+        try { sent = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (HttpRequestException ex) { throw new InvalidOperationException($"Could not reach the image provider at {client.BaseAddress}: {TextSafety.Clean(ex.Message)}"); }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException("The image provider did not answer in 4 minutes. Try again, or pick a faster model."); }
+        using var response = sent;
+        if (!response.IsSuccessStatusCode)
         {
-            if (buffer.Length + count > 28 * 1024 * 1024) throw new InvalidOperationException("Generated image exceeds the 20 MB limit.");
-            buffer.Write(bytes, 0, count);
+            var detail = TextSafety.Clean((await ReadPrefixAsync(response.Content, 4096, ct)).Trim());
+            throw new InvalidOperationException($"Image provider returned {(int)response.StatusCode}. Check the endpoint, model and account." + (detail.Length > 0 ? " It said: " + (detail.Length > 300 ? detail[..300] : detail) : ""));
         }
+        using var buffer = new MemoryStream();
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var bytes = new byte[16384]; int count;
+            while ((count = await stream.ReadAsync(bytes, ct)) > 0)
+            {
+                if (buffer.Length + count > 28 * 1024 * 1024) throw new InvalidOperationException("Generated image exceeds the 20 MB limit.");
+                buffer.Write(bytes, 0, count);
+            }
+        }
+        catch (HttpRequestException ex) { throw new InvalidOperationException("The image provider dropped the connection while sending the image: " + TextSafety.Clean(ex.Message)); }
+        catch (TaskCanceledException) when (!ct.IsCancellationRequested) { throw new InvalidOperationException("The image provider did not finish sending the image in 4 minutes. Try again."); }
         using var json = JsonDocument.Parse(buffer.ToArray());
         var encoded = json.RootElement.Get("data").Items().FirstOrDefault().Str("b64_json") ?? throw new InvalidOperationException("The image provider must return base64 image data.");
         var png = Convert.FromBase64String(encoded);
@@ -35,17 +52,93 @@ internal static class ImageGeneration
         await File.WriteAllBytesAsync(path, png, ct); return path;
     }
 
+    // Error and probe bodies are only shown or sniffed, so read a capped prefix: a huge or endless body cannot fill memory.
+    private static async Task<string> ReadPrefixAsync(HttpContent content, int max, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = new byte[max]; var total = 0; int read;
+        while (total < max && (read = await stream.ReadAsync(buffer.AsMemory(total, max - total), ct)) > 0) total += read;
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, (bool Comfy, DateTime At)> ComfySeen = new();
+
+    /// <summary>ComfyUI on any port: GET /system_stats answers with its "system" and "devices". A hit is remembered for 10 minutes per
+    /// address, a miss for 20 seconds so starting ComfyUI and asking again is picked up.</summary>
+    internal static async Task<bool> IsComfyAsync(Uri server, HttpMessageHandler? handler, CancellationToken ct)
+    {
+        if (handler is null && ComfySeen.TryGetValue(server, out var seen) && DateTime.UtcNow - seen.At < (seen.Comfy ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(20))) return seen.Comfy;
+        var comfy = false;
+        try
+        {
+            using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(3) };
+            using var response = await client.GetAsync("system_stats", HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.IsSuccessStatusCode)
+            {
+                // A real /system_stats answer is a few KB; anything cut off at 64 KB fails to parse and reads as "not ComfyUI".
+                using var stats = JsonDocument.Parse(await ReadPrefixAsync(response.Content, 64 * 1024, ct));
+                comfy = stats.RootElement.Get("system").ValueKind == JsonValueKind.Object && stats.RootElement.Get("devices").ValueKind == JsonValueKind.Array;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException || ex is TaskCanceledException && !ct.IsCancellationRequested) { }
+        if (handler is null) ComfySeen[server] = (comfy, DateTime.UtcNow);
+        return comfy;
+    }
+
+    // ComfyUI keeps a model in graphics memory after a job. Freeing it after every image made each image in a batch reload it from disk,
+    // so the free waits for a short idle gap per server and never fires while a render there is running. 15 seconds covers back-to-back
+    // images in a batch; a longer gap reloads the model once, which is the price of handing VRAM back quickly to a local chat model.
+    private static readonly TimeSpan IdleFree = TimeSpan.FromSeconds(15);
+    private sealed class ComfyIdle { public int Active; public CancellationTokenSource? Pending; }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, ComfyIdle> Idle = new();
+
+    private static void RenderStarted(Uri server)
+    {
+        var state = Idle.GetOrAdd(server, _ => new ComfyIdle());
+        lock (state) { state.Active++; state.Pending?.Cancel(); state.Pending = null; }
+    }
+
+    private static void RenderEnded(Uri server)
+    {
+        var state = Idle.GetOrAdd(server, _ => new ComfyIdle());
+        var next = new CancellationTokenSource();
+        lock (state)
+        {
+            if (--state.Active > 0) return;
+            state.Active = 0; state.Pending?.Cancel(); state.Pending = next;
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(IdleFree, next.Token);
+                lock (state) { if (state.Active > 0 || state.Pending != next) return; state.Pending = null; }
+                using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
+                (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true })).Dispose();
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException) { }
+        });
+    }
+
     /// <summary>ComfyUI on this PC (its default port 8188), so images are free and local. The model picks the graph:
     /// FLUX 3 Klein by default (fast, photoreal), Ideogram 4.6 for words in the image, FLUX.1 schnell, or any SDXL checkpoint file.
     /// Local chat models leave the GPU first and ComfyUI frees it after, since a 12 GB card holds one of them at a time.</summary>
     internal static async Task<string> ComfyAsync(Uri server, string model, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
     {
+        if (handler is not null) return await ComfyRenderAsync(server, model, prompt, folder, ct, handler);
+        RenderStarted(server); // holds off any pending /free while this job runs
+        try { return await ComfyRenderAsync(server, model, prompt, folder, ct, null); }
+        finally { RenderEnded(server); }
+    }
+
+    private static async Task<string> ComfyRenderAsync(Uri server, string model, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler)
+    {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
-        if (handler is null) await OllamaClient.ReleaseGpuAsync();
+        if (handler is null) await OllamaClient.ReleaseGpuAsync(); // cheap when no chat model is loaded: one local "what is loaded" call
         var graph = JsonSerializer.SerializeToNode(ComfyGraph(model, prompt, Random.Shared.NextInt64(1, 1L << 48)));
         HttpResponseMessage queued;
         try { queued = await client.PostAsJsonAsync("prompt", new { prompt = graph }, ct); }
-        catch (HttpRequestException) { throw new InvalidOperationException("ComfyUI is not running on port 8188. Start it (run_nvidia_gpu.bat in the ComfyUI folder) and ask again."); }
+        catch (HttpRequestException) { throw new InvalidOperationException($"ComfyUI is not answering at {server}. Start it (run_nvidia_gpu.bat in the ComfyUI folder) and ask again."); }
         using (queued)
         {
             var body = await queued.Content.ReadAsStringAsync(ct);
@@ -60,7 +153,6 @@ internal static class ImageGeneration
                 var image = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault();
                 if (image.Str("filename") is not { } name) continue;
                 var png = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(image.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(image.Str("type") ?? "output")}", ct);
-                try { (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true }, ct)).Dispose(); } catch (HttpRequestException) { }
                 Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
                 await File.WriteAllBytesAsync(path, png, ct); return path;
             }

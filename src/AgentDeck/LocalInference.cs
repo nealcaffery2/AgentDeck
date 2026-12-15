@@ -79,6 +79,7 @@ internal static class LocalInference
             start.ArgumentList.Add(arg);
 
         using var server = Process.Start(start) ?? throw new InvalidOperationException("Could not start llama.cpp.");
+        ProcessJob.Add(server); // a crash mid-answer must not leave the model holding the GPU
         try
         {
             using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
