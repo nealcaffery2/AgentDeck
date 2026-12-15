@@ -53,6 +53,9 @@ public partial class MainWindow
         return button;
     }
 
+    // The real clipboard retries without freezing the window; a swapped seam (tests) runs as is, so no path touches the shared clipboard.
+    private static Task<bool> CopyTextAsync(string text) => CopyText == (Func<string, bool>)TryCopy ? TryCopyAsync(text) : Task.FromResult(CopyText(text));
+
     // Double-click copies the whole thing (a message, an author or agent name) instead of one word, and selects it where text can be selected.
     // Dragging still selects part of a message.
     internal static Func<string, bool> CopyText = TryCopy; // tests swap this so they never touch the shared clipboard
@@ -77,7 +80,7 @@ public partial class MainWindow
         Button? copy = null;
         copy = ActionButton(CopyIcon, "Copy", async () =>
         {
-            if (await TryCopyAsync(TextSafety.Answer(entry.Text))) Copied(copy!);
+            if (await CopyTextAsync(TextSafety.Answer(entry.Text))) Copied(copy!);
             else ComposerStatus.Text = "Copy failed. Try again.";
         });
         bar.Children.Add(copy);
@@ -134,7 +137,12 @@ public partial class MainWindow
 
     internal static string[] HandedFiles(string text) => NamedPaths(text).Where(File.Exists).Take(8).ToArray();
 
-    private static readonly HashSet<string> RunnableTypes = new(StringComparer.OrdinalIgnoreCase) { ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".lnk", ".com", ".vbe", ".jse", ".wsf", ".hta", ".psm1" };
+    private static readonly HashSet<string> RunnableTypes = new(StringComparer.OrdinalIgnoreCase) {
+        ".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".lnk", ".com", ".vbe", ".jse", ".wsf", ".hta", ".psm1",
+        // Also run, install or change settings when opened through the shell.
+        ".jar", ".pif", ".cpl", ".reg", ".application", ".appref-ms", ".msix", ".msixbundle", ".appx", ".appxbundle", ".msp", ".wsh",
+        ".ps1xml", ".gadget", ".inf", ".scf", ".url", ".library-ms", ".settingcontent-ms", ".diagcab", ".xll",
+    };
 
     /// <summary>File types that run code when opened: an agent's file card asks before opening one.</summary>
     internal static bool Runnable(string path) => RunnableTypes.Contains(Path.GetExtension(path));

@@ -106,9 +106,12 @@ internal static class BrowserDriver
     private static async Task Settle(CoreWebView2 core)
     {
         await Task.Delay(500);
-        for (var i = 0; i < 40; i++)
+        // The action already ran: a page too busy to answer must not turn it into an error, or the model may repeat a submit.
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (DateTime.UtcNow < deadline)
         {
-            if (await MainWindow.PageScriptAsync(core, "document.readyState", 5) == "\"complete\"") return;
+            try { if (await MainWindow.PageScriptAsync(core, "document.readyState", 5) == "\"complete\"") return; }
+            catch (InvalidOperationException) { } // PageScriptAsync's timeout; keep polling until the deadline
             await Task.Delay(200);
         }
     }

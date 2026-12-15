@@ -79,16 +79,19 @@ internal sealed class Pty : IDisposable
         }) { IsBackground = true, Name = "AgentDeck terminal reader" }.Start();
     }
 
-    /// <summary>This process's environment minus AGENTDECK_* (connector secrets and app plumbing), as a Windows block: sorted, NUL-separated, double-NUL ended.</summary>
+    /// <summary>This process's environment minus AGENTDECK_* and the connector keys HermesClient also blanks, as a Windows block: sorted, NUL-separated, double-NUL ended.</summary>
     internal static string EnvironmentBlock()
     {
         var block = new System.Text.StringBuilder();
         foreach (var (key, value) in Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-            .Select(e => ((string)e.Key, e.Value as string ?? "")).Where(e => !e.Item1.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase))
+            .Select(e => ((string)e.Key, e.Value as string ?? "")).Where(e => !e.Item1.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase) && !ConnectorKey(e.Item1))
             .OrderBy(e => e.Item1, StringComparer.OrdinalIgnoreCase))
             block.Append(key).Append('=').Append(value).Append('\0');
         return block.Append('\0').ToString();
     }
+
+    // Agents type into this shell, so a connector key here is one `echo` away from the model.
+    private static bool ConnectorKey(string name) => name.Equals("AGENTMAIL_API_KEY", StringComparison.OrdinalIgnoreCase) || name.Equals("AGENTPHONE_API_KEY", StringComparison.OrdinalIgnoreCase);
 
     public void Write(string text)
     {

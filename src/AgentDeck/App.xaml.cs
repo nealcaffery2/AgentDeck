@@ -108,22 +108,32 @@ public partial class App : Application
         return what + "\n\nDetails: " + TextSafety.Clean(ex.Message) + "\n\nFull details are in " + ErrorLog;
     }
 
-    /// <summary>Deletes AgentDeck's own leftovers older than the cutoff: browser screenshots and the text pulled out of attached PDFs
-    /// (made again on the next send). Only these two kinds, only under AgentDeck's data folder, never a file the user picked.</summary>
+    /// <summary>Deletes AgentDeck's own leftovers older than the cutoff: browser screenshots no saved chat still shows and the text pulled
+    /// out of attached PDFs (made again on the next send). Only these two kinds, only under AgentDeck's data folder, never a file the user picked.</summary>
     internal static int PruneOldFiles(string data, DateTime cutoffUtc)
     {
         var removed = 0;
-        foreach (var (folder, pattern) in new[] { (Path.Combine(data, "browser-shots"), "*"), (Path.Combine(data, "attachments"), "*.pdf.txt") })
+        // Never follow a junction or symlink: a linked folder could point the delete at files outside AgentDeck's data.
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, RecurseSubdirectories = false, IgnoreInaccessible = true };
+        HashSet<string>? shown = null;
+        var chatsRead = false;
+        foreach (var (folder, pattern, shots) in new[] { (Path.Combine(data, "browser-shots"), "*", true), (Path.Combine(data, "attachments"), "*.pdf.txt", false) })
         {
             try
             {
-                if (!Directory.Exists(folder)) continue;
-                foreach (var file in Directory.EnumerateFiles(folder, pattern))
+                if (!Directory.Exists(folder) || (new DirectoryInfo(folder).Attributes & FileAttributes.ReparsePoint) != 0) continue;
+                foreach (var file in Directory.EnumerateFiles(folder, pattern, options))
                 {
                     try
                     {
                         var info = new FileInfo(file);
                         if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LastWriteTimeUtc >= cutoffUtc) continue;
+                        // Screenshots are chat attachments: one an old chat still shows stays. Unreadable chats keep every screenshot.
+                        if (shots)
+                        {
+                            if (!chatsRead) { shown = ShownFiles(data); chatsRead = true; }
+                            if (shown is null || shown.Contains(info.Name)) continue;
+                        }
                         info.Delete();
                         removed++;
                     }
@@ -133,6 +143,27 @@ public partial class App : Application
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         return removed;
+    }
+
+    /// <summary>Image file names every saved chat attaches or names, read once through its own connection. Null when the chats could not be read.</summary>
+    private static HashSet<string>? ShownFiles(string data)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var file = Path.Combine(data, "agentdeck.db");
+        if (!File.Exists(file)) return names;
+        try
+        {
+            using var chats = new DeckStore(file);
+            foreach (var chat in chats.Load<List<Project>>("projects", []))
+                foreach (var entry in chats.Load<List<Entry>>($"entries:{chat.Id}", []))
+                {
+                    foreach (var attachment in entry.Attachments ?? []) names.Add(Path.GetFileName(attachment.Path));
+                    foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(entry.Text ?? "", @"[\w.-]+\.png", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                        names.Add(m.Value);
+                }
+            return names;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Text.Json.JsonException) { return null; }
     }
 
     protected override void OnExit(ExitEventArgs e)
