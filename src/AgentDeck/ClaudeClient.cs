@@ -41,7 +41,11 @@ internal static class ClaudeClient
         {
             if (string.IsNullOrWhiteSpace(line))
                 continue;
-            using var document = JsonDocument.Parse(line);
+            // A warning the CLI prints to stdout is not a stream event: skip it rather than end the run.
+            JsonDocument document;
+            try { document = JsonDocument.Parse(line); }
+            catch (JsonException) { System.Diagnostics.Trace.WriteLine("Claude Code non-JSON line: " + TextSafety.Clean(line[..Math.Min(300, line.Length)])); continue; }
+            using var parsed = document;
             var message = document.RootElement;
             if (message.Str("type") == "stream_event" && message.Get("event").Get("delta").Str("text") is string chunk)
                 delta(chunk);

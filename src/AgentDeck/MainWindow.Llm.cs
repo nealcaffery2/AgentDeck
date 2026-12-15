@@ -21,9 +21,10 @@ public partial class MainWindow
         return settings with { CodexPaused = settings.CodexPaused || codexOver || LocalOnly, ClaudePaused = settings.ClaudePaused || claudeOver || LocalOnly };
     }
 
-    // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too.
+    // Local-only keeps work on this PC: other computers, borrowed devices and rented GPUs are left out too. Codex and Claude
+    // leave the roster as well, so a path that reads the roster without Effective() still cannot reach them.
     internal Roster EffectiveRoster() => roster with { Models = roster.Models.Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Where(OnPreferredDevice)
-        .Where(m => !LocalOnly || m.Source == "local").ToArray(), Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
+        .Where(m => !LocalOnly || m.Source == "local").ToArray(), Codex = roster.Codex && !LocalOnly, Claude = roster.Claude && !LocalOnly, Gemini = roster.Gemini && !LocalOnly, Grok = roster.Grok && !LocalOnly };
 
     /// <summary>Says which providers are out and why, in place of a bare "no available agent".</summary>
     internal string NoAgentReason()
@@ -39,21 +40,19 @@ public partial class MainWindow
         return reasons.Length == 0 ? "No agent fits the selected routing mode. Change the mode in Settings." : "No agent can answer: " + string.Join("; ", reasons) + ". Change this in Settings.";
     }
 
-    /// <summary>Who finishes when Codex or Claude runs out of plan usage mid-run: the other one, else the chosen local model.</summary>
-    private (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed)
+    /// <summary>Who finishes when Codex or Claude runs out of plan usage mid-run: capability routing on the same task and the
+    /// run's own routing snapshot, minus the agent that ran out. GPT-only and Claude-only find no backup; a model that cannot do
+    /// the task (tools, vision, PDF) is never picked. Null when nothing can take it.</summary>
+    internal static (Agent Agent, LocalModel? Model)? LimitBackup(Agent failed, Settings settings, Roster roster, TaskNeeds needs, WorkspaceAccess access, IReadOnlyList<Assignment> history)
     {
-        var settings = Effective(); var available = EffectiveRoster();
-        if (failed == Agent.Codex && available.Claude && !settings.ClaudePaused) return (Agent.Claude, null);
-        if (failed == Agent.Claude && available.Codex && !settings.CodexPaused) return (Agent.Codex, null);
-        return LocalBackup() is { } local ? (Agent.Ollama, local) : null;
-    }
-
-    // Usage-limit backup only, never a way around a refusal: the chosen local model, else the first one that can answer.
-    internal LocalModel? LocalBackup()
-    {
-        if (settings.LocalPaused) return null;
-        var models = EffectiveRoster().Models.Where(m => m.Completion).ToArray();
-        return models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel) ?? models.FirstOrDefault();
+        var without = settings with { CodexPaused = settings.CodexPaused || failed == Agent.Codex, ClaudePaused = settings.ClaudePaused || failed == Agent.Claude };
+        try
+        {
+            var backup = CapabilityRouter.Select(without, roster with { Codex = roster.Codex && failed != Agent.Codex, Claude = roster.Claude && failed != Agent.Claude },
+                needs, access, history, DateTimeOffset.Now).Choice;
+            return backup.Agent == failed ? null : backup;
+        }
+        catch (InvalidOperationException) { return null; }
     }
 
     internal string? SwitchNotice()

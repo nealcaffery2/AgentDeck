@@ -288,8 +288,9 @@ internal static class Coordinator
         return plan;
     }
 
+    /// <param name="useTools">False runs text only: no connectors, no Chrome, no AgentDeck tools, whatever session is current.</param>
     internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
-        Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
+        Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct, bool useTools = true)
     {
         if (agent == Agent.Ollama && prompt.Length <= 20000)
         {
@@ -323,7 +324,8 @@ internal static class Coordinator
             switch (agent)
             {
                 case Agent.Codex:
-                    using (var codex = new CodexClient(workspace))
+                    // Built off the UI thread: the first construction lists Codex's MCP servers, which can block for 30 seconds.
+                    using (var codex = await Task.Run(() => new CodexClient(workspace, useTools: useTools), ct))
                     {
                         await codex.InitializeAsync(ct);
                         dispatched = true;
@@ -337,7 +339,7 @@ internal static class Coordinator
                     // The CLI adapter has no native schema option, so the schema travels in the prompt and the reply is unwrapped.
                     var claudePrompt = schema is null ? prompt :
                         $"{prompt}\n\nRespond with only one JSON object, no prose or code fences, matching this JSON schema:\n{JsonSerializer.Serialize(schema)}";
-                    result = await ClaudeClient.RunAsync(workspace, TextSafety.Clean(claudePrompt), Delta, ct);
+                    result = await ClaudeClient.RunAsync(workspace, TextSafety.Clean(claudePrompt), Delta, ct, useTools);
                     if (schema is not null)
                         result = result with { Text = UnwrapJson(result.Text) };
                     break;
@@ -358,13 +360,14 @@ internal static class Coordinator
                 default:
                     dispatched = true;
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
-                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                    var session = useTools ? WorkspaceSession.Current.Value : null;
+                    result = localModel.Server is not null && schema is null && session is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
                         : !localModel.ViaOllama
                         ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
-                        : schema is null && WorkspaceSession.Current.Value is { Needs.Tools: true }
+                        : schema is null && session is { Needs.Tools: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)
-                        : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
+                        : useTools && schema is null && session is null && images.Length == 0 && LocalBrowser.Applies(localModel)
                         ? await LocalBrowser.RunAsync(localModel, TextSafety.Clean(prompt), Delta, BrowserDriver.DataFolder, ct)
                         : await OllamaClient.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema);
                     break;

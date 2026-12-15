@@ -143,7 +143,7 @@ public partial class MainWindow
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {
-            using var codex = new CodexClient(Workspace);
+            using var codex = await Task.Run(() => new CodexClient(Workspace)); // the first one lists Codex's MCP servers, up to 30 seconds
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
             codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
@@ -187,7 +187,7 @@ public partial class MainWindow
 
     private async void Submit(object sender, RoutedEventArgs e) => await SubmitAsync();
 
-    // Codex, Claude Code and Grok all take a message while the agent works: it waits and sends when the current step ends.
+    // Codex, Claude Code and Grok all take a message while the agent works: it waits and sends when the whole run ends.
     // ponytail: a queued message waits until you are back in its chat, since sending reads the visible chat.
     private readonly List<(string Chat, string Text)> queuedMessages = [];
     private async void DrainQueuedMessages()
@@ -195,15 +195,29 @@ public partial class MainWindow
         while (queuedMessages.Count > 0)
         {
             var chat = queuedMessages[0].Chat;
-            while (preparing || handingBack || live.ContainsKey(chat) || project?.Id != chat) await Task.Delay(300);
+            while (preparing || handingBack || live.ContainsKey(chat) || project?.Id != chat)
+            {
+                if (projects.All(p => p.Id != chat)) break; // its chat was deleted: waiting for it blocked every message behind it
+                await Task.Delay(300);
+            }
+            if (projects.All(p => p.Id != chat)) { queuedMessages.RemoveAll(m => m.Chat == chat); continue; }
             if (queuedMessages.Count == 0 || queuedMessages[0].Chat != chat) continue;
             var text = queuedMessages[0].Text; queuedMessages.RemoveAt(0);
-            var typed = Prompt.Text;
+            // The queued text goes alone: files in the tray belong to what you are writing now, not to it.
+            var typed = Prompt.Text; var tray = draft.ToArray();
+            draft.Clear(); RefreshDraft();
             Prompt.Text = text;
             await SubmitAsync();
-            Prompt.Text = typed;
+            // Text typed while it ran stays, and so does a message that was not sent (a run clears the box when it starts); the draft
+            // from before comes back ahead of either.
+            var now = Prompt.Text;
+            Prompt.Text = typed.Length == 0 ? now : now.Length == 0 ? typed : typed + "\n" + now;
+            draft.InsertRange(0, tray.Where(a => !draft.Contains(a))); RefreshDraft();
         }
     }
+
+    // Stop for a message still being set up (Jev, the privacy question, transcription): the run takes it over as its own Stop.
+    private CancellationTokenSource? prepareStop;
 
     private async Task SubmitAsync()
     {
@@ -211,17 +225,21 @@ public partial class MainWindow
         {
             queuedMessages.Add((project!.Id, TextSafety.Clean(waiting)));
             Prompt.Clear();
-            ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when the agent finishes this step." : $"{queuedMessages.Count} messages queued. They send in order when the agent finishes.";
+            ComposerStatus.Text = queuedMessages.Count == 1 ? "Queued. It sends when this run finishes." : $"{queuedMessages.Count} messages queued. They send in order when this run finishes.";
             if (queuedMessages.Count == 1) DrainQueuedMessages();
             return;
         }
         if (preparing || activeRun is not null) return;
         preparing = true;
         RunButton.IsEnabled = ProjectsList.IsEnabled = false;
-        try { await SubmitPromptAsync(); }
+        using var stop = prepareStop = new CancellationTokenSource();
+        try { await SubmitPromptAsync(stop); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { ComposerStatus.Text = "Stopped before it was sent."; }
         finally
         {
             preparing = false;
+            prepareStop = null;
+            if (activeRun is null) SetBusy(false);
             RunButton.IsEnabled = activeRun is null;
             ProjectsList.IsEnabled = !ChatListLocked;
         }
@@ -229,7 +247,7 @@ public partial class MainWindow
 
     internal static string ChatMode(string mode, string? root, bool edits = true) => mode == "Full" && (root is null || !edits) ? "Ask" : mode;
 
-    private async Task SubmitPromptAsync()
+    private async Task SubmitPromptAsync(CancellationTokenSource stop)
     {
         // Locals on purpose: the run keeps its own chat and message list even after you switch to another chat.
         var project = this.project;
@@ -237,6 +255,8 @@ public partial class MainWindow
         var source = answerPrompt ?? Prompt.Text; // a question-card answer never passes through the composer
         if (project is null || activeRun is not null || string.IsNullOrWhiteSpace(source))
             return;
+        // From here routing reads this chat (LocalOnly, Effective, EffectiveRoster), even after you switch to another one.
+        RunChat.Value = project.Id;
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         var typed = prompt; // what shows in the chat; a routing instruction can swap in the task to run
@@ -245,10 +265,12 @@ public partial class MainWindow
         prompt = routed.Prompt;
         if (RunCommand(prompt) || HandleAgentSetup(prompt)) return;
         if (!AskForFolder(prompt)) return;
+        SetBusy(true); // Stop works from here: setup below can wait on Jev, a question or a transcription
         Attachment[] sent = answerPrompt is null ? draft.ToArray() : []; // opening the task's chat below empties the tray, so the message keeps what was attached when it was sent
         var images = sent.Where(x => x.IsImage).ToArray();
         var needs = TaskNeeds.Analyze(prompt, routineRunning ? null : Goal?.EndGoal ?? entries.LastOrDefault(e => e.Author == "You")?.Text, images.Length > 0);
-        routeTrace = new RouteTrace(prompt); downloadVerified = false;
+        var traced = StartTrace(project.Id, prompt);
+        var routeTrace = traced.Trace;
         routeTrace.Ok($"Task classified: {needs.Primary.ToUpperInvariant()} · needs {needs.Describe()}");
         if (needs.Explicit && ModelCatalog.Minor().IsMatch(prompt)) { ComposerStatus.Text = "AgentDeck does not route sexual content involving minors."; return; }
         // A bare "download <link>" needs no model at all: AgentDeck fetches and verifies it itself.
@@ -272,7 +294,8 @@ public partial class MainWindow
         if (hermesOptions.On && File.Exists(hermesOptions.Python) && !HermesClient.BaseInterpreter(hermesOptions.Python))
         {
             ComposerStatus.Text = "Repairing Hermes's Python…";
-            using var repair = new CancellationTokenSource(TimeSpan.FromMinutes(10));
+            using var repair = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            repair.CancelAfter(TimeSpan.FromMinutes(10));
             try { hermesOptions = await SetUpHermesAsync(line => ComposerStatus.Text = line, hermesOptions.Model.Length > 0 ? hermesOptions.Model : null, repair.Token); }
             catch (Exception ex) when (ex is not OperationCanceledException) { routeTrace.Fail("Hermes repair failed: " + ex.Message); }
         }
@@ -293,7 +316,7 @@ public partial class MainWindow
             var everywhere = GlobalSkillPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var skillText = selectedSkills.Concat(everywhere.Count == 0 ? [] : AttachableSkills().Where(s => everywhere.Contains(s.Path) && selectedSkills.All(x => x.Path != s.Path)))
                 .Select(s => { try { return CapabilityRegistry.Instructions(s); } catch (InvalidOperationException) { return ""; } }).Where(t => t.Length > 0).ToArray();
-            await TranscribeAttachments(draft, CancellationToken.None); // ponytail: runs before the run exists, so Stop cannot cancel it; capped at 90 minutes of audio
+            await TranscribeAttachments(draft, stop.Token); // capped at 90 minutes of audio
             context = BuildContext(prompt, answerPrompt is null ? draft : []);
             if (largePdf) needs = needs with { Pdf = true };
             freshContext = false;
@@ -330,7 +353,7 @@ public partial class MainWindow
             {
                 if (images.Length > 0 || context.Length > 20000)
                     throw new InvalidOperationException("Orchestrate uses text only and supports up to 20,000 context characters.");
-                await RunObjectiveAsync(project, context);
+                await RunObjectiveAsync(project, context, stop, !silentPrompt || answerPrompt is not null ? typed : null, sent, answerPrompt is not null);
                 return;
             }
             if (agent is not null)
@@ -348,8 +371,10 @@ public partial class MainWindow
                 SmartPlan? plan = null;
                 if (Smart.Active(settings))
                 {
-                    using var judging = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                    using var judging = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    judging.CancelAfter(TimeSpan.FromSeconds(6));
                     plan = await Smart.PlanAsync(settings, prompt, images.Length > 0, judging.Token);
+                    stop.Token.ThrowIfCancellationRequested();
                     ComposerStatus.Text = plan.Describe();
                     // Jev thinks the task holds private data: the user decides, once per chat, whether it stays on this PC.
                     if (plan.Private && !LocalOnly && privacyAnswered.Add(project.Id) && await AskInChatAsync("Keep this chat on local models?",
@@ -358,6 +383,7 @@ public partial class MainWindow
                         localOnlyChats.Add(project.Id);
                         DelegationChain.LocalOnlyRun.Value = true;
                     }
+                    stop.Token.ThrowIfCancellationRequested(); // Stop pressed while the question was open
                     // Capability routing selects an eligible worker directly; no automatic text-only handoff.
                 }
                 Smart.Current.Value = plan;
@@ -385,11 +411,22 @@ public partial class MainWindow
                     // A model picked in the composer keeps the task when it can do it; explicit or long-PDF tasks still move to a model that can.
                     var keepPick = agent is { Id: "model" } && (route.Agent == Agent.Codex && !needs.Explicit || route.Agent == Agent.Claude && !needs.Explicit && !needs.Vision && !needs.Pdf
                         || route is (Agent.Ollama, { } picked) && CapabilityRouter.Exclusion(picked, Effective(), needs) is null);
-                    // A model the user named in this message is never swapped silently: say why it cannot take the task.
-                    if (routed.Pick is not null && route is (Agent.Ollama, { } named) && CapabilityRouter.Exclusion(named, Effective(), needs) is { } cannot)
-                        throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another model, or send it without one so Smart routing picks a model that can.");
-                    if (!keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict)) route = eligible.Choice;
-                    autoCli = route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
+                    var next = !keepPick && ((agent is null && !delegated) || needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || strict) ? eligible.Choice : route;
+                    // An agent or model the user named in this message is never swapped: it keeps the task when it can do it,
+                    // and the run stops with the reason when it cannot. An agent set to Auto names no engine, so it routes as usual.
+                    if (routed.Pick is not null && agent is not null && agent.Thinker != AgentKit.Auto)
+                    {
+                        var ignored = false;
+                        var own = AgentRoute(agent, false, ref ignored);
+                        if (next.Agent != own.Agent || own.Agent == Agent.Ollama && next.Model?.Id != own.Model?.Id)
+                        {
+                            if (PickBlocker(own, inventory, needs, strict) is { } cannot)
+                                throw new InvalidOperationException($"{routed.Pick} cannot take this task ({cannot}). Name another agent, or send it without one so Smart routing picks one that can.");
+                            next = own;
+                        }
+                    }
+                    route = next;
+                    autoCli = routed.Pick is null && route == eligible.Choice && route.Agent is Agent.Gemini or Agent.Grok;
                     routeLine = (route == eligible.Choice ? eligible.Describe() : (route.Model?.Label ?? route.Agent.ToString()) + " · saved agent or requested delegation") + " · Tools: " + needs.Target;
                     if (!strict && HermesClient.Supports(needs) && hermesOptions is { On: true, Auto: true } && HermesClient.Installed(hermesOptions) && (agent?.Thinker is null or "Auto" || agent.Id == "model") && route is (Agent.Ollama, { Source: "local", ContextTokens: >= 64000, ViaOllama: true } localHermes) && HermesClient.HermesFits(localHermes, (hardware ??= DetectHardware()).VramGb))
                     {
@@ -431,10 +468,24 @@ public partial class MainWindow
                     return;
             }
         }
-        catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
+        catch (Exception ex) when (ex is not OperationCanceledException || !stop.IsCancellationRequested)
+        {
+            ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex);
+            SetupError(project, ComposerStatus.Text);
+            return;
+        }
 
         var run = new RunRecord(Guid.NewGuid().ToString("N"), project.Id, prompt[..Math.Min(180, prompt.Length)], "Running", DateTimeOffset.Now);
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(worktreeRun ? 30 : 8));
+        // Research, shopping and other tool runs take many steps; 8 minutes cut them off. Plain text keeps a shorter leash so a hung
+        // model does not hold the chat for half an hour.
+        var minutes = worktreeRun || swarm || needs.Tools ? 30 : 10;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(minutes));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, limit.Token);
+        // Fallbacks and the usage-limit handoff route on this, not on whatever chat or health check is current when they fire.
+        var runSettings = Effective();
+        var runRoster = capabilityRoster ?? EffectiveRoster();
+        var spent = 0;
+        void Record(Assignment item) { spent += (item.Input ?? 0) + (item.Output ?? 0); RecordAssignment(item); } // this run's tokens, not every chat's since it began
         WorkspaceSession? session = null;
         session = new WorkspaceSession { ToolPipe = taskToolPipe, Root = project.Root, ProjectId = project.Id, AgentId = agent?.Id == "model" ? null : agent?.Id, ConnectionIds = agent?.Connections, Repository = ChatRepository, Hermes = hermesOptions, HermesHome = HermesProfile(agent?.Id == "model" ? null : agent?.Id, project.Id), Communications = CommunicationSnapshot(agent), Attachments = answerPrompt is null ? draft.ToArray() : [], Goal = prompt, Needs = needs, Permission = mode, Stop = cancellation.Token, CodeMode = settings.CodeMode,
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session!, ct)).Task.Unwrap() };
@@ -444,7 +495,7 @@ public partial class MainWindow
         CodexClient.McpApproval.Value = (request, ct) => Dispatcher.InvokeAsync(() => CodexMcpApproval(session, request, ct)).Task;
         runsStarted++;
         // after the setup above, which can throw, so a failed start never leaves Run disabled
-        var chat = BeginRun(project, entries, cancellation, planOnly || worktreeRun || swarm);
+        var chat = BeginRun(project, entries, stop, planOnly || worktreeRun || swarm);
         chat.Session = session;
         if (chat.Locked) ProjectsList.IsEnabled = false;
         bool Visible() => this.project?.Id == project.Id;
@@ -453,7 +504,6 @@ public partial class MainWindow
         var status = "Completed";
         var failure = FailureKind.None;
         var runClock = System.Diagnostics.Stopwatch.StartNew();
-        var runStart = DateTimeOffset.Now;
         ActivityFeed.Current.Value = item => Dispatcher.InvokeAsync(() => { if (Visible()) ShowActivity(item); }); // ponytail: a background chat's command log is not kept
         try
         {
@@ -473,7 +523,7 @@ public partial class MainWindow
             if (planOnly)
             {
                 var files = await GitWorkspace.ListFilesAsync(project.Root!, cancellation.Token);
-                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, RecordAssignment,
+                var tasks = await Coordinator.PlanAsync(Workspace, route.Agent, context, images, files, ShowEvent, Record,
                     cancellation.Token, route.Agent == Agent.Ollama ? route.Model : null);
                 AddPlanCard(prompt, tasks);
                 status = "Plan ready for review";
@@ -489,7 +539,7 @@ public partial class MainWindow
                     ClaudeClient.Model.Value = ClaudeModel(member);
                     var said = "";
                     await Coordinator.RunAsync(Workspace, route, AgentPrelude(member) + context + SwarmContext(project.Id, member.Name), [], false,
-                        e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, RecordAssignment, cancellation.Token);
+                        e => { if (e.Final && e.Output is not null) said = e.Output; ShowEvent(e); }, Record, cancellation.Token);
                     SwarmPost(project.Id, member.Name, "result", said);
                 }
             }
@@ -499,7 +549,7 @@ public partial class MainWindow
                 {
                     var workerRoute = route;
                     var researchNeeds = needs with { Files = false, Terminal = false, ImageGeneration = false, Routines = false, Edits = false, Connector = false };
-                    var researcher = CapabilityRouter.Select(Effective(), EffectiveRoster(), researchNeeds, WorkspaceAccessFor(project.Root), usage, DateTimeOffset.Now);
+                    var researcher = CapabilityRouter.Select(runSettings, runRoster, researchNeeds, WorkspaceAccessFor(project.Root), usage, DateTimeOffset.Now);
                     route = researcher.Choice;
                     routeLine = "Research before edits: " + researcher.Describe(); RefreshOverview();
                     WorkspaceSession? research = null;
@@ -510,7 +560,7 @@ public partial class MainWindow
                     try
                     {
                         await Coordinator.RunAsync(Workspace, route, context + "\n\nFirst complete only the live-research prerequisite for the coding task above. Browse real sources and return relevant findings with URLs. Do not implement, plan worktrees, or claim code changes in this phase.", images, false,
-                            e => { ShowEvent(e); if (e.Final && e.Output is not null) findings = e.Output; }, RecordAssignment, cancellation.Token);
+                            e => { ShowEvent(e); if (e.Final && e.Output is not null) findings = e.Output; }, Record, cancellation.Token);
                     }
                     finally { research.Dispose(); workspaceSession = session; WorkspaceSession.Current.Value = session; route = workerRoute; }
                     context += "\n\nResearch completed before the coding phase:\n" + findings[..Math.Min(8000, findings.Length)];
@@ -524,31 +574,35 @@ public partial class MainWindow
                 try
                 {
                     context = ChatContext(context, route.Agent, prompt);
-                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token);
+                    await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, Record, cancellation.Token);
                     // A provider that declines on safety grounds keeps its answer. The request is never re-sent to another model to get around
                     // the refusal; the route trace records it so "why did you choose that model?" can say so.
                     if (Coordinator.LooksLikeRefusal(answer)) routeTrace.Fail($"{route.Agent} declined; not handed to another model");
                 }
-                // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
-                catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
-                    LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent) is { } backup)
+                // Codex or Claude ran out of plan usage mid-run: whatever capability routing picks for the same task, minus that agent,
+                // finishes from where it stopped. Never after a tool ran: the backup would repeat those actions.
+                catch (InvalidOperationException ex) when (!cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude && LimitHandoff.IsUsageLimit(ex.Message))
                 {
+                    if (session.Calls > 0)
+                        throw new InvalidOperationException($"{route.Agent} hit its usage limit after {session.Calls} tool action(s) had already run. AgentDeck did not hand the task to another model, because it would repeat those actions. Check what was done, then send what is left as a new message.");
+                    if (LimitBackup(route.Agent, runSettings, runRoster, needs, access, usage) is not { } backup)
+                        throw new InvalidOperationException($"{route.Agent} hit its usage limit, and no other model that fits this task and your routing mode can finish it. Try again when the limit resets, or change the routing mode in Settings.");
                     routeLine = $"{route.Agent} hit its usage limit · handed off to {backup.Model?.Label ?? backup.Agent.ToString()}";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine);
                     route = backup;
-                    await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    await Coordinator.RunAsync(Workspace, route, LimitHandoff.WithPartialOutput(ChatContext(context, route.Agent, prompt), partial), images, false, ShowEvent, Record, cancellation.Token);
                 }
                 // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
                 catch (Exception ex) when (autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
                 {
                     var failed = route.Agent;
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
-                    var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, needs, access, usage, DateTimeOffset.Now);
+                    var fallback = CapabilityRouter.Select(runSettings, capabilityRoster, needs, access, usage, DateTimeOffset.Now);
                     routeTrace.Fail($"{failed} failed: {ShortError(ex)}");
                     route = fallback.Choice;
                     routeLine = "Fallback: " + fallback.Describe() + $" · {failed} failed";
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); routeTrace.Ok(routeLine);
-                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
+                    await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, Record, cancellation.Token);
                 }
                 catch (Exception ex) when (capabilityRoster is not null && route.Model is not null && session.Calls == 0 && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
@@ -573,14 +627,14 @@ public partial class MainWindow
                             retried++; tries++;
                             routeTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
-                            try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                            try { await Coordinator.RunAsync(Workspace, route, context, images, false, ShowEvent, Record, cancellation.Token); break; }
                             catch (Exception again) when (RouteFailure.Next(RouteFailure.Classify(again), retried) != NextStep.Stop) { error = again; attempt--; continue; }
                         }
                         RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
-                        if (kind is FailureKind.FalseClaim or FailureKind.MissingTool && (remaining.Codex && !Effective().CodexPaused || remaining.Claude && !Effective().ClaudePaused)) remaining = remaining with { Models = [] };
+                        if (kind is FailureKind.FalseClaim or FailureKind.MissingTool && (remaining.Codex && !runSettings.CodexPaused || remaining.Claude && !runSettings.ClaudePaused)) remaining = remaining with { Models = [] };
                         CapabilityRoute? fallback;
-                        try { fallback = CapabilityRouter.Select(Effective(), remaining, needs, access, usage, DateTimeOffset.Now); }
+                        try { fallback = CapabilityRouter.Select(runSettings, remaining, needs, access, usage, DateTimeOffset.Now); }
                         catch (InvalidOperationException) when (attempt > 0 || remaining.Models.Length == 0) { fallback = null; }
                         if (fallback is null || step == NextStep.Stop)
                         {
@@ -598,7 +652,7 @@ public partial class MainWindow
                         tries++;
                         // The next model hears what went wrong, so it does not repeat the same miss (prior attempts travel with the task).
                         var handoff = context + $"\n\nAn earlier attempt by {failed?.Label ?? "another model"} stopped: {RouteFailure.Label(kind)}. Do the task with real actions and say what you checked.";
-                        try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
+                        try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, Record, cancellation.Token); break; }
                         catch (Exception again) when (route.Model is not null && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop) { error = again; retried = 0; }
                     }
                 }
@@ -606,8 +660,9 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
-            status = "Cancelled or timed out";
-            AddEntry(new Entry("AgentDeck", "The run was cancelled or reached its time limit.", []));
+            var timedOut = limit.IsCancellationRequested && !stop.IsCancellationRequested;
+            status = timedOut ? "Timed out" : "Stopped";
+            AddEntry(new Entry("AgentDeck", timedOut ? $"Hit the {minutes} minute limit for one run." : "Stopped.", []));
         }
         catch (Exception ex)
         {
@@ -623,14 +678,13 @@ public partial class MainWindow
             {
                 if (streaming is not null && streaming.Text.Length == 0)
                     streaming.Text = status;
-                if (capabilityRoster is not null && status != "Cancelled or timed out")
+                if (capabilityRoster is not null && status is not ("Stopped" or "Timed out"))
                 {
                     // Only work AgentDeck saw happen counts as verified: a tool that really ran, or a download it checked itself.
                     var completed = status == "Completed";
-                    var verified = completed && (needs.Download ? downloadVerified : needs.Tools && session.SuccessfulCalls > 0);
-                    var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
+                    var verified = completed && (needs.Download ? traced.Downloaded : needs.Tools && session.SuccessfulCalls > 0);
                     RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, completed, verified, failure, runClock.Elapsed.TotalSeconds, spent);
-                    if (completed && needs.Download && !downloadVerified)
+                    if (completed && needs.Download && !traced.Downloaded)
                     {
                         routeTrace.Fail("No download was verified in this run");
                         AddEntry(new Entry("AgentDeck", "Heads up: AgentDeck did not verify any download in this run. If the answer above says a file was saved, check the folder before relying on it.", []));
@@ -698,6 +752,33 @@ public partial class MainWindow
             if (liveRow == chat.Row) liveRow = null;
             chat.Row = null;
         }
+    }
+
+    /// <summary>A message that never started says why in its own chat, with the next step: the status line alone was easy to miss.</summary>
+    private void SetupError(Project owner, string reason)
+    {
+        var entry = new Entry("AgentDeck", $"Not sent: {reason}" + (answerPrompt is null && !routineRunning ? "\n\nYour message is still in the box below. Fix this, then press Send again." : ""), []);
+        if (project?.Id == owner.Id) { AddEntry(entry); return; }
+        // You moved to another chat while it was being set up: the note goes to the chat it belongs to.
+        var saved = store.Load<List<Entry>>($"entries:{owner.Id}", []);
+        saved.Add(Stamp(entry));
+        store.Save($"entries:{owner.Id}", saved);
+    }
+
+    /// <summary>Why the agent named in this message cannot take this task, or null when it can and keeps it.</summary>
+    private string? PickBlocker((Agent Agent, LocalModel? Model) own, Roster inventory, TaskNeeds needs, bool strict)
+    {
+        var current = Effective();
+        if (strict) return $"routing mode in Settings is {current.Mode}";
+        if (own is (Agent.Ollama, { } model)) return CapabilityRouter.Exclusion(model, current, needs);
+        // The inventory drops Codex or Claude when the app this task needs is not connected to it; "not signed in" would mislead.
+        if (needs.Connector && own.Agent is Agent.Codex or Agent.Claude && !(own.Agent == Agent.Codex ? inventory.Codex : inventory.Claude)
+            && (own.Agent == Agent.Codex ? EffectiveRoster().Codex : EffectiveRoster().Claude))
+            return "the app this task needs is not connected to it";
+        var name = own.Agent switch { Agent.Codex => "Codex", Agent.Claude => "Claude", Agent.Gemini => "Gemini CLI", Agent.Grok => "Grok Build", _ => null };
+        if (name is not null) return CapabilityRouter.Consider(current, inventory, needs, DateTimeOffset.Now).FirstOrDefault(c => c.Name == name).Excluded;
+        if (own.Agent == Agent.Hermes) return HermesClient.Supports(needs) && !needs.Explicit && !needs.Pdf ? null : "Hermes cannot take " + needs.Describe();
+        return needs.Tools || needs.Vision || needs.Explicit || needs.Pdf ? $"it does not get {needs.Describe()} through AgentDeck" : null;
     }
 
     private async Task<bool> RunInWorktreeAsync(RunRecord run, Project owner, string branch, (Agent Agent, LocalModel? Model) route,
@@ -1013,8 +1094,12 @@ public partial class MainWindow
         return context.ToString();
     }
 
+    // Implemented beside the window's busy animation (SetBusyAnimation); without an implementation the call compiles away.
+    partial void OnBusyChanged(bool busy);
+
     private void SetBusy(bool busy)
     {
+        OnBusyChanged(busy);
         SidebarState.Running.Clear(); SidebarState.Running.UnionWith(live.Keys);
         if (ProjectsList.ItemsSource is { } items) System.Windows.Data.CollectionViewSource.GetDefaultView(items).Refresh();
         RunButton.IsEnabled = !busy;
@@ -1035,7 +1120,7 @@ public partial class MainWindow
 
     private System.Windows.Threading.DispatcherTimer? thinkingClock;
 
-    private void CancelTask(object sender, RoutedEventArgs e) => activeRun?.Cancel();
+    private void CancelTask(object sender, RoutedEventArgs e) => (activeRun ?? prepareStop)?.Cancel(); // a message still being set up has no run yet
 
     private void UpdateRun(RunRecord run)
     {
@@ -1093,6 +1178,30 @@ public partial class MainWindow
         try { File.AppendAllText(Path.Combine(data, $"activity-{DateTime.Now:yyyy-MM-dd}.log"), line + Environment.NewLine); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        if (logsPruned == DateTime.Today) return;
+        logsPruned = DateTime.Today;
+        var folder = data;
+        _ = Task.Run(() => PruneActivityLogs(folder, DateTime.Today.AddDays(-14)));
+    }
+
+    private DateTime logsPruned;
+
+    /// <summary>One activity log per day was kept forever; days before the cutoff go, judged by the date in the file name.</summary>
+    internal static int PruneActivityLogs(string folder, DateTime before)
+    {
+        var removed = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(folder, "activity-*.log"))
+                if (DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)["activity-".Length..], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var day) && day < before)
+                    try { File.Delete(file); removed++; }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return removed;
     }
 
     private static string ShortError(Exception ex)

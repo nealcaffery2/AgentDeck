@@ -46,7 +46,7 @@ internal sealed class ObjectiveWorkflow(
         if (checkpoint.Status is "Completed" or "Failed" or "Needs correction")
             return checkpoint;
         if (string.IsNullOrWhiteSpace(checkpoint.Context) || checkpoint.Context.Length > 20000)
-            throw new InvalidOperationException("An objective needs 1â€“20,000 characters including supplied context.");
+            throw new InvalidOperationException("An objective needs 1 to 20,000 characters including supplied context.");
         if (concurrency is < 1 or > 3)
             throw new ArgumentOutOfRangeException(nameof(concurrency));
         if (checkpoint.Steps.Length > 0)
@@ -80,7 +80,7 @@ internal sealed class ObjectiveWorkflow(
     {
         var result = await QueryAsync(ObjectiveRole.Planning, "Plan",
             $"""
-            Decompose the objective below into 1â€“{TaskGraph.MaxTasks} dependency-aware text assignments. Assign routine to
+            Decompose the objective below into 1 to {TaskGraph.MaxTasks} dependency-aware text assignments. Assign routine to
             extraction and summarization, implementation to implementation proposals and debugging, review to analysis
             and critique. Give each task measurable acceptance criteria and lowercase hyphenated IDs. Use the smallest
             useful plan. Agents have only the supplied context. They must not edit, run commands, use tools or contact services.

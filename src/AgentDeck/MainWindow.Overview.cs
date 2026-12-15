@@ -43,7 +43,13 @@ public partial class MainWindow
     internal async void RunDueRoutine()
     {
         if (routineRunning || teamWorkersOpen || teamWorkerBusy || preparing || activeRun is not null || project is null) return;
-        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && (r.AgentId.Length == 0 || r.AgentId == "smart" || agentProfiles.Any(a => a.Id == r.AgentId)));
+        bool AgentGone(Routine r) => r.AgentId.Length > 0 && r.AgentId != "smart" && agentProfiles.All(a => a.Id != r.AgentId);
+        // A routine whose agent was deleted used to be skipped forever without a word: pause it and say why.
+        var orphans = routines.Where(r => r.Due(DateTimeOffset.Now) && AgentGone(r)).ToArray();
+        foreach (var orphan in orphans)
+            SaveRoutine(orphan with { On = false, RunOnce = false, LastStatus = "Paused: its agent was deleted. Edit it to pick another agent or Smart routing." });
+        if (orphans.Length > 0) { Log($"Paused {orphans.Length} routine(s) whose agent was deleted."); RefreshOverview(); }
+        var routine = routines.FirstOrDefault(r => r.Due(DateTimeOffset.Now) && !AgentGone(r));
         if (routine is not null) await RunRoutineAsync(routine);
     }
 
@@ -68,7 +74,10 @@ public partial class MainWindow
             freshContext = true;
             draft.Clear(); selectedSkills = []; RefreshDraft();
             ProjectsList.IsEnabled = false;
-            await SubmitPromptAsync();
+            using var stop = prepareStop = new CancellationTokenSource();
+            try { await SubmitPromptAsync(stop); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { ComposerStatus.Text = "Stopped before it was sent."; }
+            finally { prepareStop = null; }
             var result = runs.FirstOrDefault(r => !before.Contains(r.Id));
             var status = result?.Status ?? "Not started: " + ComposerStatus.Text;
             var output = result is null ? ComposerStatus.Text : entries.LastOrDefault(e => e.Author != "You")?.Text ?? status;
@@ -78,10 +87,14 @@ public partial class MainWindow
         catch (Exception ex) { SaveRoutine(routines.First(r => r.Id == routine.Id) with { LastStatus = "Failed", LastResult = ShortError(ex) }); }
         finally
         {
+            // What you typed or attached while the routine ran stays, after the draft it had pushed aside. Read before the chat switches back.
+            var typed = Prompt.Text.Trim() == routine.Prompt.Trim() ? "" : Prompt.Text; var added = draft.Where(a => !attachments.Contains(a)).ToArray();
             if (previous is not null) ProjectsList.SelectedItem = previous;
             AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
-            Prompt.Text = prompt; draft.Clear(); draft.AddRange(attachments); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
+            Prompt.Text = typed.Length == 0 ? prompt : prompt.Length == 0 ? typed : prompt + "\n" + typed;
+            draft.Clear(); draft.AddRange(attachments); draft.AddRange(added); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();
             routineRunning = preparing = false;
+            if (activeRun is null) SetBusy(false); // setup shows busy before a run exists
             ProjectsList.IsEnabled = RunButton.IsEnabled = true;
             RefreshOverview();
         }

@@ -15,14 +15,33 @@ internal sealed class CodexClient : IDisposable
         "--disable", "multi_agent_v2", "--disable", "skill_mcp_dependency_install", "-c", "mcp_servers={}"];
 
     // ponytail: "-c mcp_servers={}" merges instead of clearing ~/.codex/config.toml servers, so each one is switched off by name.
-    // Listed once per app session (about a second); a failed listing retries next time and Codex does not start.
-    private static readonly Lazy<string[]> UserServers = new(ListUserServers, LazyThreadSafetyMode.PublicationOnly);
+    // Listed once per app session (about a second). A failed listing is remembered for two minutes: the listing can block for
+    // 30 seconds, and retrying it on every health refresh froze whoever constructed the client.
+    private static string[]? userServers;
+    private static (DateTimeOffset At, string Error)? listFailure;
+    private static readonly object listLock = new();
+    internal static readonly TimeSpan ListRetry = TimeSpan.FromMinutes(2);
+
+    private static string[] UserServers()
+    {
+        lock (listLock)
+        {
+            if (userServers is not null) return userServers;
+            if (listFailure is { } failed && DateTimeOffset.Now - failed.At < ListRetry) throw new InvalidOperationException(failed.Error);
+            try { return userServers = ListUserServers(); }
+            catch (Exception ex)
+            {
+                listFailure = (DateTimeOffset.Now, ex is InvalidOperationException ? ex.Message : "Codex could not list its MCP servers, so AgentDeck did not start it.");
+                throw;
+            }
+        }
+    }
 
     public CodexClient(string workspace, (string Id, string Url)? connector = null, bool useTools = true)
     {
         Directory.CreateDirectory(workspace);
         process = new ProviderProcess("codex", workspace,
-            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers.Value, connector, useTools),
+            ["app-server", "--listen", "stdio://", .. Isolation, "-c", McpConfig(UserServers(), connector, useTools),
              "-c", "web_search='disabled'", "-c", "model_provider='openai'", "-c", "force_login_method='chatgpt'"]);
     }
 
@@ -211,7 +230,11 @@ internal sealed class CodexClient : IDisposable
         {
             if (string.IsNullOrWhiteSpace(line))
                 continue;
-            using var document = JsonDocument.Parse(line);
+            // A warning the CLI prints to stdout is not a protocol message: skip it rather than end the run.
+            JsonDocument document;
+            try { document = JsonDocument.Parse(line); }
+            catch (JsonException) { System.Diagnostics.Trace.WriteLine("Codex app-server non-JSON line: " + TextSafety.Clean(line[..Math.Min(300, line.Length)])); continue; }
+            using var parsed = document;
             var message = document.RootElement;
             Observe?.Invoke(message.Clone());
             if (message.Str("method") is string method && message.Get("id").ValueKind is JsonValueKind.Number or JsonValueKind.String)

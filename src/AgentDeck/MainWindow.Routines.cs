@@ -51,6 +51,13 @@ public partial class MainWindow
         catch (Exception ex) when (ex is TimeZoneNotFoundException or InvalidTimeZoneException) { throw new InvalidOperationException("Choose a valid time zone before scheduling.", ex); }
     }
 
+    internal void DeleteRoutine(string id)
+    {
+        routines = routines.Where(r => r.Id != id).ToList();
+        store.Save("routines", routines);
+        store.Save("routine-history:" + id, new List<string>());
+    }
+
     private void ShowRoutine(Routine routine)
     {
         SettingsTitle.Text = routine.Title;
@@ -65,7 +72,19 @@ public partial class MainWindow
         var result = new TextBox { Text = history.Count > 0 ? string.Join("\n\n", history.AsEnumerable().Reverse()) : routine.LastResult ?? "Results will appear here after the first run.", IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 120, MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var change = new Button { Content = "Edit task and schedule", Style = (Style)FindResource("QuietButton") };
         change.Click += (_, _) => AddRoutine(agentProfiles.FirstOrDefault(a => a.Id == routine.AgentId), routines.First(r => r.Id == routine.Id));
-        Section(SettingsBody, "Schedule and agent", status, content, run, edit, change);
+        // Deleting is yours only: the routine_update tool stays without it, so an agent cannot remove a schedule you made.
+        // Not while a routine runs: its finish looks the routine up again to record the result.
+        var remove = new Button { Content = "Delete routine", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(0, 8, 0, 0), IsEnabled = !routineRunning };
+        remove.Click += (_, _) =>
+        {
+            if (DeckBox.Show(this, $"Delete the routine \"{routine.Title}\" and its run history? This cannot be undone.", "Delete routine",
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            if (routineRunning) return;
+            DeleteRoutine(routine.Id);
+            CloseSettings(this, new RoutedEventArgs());
+            RefreshOverview();
+        };
+        Section(SettingsBody, "Schedule and agent", status, content, run, edit, change, remove);
         Section(SettingsBody, "Run history", result);
         SettingsPanel.Visibility = Visibility.Visible; Motion.SlideIn(SettingsPanel);
     }

@@ -10,8 +10,16 @@ namespace AgentDeck;
 // Adaptive routing: the built-in download route, the per-PC track record, and the inspector that explains each decision.
 public partial class MainWindow
 {
-    private RouteTrace? routeTrace;
-    private bool downloadVerified;
+    // Per chat, not per window: two chats running at once each keep their own trace and their own download check.
+    private sealed class RunTrace(RouteTrace trace) { public RouteTrace Trace { get; } = trace; public bool Downloaded { get; set; } }
+    private readonly Dictionary<string, RunTrace> traces = [];
+    // A tool call runs with its task's session current (WorkspaceTool sets it); the run's own code runs with RunChat.
+    private RunTrace? CurrentTrace => (WorkspaceSession.Current.Value?.ProjectId is { Length: > 0 } id ? id : RunChat.Value ?? project?.Id) is { } chat
+        && traces.TryGetValue(chat, out var run) ? run : null;
+    private RouteTrace? routeTrace => CurrentTrace?.Trace;
+    private bool downloadVerified { get => CurrentTrace?.Downloaded == true; set { if (CurrentTrace is { } run) run.Downloaded = value; } }
+
+    private RunTrace StartTrace(string chat, string prompt) => traces[chat] = new RunTrace(new RouteTrace(prompt));
 
     private void InitializeRouting()
     {
