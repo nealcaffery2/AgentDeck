@@ -49,16 +49,19 @@ public partial class MainWindow
     // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
     // Both are fed back into every later prompt with "follow them", so text from an agent (which may have read a hostile web page) is only
     // ever offered: it is saved when the user clicks Save. fromUser: the user typed it (thumbs-down feedback), so it is saved directly.
-    internal void Learn(string output, bool fromUser = false)
+    // root, readOnly and visible describe the run's own chat: an answer can land while another chat is on screen.
+    internal void Learn(string output, bool fromUser = false, string? root = null, bool? readOnly = null, bool visible = true)
     {
+        root ??= Root;
+        readOnly ??= (RunMode.SelectedItem as string ?? "Ask") == "Ask";
         foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(output))
         {
             var lines = m.Groups[2].Value.Split('\n').Select(x => TextSafety.Clean(x.Trim().TrimStart('-', ' '))).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
             if (lines.Length == 0) continue;
             var decision = m.Groups[1].Value == "decision";
-            if (decision && (Root is null || (RunMode.SelectedItem as string ?? "Ask") == "Ask")) continue; // read-only chats never write into the user's repo
-            if (fromUser) SaveLessons(decision, lines, Root);
-            else ProposeLessons(decision, lines, Root);
+            if (decision && (root is null || readOnly == true)) continue; // read-only chats never write into the user's repo
+            if (fromUser) SaveLessons(decision, lines, root);
+            else if (visible) ProposeLessons(decision, lines, root); // the card sits under the answer, so only on screen
         }
     }
 

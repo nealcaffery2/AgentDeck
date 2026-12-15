@@ -90,6 +90,7 @@ public partial class MainWindow
             // What you typed or attached while the routine ran stays, after the draft it had pushed aside. Read before the chat switches back.
             var typed = Prompt.Text.Trim() == routine.Prompt.Trim() ? "" : Prompt.Text; var added = draft.Where(a => !attachments.Contains(a)).ToArray();
             if (previous is not null) ProjectsList.SelectedItem = previous;
+            if (routine.ProjectId is { } routineChat) drafts.Remove(routineChat); // switching back parked the routine's own prompt as that chat's draft
             AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
             Prompt.Text = typed.Length == 0 ? prompt : prompt.Length == 0 ? typed : prompt + "\n" + typed;
             draft.Clear(); draft.AddRange(attachments); draft.AddRange(added); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();

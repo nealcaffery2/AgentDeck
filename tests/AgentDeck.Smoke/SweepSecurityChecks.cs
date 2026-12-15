@@ -70,7 +70,7 @@ internal static class SweepSecurityChecks
 
         Require(GpuRental.Open.Contains("anyone"), "Rented GPU offers say plainly that the address is open to anyone");
         var approvals = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Approvals.cs"));
-        Require(!approvals.Contains("allow.Focus()") && approvals.Contains("AutomationLiveSetting.Assertive") && approvals.Contains("AccessKeyManager.Register(\"A\""),
+        Require(!approvals.Contains("allow.Focus()") && approvals.Contains("AutomationLiveSetting.Assertive") && !approvals.Contains("AccessKeyManager.Register(") && approvals.Contains("ModifierKeys.Alt"),
             "Approval cards announce themselves without stealing focus and answer to Alt+A / Alt+D");
         var workspace = File.ReadAllText(RoutingIntentChecks.SourceFile("MainWindow.Workspace.cs"));
         Require(!workspace.Contains("BrowserApproved = true") && workspace.Contains("\"webview-app\""),

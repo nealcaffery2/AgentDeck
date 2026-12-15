@@ -75,9 +75,11 @@ public partial class MainWindow
             if (!await AskInChatAsync("Allow this screen action?", detail, risky ? "This looks like it buys, pays, sends, deletes, installs or signs out, so AgentDeck always asks." : null))
                 return "Error: the user declined. Do not retry the same action.";
         }
-        else if (await ApproveAsync(first ? "Let the agent control your screen?" : "Allow this screen action?", detail, first || session.Permission is "Ask" or "Plan") is { Ok: false } no)
+        else if (await ApproveAsync(first ? "Let the agent control your screen?" : "Allow this screen action?", detail, canSkip: !first) is { Ok: false } no)
             return no.Why;
         ct.ThrowIfCancellationRequested();
+        // The task may have ended while the first card was open: starting now would leave the pill and panic key behind.
+        if (!session.Active) return "Error: the task has ended.";
         if (first)
         {
             run.Approved = true;

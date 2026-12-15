@@ -28,7 +28,7 @@ internal static class Approvals
     public const string PagePrefix = "Page: ";
 
     /// <summary>Whether the card may be skipped. The agent's own mode decides; the chat's run mode only lets "Full" skip it for agents that
-    /// are not set to ask. Swarm, Build and the rest never skip it. canSkip false (installing skills) always asks.</summary>
+    /// are not set to ask. Swarm, Build and the rest never skip it. canSkip false (the first screen-control action) always asks.</summary>
     public static bool Skips(string mode, string? permission, bool canSkip) =>
         canSkip && (mode == RunEverything || permission == "Full" && mode != Ask);
 
@@ -123,12 +123,11 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
         // Announced to screen readers without moving focus: a card arriving mid-typing must not take the next Enter as Allow.
         System.Windows.Automation.AutomationProperties.SetLiveSetting(card, System.Windows.Automation.AutomationLiveSetting.Assertive);
-        Button? allowKey = null, denyKey = null;
+        Action? unhookKeys = null;
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
-            if (allowKey is not null) System.Windows.Input.AccessKeyManager.Unregister("A", allowKey);
-            if (denyKey is not null) System.Windows.Input.AccessKeyManager.Unregister("D", denyKey);
+            unhookKeys?.Invoke();
             if (chat.Pending == card) chat.Pending = null;
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13 });
@@ -139,9 +138,17 @@ public partial class MainWindow
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
         allow.Click += (_, _) => Answer(true, "Allowed");
         deny.Click += (_, _) => Answer(false, "Denied");
-        // Alt+A / Alt+D answer from the keyboard. Registered by hand so the labels stay plain "Allow" and "Deny".
-        System.Windows.Input.AccessKeyManager.Register("A", allowKey = allow);
-        System.Windows.Input.AccessKeyManager.Register("D", denyKey = deny);
+        // Alt+A / Alt+D answer from the keyboard. Not access keys: WPF fires those on a bare "a" when focus is on a read-only message,
+        // so typing a word could approve a command. Only Alt with the key counts, and only for a card that is on screen.
+        System.Windows.Input.KeyEventHandler? keys = null;
+        keys = (_, e) =>
+        {
+            if (e.Handled || !card.IsVisible || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.Alt) return;
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if (key is System.Windows.Input.Key.A or System.Windows.Input.Key.D) { e.Handled = true; Answer(key == System.Windows.Input.Key.A, key == System.Windows.Input.Key.A ? "Allowed" : "Denied"); }
+        };
+        PreviewKeyDown += keys;
+        unhookKeys = () => PreviewKeyDown -= keys;
         allow.ToolTip = "Alt+A"; deny.ToolTip = "Alt+D";
         System.Windows.Automation.AutomationProperties.SetAcceleratorKey(allow, "Alt+A");
         System.Windows.Automation.AutomationProperties.SetAcceleratorKey(deny, "Alt+D");
