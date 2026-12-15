@@ -113,10 +113,37 @@ internal static class Media
             DockPanel.SetDock(toolbar, Dock.Top);
             panel.Children.Add(toolbar);
             toolbar.Children.Add(new TextBlock { Text = $"{attachment.Name}  ·  {attachment.Detail}", Margin = new Thickness(0, 8, 8, 0), MaxWidth = 270, TextTrimming = TextTrimming.CharacterEllipsis });
-            using var input = File.OpenRead(attachment.Path);
-            var decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-            var frames = decoder.Frames;
-            var image = new Image { Source = frames[0], Stretch = Stretch.Uniform, Width = Math.Min(attachment.Width, 520) };
+            var shown = attachment.Width > 0 ? Math.Min(attachment.Width, 520) : 520;
+            var image = new Image { Stretch = Stretch.Uniform, Width = shown };
+            var animated = Path.GetExtension(attachment.Path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+            BitmapDecoder? decoder = null;
+            var decoded = 0; // pixel width decoded so far; 0 while loading, int.MaxValue once full size
+            if (animated)
+            {
+                // A GIF needs every frame for playback, so it is decoded whole, as before.
+                using var input = File.OpenRead(attachment.Path);
+                decoder = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                image.Source = decoder.Frames[0];
+                decoded = int.MaxValue;
+            }
+            else
+            {
+                // A full-size photo decoded on the UI thread froze the window. Decode about 2x the shown width on a worker, and decode
+                // full size only when zoom asks for more pixels than that.
+                if (!File.Exists(attachment.Path)) throw new FileNotFoundException($"{attachment.Name} is no longer on this PC.", attachment.Path);
+                async void Load(int width)
+                {
+                    try
+                    {
+                        var picture = await Task.Run(() => Decode(attachment.Path, width));
+                        image.Source = picture;
+                        decoded = width == 0 ? int.MaxValue : width;
+                    }
+                    catch (Exception ex) when (ex is IOException or NotSupportedException or ArgumentException or InvalidOperationException or UnauthorizedAccessException or FileFormatException) { if (image.Source is null) image.ToolTip = "Preview unavailable"; }
+                }
+                Load(attachment.Width > 0 && attachment.Width <= shown * 2 ? 0 : (int)shown * 2);
+            }
+            var frames = decoder?.Frames;
             var scroller = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = image, PanningMode = PanningMode.Both };
             Point? drag = null;
@@ -138,10 +165,18 @@ internal static class Media
             foreach (var (label, factor) in new[] { ("−", 0.8), ("+", 1.25) })
             {
                 var button = new Button { Content = label, Padding = new Thickness(7, 2, 7, 2) };
-                button.Click += (_, _) => image.Width = Math.Clamp(image.Width * factor, 40, 16000);
+                button.Click += (_, _) =>
+                {
+                    image.Width = Math.Clamp(image.Width * factor, 40, 16000);
+                    if (decoded > 0 && decoded != int.MaxValue && image.Width > decoded / 2.0)
+                    {
+                        decoded = int.MaxValue; // one full decode, not one per click
+                        _ = Task.Run(() => Decode(attachment.Path, 0)).ContinueWith(t => { if (t.Status == TaskStatus.RanToCompletion) image.Source = t.Result; else _ = t.Exception; }, TaskScheduler.FromCurrentSynchronizationContext());
+                    }
+                };
                 toolbar.Children.Add(button);
             }
-            if (decoder is GifBitmapDecoder && frames.Count > 1)
+            if (decoder is GifBitmapDecoder && frames is { Count: > 1 })
             {
                 var position = 0;
                 var timer = new DispatcherTimer();
@@ -158,6 +193,20 @@ internal static class Media
         }
         window.Content = grid;
         window.Show();
+    }
+
+    // OnLoad reads the file once and closes it, so a screenshot or generated image is never left locked; frozen to cross threads.
+    private static BitmapSource Decode(string path, int width)
+    {
+        var bytes = File.ReadAllBytes(path);
+        var image = new BitmapImage();
+        image.BeginInit();
+        image.CacheOption = BitmapCacheOption.OnLoad;
+        if (width > 0) image.DecodePixelWidth = width;
+        image.StreamSource = new MemoryStream(bytes);
+        image.EndInit();
+        image.Freeze();
+        return image;
     }
 
     public static void PreviewVideo(Window owner, Attachment attachment)
