@@ -15,7 +15,8 @@ internal sealed class DownloadVerificationException(string message) : InvalidOpe
 
 internal sealed record VerifiedDownload(string Path, long Bytes, string Sha256, string? ContentType, double Seconds)
 {
-    public string Describe() => $"Saved {System.IO.Path.GetFileName(Path)} ({NativeTools.Size(Bytes)}) to {System.IO.Path.GetDirectoryName(Path)}. " +
+    // The full path sits on its own line: that is what makes the chat show a file card for it.
+    public string Describe() => $"Saved {System.IO.Path.GetFileName(Path)} ({NativeTools.Size(Bytes)}) to {System.IO.Path.GetDirectoryName(Path)}.\n{Path}\n" +
         $"Checked: the transfer completed, the content is a real file and not a web page. SHA-256 {Sha256[..16]}… Took {Seconds:0.0}s.";
 }
 
@@ -86,6 +87,21 @@ internal static class NativeTools
         return text.StartsWith("<!doctype html", StringComparison.OrdinalIgnoreCase) || text.StartsWith("<html", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// Mark of the Web: Windows treats the file as from the internet (SmartScreen on run, Protected View for documents), as a browser download is.
+    /// CreateNew keeps a mark that is already there. Drives without alternate streams (FAT32, some network shares) simply get none.
+    /// </summary>
+    public static void MarkFromInternet(string path, Uri? source)
+    {
+        try
+        {
+            using var mark = new FileStream(path + ":Zone.Identifier", FileMode.CreateNew, FileAccess.Write);
+            var host = source is { Scheme: "http" or "https" } ? $"HostUrl={source.GetLeftPart(UriPartial.Path)}\r\n" : "";
+            mark.Write(Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n" + host));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { }
+    }
+
     /// <summary>Downloads to a .part file, verifies it, then moves it into place. A named download resumes a .part left by an earlier try.</summary>
     public static async Task<VerifiedDownload> DownloadAsync(Uri url, string folder, Action<string>? progress, CancellationToken ct,
         string? name = null, string? expectedSha256 = null, string? bearer = null)
@@ -148,7 +164,7 @@ internal static class NativeTools
             }
             if (written == 0) throw new DownloadVerificationException("The server sent an empty file.");
             if (total is { } expected && written != expected)
-                throw new DownloadVerificationException($"The transfer stopped early ({Size(written)} of {Size(expected)}). Try again; it resumes where it stopped.");
+                throw new DownloadVerificationException($"The transfer stopped early ({Size(written)} of {Size(expected)}). " + (name is not null ? "Try again; it resumes where it stopped." : "Try again."));
             if (!wantsPage && LooksLikeHtml(head.AsSpan(0, headLength)))
                 throw new DownloadVerificationException("The downloaded content is a web page, not the file. Open the page and copy the direct file link.");
             var sha = Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
@@ -157,6 +173,7 @@ internal static class NativeTools
             var final = Path.Combine(folder, file);
             for (var copy = 2; File.Exists(final); copy++) final = Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(file)} ({copy}){Path.GetExtension(file)}");
             File.Move(part, final);
+            MarkFromInternet(final, response.RequestMessage?.RequestUri ?? url);
             return new VerifiedDownload(final, written, sha, type, clock.Elapsed.TotalSeconds);
         }
         catch (Exception ex)

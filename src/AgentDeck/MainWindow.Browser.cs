@@ -196,7 +196,7 @@ public partial class MainWindow
     {
         try
         {
-            var environment = await WebEnvironment();
+            var environment = await BrowserEnvironment();
             if (!browserTabs.Contains(tab)) return false;
             await tab.Web.EnsureCoreWebView2Async(environment);
             if (!browserTabs.Contains(tab)) return false;
@@ -208,6 +208,9 @@ public partial class MainWindow
                 RefreshBrowserTabs();
             };
             core.NewWindowRequested += BrowserPopup;
+            core.Settings.AreDefaultScriptDialogsEnabled = false; // PageDialog answers them instead
+            core.ScriptDialogOpening += (_, e) => PageDialog(e);
+            core.ProcessFailed += (_, e) => Dispatcher.InvokeAsync(() => BrowserProcessFailed(tab, e.ProcessFailedKind));
             return true;
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ArgumentException
@@ -220,6 +223,42 @@ public partial class MainWindow
             }
             return false;
         }
+    }
+
+    // A dead browser process leaves every tab and the cached environment unusable until restart; a dead or hung page only needs that tab back.
+    private void BrowserProcessFailed(BrowserTab tab, CoreWebView2ProcessFailedKind kind)
+    {
+        if (!browserTabs.Contains(tab) || browserPages is null) return; // already replaced by an earlier failure event
+        if (kind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            Log("The browser process stopped; starting a fresh one.");
+            browserEnvironment = null;
+            foreach (var old in browserTabs.ToArray()) DropBrowserTab(old);
+            selectedBrowserTab = null;
+            AddBrowserTab();
+            return;
+        }
+        if (kind is not (CoreWebView2ProcessFailedKind.RenderProcessExited or CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)) return;
+        Log("A browser page stopped responding; reopening it.");
+        var index = browserTabs.IndexOf(tab);
+        var address = tab.Web.Source;
+        var wasSelected = tab == selectedBrowserTab;
+        DropBrowserTab(tab);
+        var fresh = new BrowserTab();
+        fresh.Web.Loaded += async (_, _) =>
+        {
+            if (await StartBrowserTabAsync(fresh) && address is { Scheme: "http" or "https" }) fresh.Web.CoreWebView2.Navigate(address.AbsoluteUri);
+        };
+        browserTabs.Insert(index, fresh);
+        browserPages.Children.Add(fresh.Web);
+        if (wasSelected || selectedBrowserTab is null) SelectBrowserTab(fresh); else { fresh.Web.Visibility = Visibility.Collapsed; RefreshBrowserTabs(); }
+    }
+
+    private void DropBrowserTab(BrowserTab tab)
+    {
+        browserTabs.Remove(tab);
+        browserPages?.Children.Remove(tab.Web);
+        try { tab.Web.Dispose(); } catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
     }
 
     private async void BrowserPopup(object? sender, CoreWebView2NewWindowRequestedEventArgs e)

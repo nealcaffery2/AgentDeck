@@ -42,10 +42,17 @@ internal sealed class Pty : IDisposable
             var startup = new StartupInfoEx { Attributes = attributes };
             startup.Info.cb = Marshal.SizeOf<StartupInfoEx>();
             // Works from a process with no console, such as the desktop app. A console host (the smoke tests) hands its own console to the child instead.
-            if (!CreateProcessW(null, commandLine, nint.Zero, nint.Zero, false, 0x00080000 | 0x00000400, nint.Zero, folder, ref startup, out var info))
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            CloseHandle(info.hThread);
-            process = info.hProcess;
+            // An explicit environment (CREATE_UNICODE_ENVIRONMENT is 0x400): AgentDeck's own holds decrypted connector keys as AGENTDECK_MCP_*,
+            // and agents type into this shell.
+            var environment = Marshal.StringToHGlobalUni(EnvironmentBlock());
+            try
+            {
+                if (!CreateProcessW(null, commandLine, nint.Zero, nint.Zero, false, 0x00080000 | 0x00000400, environment, folder, ref startup, out var info))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                CloseHandle(info.hThread);
+                process = info.hProcess;
+            }
+            finally { Marshal.FreeHGlobal(environment); }
             // Only now: the console and the child hold their own ends, and ours would stop EOF from ever arriving.
             inRead.Dispose();
             outWrite.Dispose();
@@ -70,6 +77,17 @@ internal sealed class Pty : IDisposable
             catch (ObjectDisposedException) { }
             if (!disposed) Exited?.Invoke();
         }) { IsBackground = true, Name = "AgentDeck terminal reader" }.Start();
+    }
+
+    /// <summary>This process's environment minus AGENTDECK_* (connector secrets and app plumbing), as a Windows block: sorted, NUL-separated, double-NUL ended.</summary>
+    internal static string EnvironmentBlock()
+    {
+        var block = new System.Text.StringBuilder();
+        foreach (var (key, value) in Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
+            .Select(e => ((string)e.Key, e.Value as string ?? "")).Where(e => !e.Item1.StartsWith("AGENTDECK_", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.Item1, StringComparer.OrdinalIgnoreCase))
+            block.Append(key).Append('=').Append(value).Append('\0');
+        return block.Append('\0').ToString();
     }
 
     public void Write(string text)
