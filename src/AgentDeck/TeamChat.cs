@@ -33,14 +33,18 @@ internal static class TeamChat
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Guid.NewGuid().ToString("N"); } // unreadable now: read again next poll
     }
 
-    public static List<Entry> ReadOthers(string folder, string machine)
+    public static List<Entry> ReadOthers(string folder, string machine) => ReadOthers(folder, machine, out _);
+
+    /// <summary><paramref name="complete"/> is false when a file could not be read or parsed, so the caller polls it again.</summary>
+    public static List<Entry> ReadOthers(string folder, string machine, out bool complete)
     {
+        complete = true;
         var result = new List<Entry>();
         var dir = Dir(folder);
         if (!Directory.Exists(dir)) return result;
         string[] files;
         try { files = Directory.GetFiles(dir, "chat-*.jsonl"); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return result; } // the share dropped mid-poll
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { complete = false; return result; } // the share dropped mid-poll
         foreach (var file in files.Where(f => !f.EndsWith($"chat-{machine}.jsonl", StringComparison.OrdinalIgnoreCase)))
         {
             try
@@ -50,7 +54,7 @@ internal static class TeamChat
                 foreach (var line in File.ReadLines(file))
                     if (JsonSerializer.Deserialize<Entry>(line) is { Id: not null } entry && string.Equals(entry.Origin, owner, StringComparison.OrdinalIgnoreCase)) result.Add(entry);
             }
-            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { /* half-synced file: try again next poll */ }
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { complete = false; } // half-synced file: try again next poll
         }
         return result;
     }

@@ -129,13 +129,15 @@ public partial class MainWindow
         try
         {
             var mine = machine;
-            var (stamp, others) = await Task.Run(() =>
+            var (stamp, others, complete) = await Task.Run(() =>
             {
                 var now = TeamChat.Stamp(folder, mine);
-                return (now, now == teamStamp ? null : TeamChat.ReadOthers(folder, mine));
+                if (now == teamStamp) return (now, (List<Entry>?)null, false);
+                var read = TeamChat.ReadOthers(folder, mine, out var whole);
+                return (now, read, whole);
             });
             if (others is null || project?.Id != current.Id || activeRun is not null) return;
-            teamStamp = stamp;
+            if (complete) teamStamp = stamp; // a file that failed to read keeps the old stamp, so the next poll reads it again
             if (!TeamChat.Merge(entries, others)) return;
             store.Save($"entries:{current.Id}", entries);
             RenderAll();

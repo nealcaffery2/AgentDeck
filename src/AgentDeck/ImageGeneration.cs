@@ -28,7 +28,7 @@ internal static class ImageGeneration
         using var response = sent;
         if (!response.IsSuccessStatusCode)
         {
-            var detail = TextSafety.Clean((await response.Content.ReadAsStringAsync(ct)).Trim());
+            var detail = TextSafety.Clean((await ReadPrefixAsync(response.Content, 4096, ct)).Trim());
             throw new InvalidOperationException($"Image provider returned {(int)response.StatusCode}. Check the endpoint, model and account." + (detail.Length > 0 ? " It said: " + (detail.Length > 300 ? detail[..300] : detail) : ""));
         }
         using var buffer = new MemoryStream();
@@ -52,41 +52,67 @@ internal static class ImageGeneration
         await File.WriteAllBytesAsync(path, png, ct); return path;
     }
 
+    // Error and probe bodies are only shown or sniffed, so read a capped prefix: a huge or endless body cannot fill memory.
+    private static async Task<string> ReadPrefixAsync(HttpContent content, int max, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        var buffer = new byte[max]; var total = 0; int read;
+        while (total < max && (read = await stream.ReadAsync(buffer.AsMemory(total, max - total), ct)) > 0) total += read;
+        return System.Text.Encoding.UTF8.GetString(buffer, 0, total);
+    }
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, (bool Comfy, DateTime At)> ComfySeen = new();
 
-    /// <summary>ComfyUI on any port: GET /system_stats answers with its "system" and "devices". Remembered for 10 minutes per address.</summary>
+    /// <summary>ComfyUI on any port: GET /system_stats answers with its "system" and "devices". A hit is remembered for 10 minutes per
+    /// address, a miss for 20 seconds so starting ComfyUI and asking again is picked up.</summary>
     internal static async Task<bool> IsComfyAsync(Uri server, HttpMessageHandler? handler, CancellationToken ct)
     {
-        if (handler is null && ComfySeen.TryGetValue(server, out var seen) && DateTime.UtcNow - seen.At < TimeSpan.FromMinutes(10)) return seen.Comfy;
+        if (handler is null && ComfySeen.TryGetValue(server, out var seen) && DateTime.UtcNow - seen.At < (seen.Comfy ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(20))) return seen.Comfy;
         var comfy = false;
         try
         {
             using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(3) };
-            using var response = await client.GetAsync("system_stats", ct);
-            if (response.IsSuccessStatusCode && response.Content.Headers.ContentLength is null or < 1_000_000)
+            using var response = await client.GetAsync("system_stats", HttpCompletionOption.ResponseHeadersRead, ct);
+            if (response.IsSuccessStatusCode)
             {
-                using var stats = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                // A real /system_stats answer is a few KB; anything cut off at 64 KB fails to parse and reads as "not ComfyUI".
+                using var stats = JsonDocument.Parse(await ReadPrefixAsync(response.Content, 64 * 1024, ct));
                 comfy = stats.RootElement.Get("system").ValueKind == JsonValueKind.Object && stats.RootElement.Get("devices").ValueKind == JsonValueKind.Array;
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException || ex is TaskCanceledException && !ct.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException || ex is TaskCanceledException && !ct.IsCancellationRequested) { }
         if (handler is null) ComfySeen[server] = (comfy, DateTime.UtcNow);
         return comfy;
     }
 
     // ComfyUI keeps a model in graphics memory after a job. Freeing it after every image made each image in a batch reload it from disk,
-    // so the free waits until a minute passes with no new image (the batch or run is over).
-    private static CancellationTokenSource? pendingFree;
+    // so the free waits for a short idle gap per server and never fires while a render there is running. 15 seconds covers back-to-back
+    // images in a batch; a longer gap reloads the model once, which is the price of handing VRAM back quickly to a local chat model.
+    private static readonly TimeSpan IdleFree = TimeSpan.FromSeconds(15);
+    private sealed class ComfyIdle { public int Active; public CancellationTokenSource? Pending; }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, ComfyIdle> Idle = new();
 
-    private static void FreeWhenIdle(Uri server)
+    private static void RenderStarted(Uri server)
     {
+        var state = Idle.GetOrAdd(server, _ => new ComfyIdle());
+        lock (state) { state.Active++; state.Pending?.Cancel(); state.Pending = null; }
+    }
+
+    private static void RenderEnded(Uri server)
+    {
+        var state = Idle.GetOrAdd(server, _ => new ComfyIdle());
         var next = new CancellationTokenSource();
-        Interlocked.Exchange(ref pendingFree, next)?.Cancel();
+        lock (state)
+        {
+            if (--state.Active > 0) return;
+            state.Active = 0; state.Pending?.Cancel(); state.Pending = next;
+        }
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(TimeSpan.FromMinutes(1), next.Token);
+                await Task.Delay(IdleFree, next.Token);
+                lock (state) { if (state.Active > 0 || state.Pending != next) return; state.Pending = null; }
                 using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
                 (await client.PostAsJsonAsync("free", new { unload_models = true, free_memory = true })).Dispose();
             }
@@ -98,6 +124,14 @@ internal static class ImageGeneration
     /// FLUX 3 Klein by default (fast, photoreal), Ideogram 4.6 for words in the image, FLUX.1 schnell, or any SDXL checkpoint file.
     /// Local chat models leave the GPU first and ComfyUI frees it after, since a 12 GB card holds one of them at a time.</summary>
     internal static async Task<string> ComfyAsync(Uri server, string model, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
+    {
+        if (handler is not null) return await ComfyRenderAsync(server, model, prompt, folder, ct, handler);
+        RenderStarted(server); // holds off any pending /free while this job runs
+        try { return await ComfyRenderAsync(server, model, prompt, folder, ct, null); }
+        finally { RenderEnded(server); }
+    }
+
+    private static async Task<string> ComfyRenderAsync(Uri server, string model, string prompt, string folder, CancellationToken ct, HttpMessageHandler? handler)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(); // cheap when no chat model is loaded: one local "what is loaded" call
@@ -119,7 +153,6 @@ internal static class ImageGeneration
                 var image = job.Get("outputs").Get("9").Get("images").Items().FirstOrDefault();
                 if (image.Str("filename") is not { } name) continue;
                 var png = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(image.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(image.Str("type") ?? "output")}", ct);
-                if (handler is null) FreeWhenIdle(server);
                 Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".png");
                 await File.WriteAllBytesAsync(path, png, ct); return path;
             }

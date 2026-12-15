@@ -81,7 +81,7 @@ internal static class Appearance
     public static void Apply(Window window, string theme, string? backgroundImage)
     {
         if (applied is { } last && last.Window == window && last.Theme == theme && last.Background == backgroundImage) return;
-        applied = (window, theme, backgroundImage);
+        applied = null; // recorded again only after the repaint finishes, so an exception midway does not block the next try
         var colors = (Palettes.GetValueOrDefault(theme) ?? Palettes["AgentDeck"]).Select(h => (Color)ColorConverter.ConvertFromString(h)).ToArray();
         var picture = Picture(backgroundImage);
         for (var i = 0; i < Keys.Length; i++)
@@ -93,7 +93,9 @@ internal static class Appearance
         }
         Application.Current.Resources["OnAccent"] = new SolidColorBrush(OnAccent(colors[0], colors[4], colors[6]));
         Glass.Brushes(colors[0], colors[1], colors[2], colors[6], theme.StartsWith("Glow"));
-        if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); return; }
+        // A picture that failed to load is not remembered as applied, so the next call (a fixed file, a reconnected drive) tries it again.
+        var remembered = picture is null && !string.IsNullOrWhiteSpace(backgroundImage) ? null : backgroundImage;
+        if (picture is null) { window.SetResourceReference(Window.BackgroundProperty, "GlassCanvas"); applied = (window, theme, remembered); return; }
         var size = new Rect(0, 0, picture.PixelWidth, picture.PixelHeight);
         var shaded = new DrawingGroup();
         shaded.Children.Add(new GeometryDrawing(new SolidColorBrush(colors[0]), null, new RectangleGeometry(size)));
@@ -103,6 +105,7 @@ internal static class Appearance
         var brush = new DrawingBrush(shaded) { Stretch = Stretch.UniformToFill };
         brush.Freeze();
         window.Background = brush;
+        applied = (window, theme, remembered);
     }
 
     private static BitmapImage? Picture(string? path)
@@ -119,7 +122,7 @@ internal static class Appearance
             bitmap.Freeze();
             return bitmap;
         }
-        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is NotSupportedException or IOException or InvalidOperationException or UriFormatException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
     public static Color UserBubble(Settings settings) => Parse(settings.UserBubble) ?? Parse(Palette(settings.Theme)[6])!.Value; // no custom color: the theme accent

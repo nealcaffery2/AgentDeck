@@ -240,16 +240,49 @@ public partial class MainWindow
         }
     });
 
-    // The Kokoro model holds a few hundred MB once loaded; turning Jarvis off gives that back. A sentence still rendering gets a minute
-    // to finish before the model is released, so it never disappears under a running synthesis.
+    // The Kokoro model holds a few hundred MB once loaded; turning Jarvis off gives that back. An unloaded model is disposed only once no
+    // synthesis is running: a fixed delay could still free it under a long sentence on a slow CPU.
+    private static readonly object voiceGate = new();
+    private static int voiceRenders;
+    private static readonly List<KokoroWavSynthesizer> retiredVoices = [];
+
     private static void UnloadVoice()
     {
         if (Interlocked.Exchange(ref kokoro, null) is not { } loaded) return;
-        _ = loaded.ContinueWith(async done =>
+        _ = loaded.ContinueWith(done =>
         {
-            await Task.Delay(TimeSpan.FromMinutes(1));
-            if (done.IsCompletedSuccessfully && (object?)done.Result is IDisposable model) model.Dispose();
-        }, TaskScheduler.Default).Unwrap();
+            if (!done.IsCompletedSuccessfully || done.Result is not { } model) return;
+            lock (voiceGate) retiredVoices.Add(model);
+            ReleaseRetiredVoices();
+        }, TaskScheduler.Default);
+    }
+
+    private static void ReleaseRetiredVoices()
+    {
+        KokoroWavSynthesizer[] idle;
+        lock (voiceGate)
+        {
+            if (voiceRenders > 0 || retiredVoices.Count == 0) return;
+            idle = [.. retiredVoices]; retiredVoices.Clear();
+        }
+        foreach (var model in idle) if ((object)model is IDisposable disposable) disposable.Dispose();
+    }
+
+    /// <summary>Renders on <paramref name="model"/> while counting it as in use; null when the model was unloaded and already disposed.</summary>
+    private static async Task<byte[]?> KokoroAsync(KokoroWavSynthesizer model, string sentence, string voice)
+    {
+        lock (voiceGate)
+        {
+            var current = kokoro is { IsCompletedSuccessfully: true } loaded && ReferenceEquals(loaded.Result, model);
+            if (!current && !retiredVoices.Contains(model)) return null;
+            voiceRenders++;
+        }
+        try { return await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(voice)); }
+        finally
+        {
+            lock (voiceGate) voiceRenders--;
+            ReleaseRetiredVoices();
+        }
     }
 
     internal Task<KokoroWavSynthesizer?> LoadVoiceForCheck() => LoadVoiceAsync(null);
@@ -267,7 +300,7 @@ public partial class MainWindow
         if (!JarvisVoices.Contains(picked)) picked = JarvisVoices[0];
         // A big voice (Fish or Higgs) when one is picked and its server answers; else Kokoro; else the Windows voice.
         Task<byte[]> Render(string sentence) => Task.Run(async () => await ServerVoiceAsync(sentence, picked)
-            ?? (model is not null ? await model.SynthesizeAsync(sentence, KokoroVoiceManager.GetVoice(picked)) : WindowsVoice(sentence)));
+            ?? (model is not null ? await KokoroAsync(model, sentence, picked) : null) ?? WindowsVoice(sentence));
         try
         {
             var next = sentences.Length > 0 ? Render(sentences[0]) : null;

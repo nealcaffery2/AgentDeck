@@ -26,6 +26,7 @@ internal static partial class SecondBrainServices
         var fresh = entries.Where(e => e.At is { } at && (since is null || at > since) && e.Text.Trim().Length > 0).ToList();
         if (fresh.Count == 0 || !fresh.Any(e => e.Author == "You")) return null; // nothing said by the user: no note worth keeping
         var first = fresh[0].At!.Value.ToLocalTime();
+        chatName = TextSafety.Clean(chatName); // auto-named from the first message, so a pasted key would land in the title and file name
         var folder = Path.Combine(vault, "raw", "agentdeck");
         Directory.CreateDirectory(folder);
         var name = $"{first:yyyy-MM-dd-HHmm}-{Slug(chatName)}";
@@ -91,7 +92,7 @@ internal static partial class SecondBrainServices
 
     // background: qmd's own work (index, embeddings) runs below normal priority and ends with AgentDeck. Installers (winget, npm) are left
     // out of the job so a closed app never cuts one off halfway.
-    private static async Task<(int Code, string Output)> Run(string exe, string args, int seconds = 600, bool background = false)
+    private static async Task<(int Code, string Output)> Run(string exe, string args, int seconds = 600, bool background = false, CancellationToken stop = default)
     {
         var start = new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start " + exe);
@@ -103,18 +104,23 @@ internal static partial class SecondBrainServices
         }
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        limit.CancelAfter(TimeSpan.FromSeconds(seconds));
         try { await process.WaitForExitAsync(limit.Token); }
-        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } return (-1, "timed out"); }
+        catch (OperationCanceledException) { try { process.Kill(true); } catch (InvalidOperationException) { } return (-1, stop.IsCancellationRequested ? "stopped" : "timed out"); }
         return (process.ExitCode, await output + await error);
     }
 
     // The qmd MCP server AgentDeck started, so it can be ended on exit and when search is turned off. One a user started stays theirs.
     private static Process? server;
 
-    /// <summary>Ends the qmd server AgentDeck started. Safe to call any time.</summary>
+    // Cancelled by StopSearch so turning search off also ends a running `qmd update`/`qmd embed`, which can otherwise run for an hour.
+    private static CancellationTokenSource indexing = new();
+
+    /// <summary>Ends the qmd server AgentDeck started and any re-index it is running. Safe to call any time.</summary>
     internal static void StopSearch()
     {
+        Interlocked.Exchange(ref indexing, new CancellationTokenSource()).Cancel();
         var running = Interlocked.Exchange(ref server, null);
         if (running is null) return;
         try { if (!running.HasExited) running.Kill(entireProcessTree: true); }
@@ -163,10 +169,13 @@ internal static partial class SecondBrainServices
         }
         // The npm shim is unreliable on Windows: call qmd's JS entry with node directly.
         Task<(int, string)> Qmd(string args, int seconds = 600, bool background = false) => Run(node!, $"\"{qmd}\" {args}", seconds, background);
-        if (!Indexed(vault)) // the collections only need adding once per vault; later starts go straight to the server
+        // The server is down here, so check qmd still has the collections: one `collection list` per start. A reinstall or cleared qmd
+        // cache drops them, and trusting the marker alone left search silently empty. The slower per-collection `show` pass runs only
+        // when AgentDeck's own collections are missing.
+        var listed = (await Qmd("collection list", 60)).Item2;
+        var names = Regex.Matches(listed, @"^(\S+) \(qmd://", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
+        if (!Indexed(vault) || new[] { "wiki", "projects" }.Any(part => Directory.Exists(Path.Combine(vault, part)) && !names.Contains("agentdeck-" + part)))
         {
-            var listed = (await Qmd("collection list", 60)).Item2;
-            var names = Regex.Matches(listed, @"^(\S+) \(qmd://", RegexOptions.Multiline).Select(m => m.Groups[1].Value).ToList();
             var shown = new List<(string, string)>();
             foreach (var name in names) shown.Add((name, (await Qmd($"collection show \"{name}\"", 60)).Item2));
             foreach (var part in new[] { "wiki", "projects" })
@@ -189,10 +198,12 @@ internal static partial class SecondBrainServices
         // Keyword search works now. Re-index and re-embed only when the notes changed since the last finished pass: embedding loads a model
         // and can run for an hour, so it is not repeated on every start.
         var stamp = await Task.Run(() => VaultStamp(vault));
+        var stop = indexing.Token;
         if (stamp != EmbeddedStamp(vault))
             _ = Task.Run(async () =>
             {
-                if ((await Qmd("update", 1800, background: true)).Item1 == 0 && (await Qmd("embed", 3600, background: true)).Item1 == 0) MarkEmbedded(vault, stamp);
+                if ((await Run(node!, $"\"{qmd}\" update", 1800, true, stop)).Code == 0 && !stop.IsCancellationRequested
+                    && (await Run(node!, $"\"{qmd}\" embed", 3600, true, stop)).Code == 0) MarkEmbedded(vault, stamp);
             });
         var up = await SearchUp();
         if (up) MarkIndexed(vault);
