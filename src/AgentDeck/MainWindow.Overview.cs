@@ -64,6 +64,8 @@ public partial class MainWindow
         var previousPlan = approvedPlan; var previousFresh = freshContext;
         var now = DateTimeOffset.Now;
         var before = runs.Select(r => r.Id).ToHashSet();
+        // Switching in restores the target chat's parked draft into the composer, where the routine prompt overwrites it: keep it aside.
+        (string Text, List<Attachment> Files)? targetDraft = owner.Id != previous?.Id && drafts.TryGetValue(owner.Id, out var parked) ? parked : null;
         try
         {
             SaveRoutine(routine with { LastRun = now, NextRun = routine.Next(now), LastStatus = "Running", RunOnce = false });
@@ -90,7 +92,9 @@ public partial class MainWindow
             // What you typed or attached while the routine ran stays, after the draft it had pushed aside. Read before the chat switches back.
             var typed = Prompt.Text.Trim() == routine.Prompt.Trim() ? "" : Prompt.Text; var added = draft.Where(a => !attachments.Contains(a)).ToArray();
             if (previous is not null) ProjectsList.SelectedItem = previous;
-            if (routine.ProjectId is { } routineChat) drafts.Remove(routineChat); // switching back parked the routine's own prompt as that chat's draft
+            // Switching back parked the routine's own prompt as that chat's draft: put back what was there before, or nothing.
+            if (targetDraft is { } kept) drafts[owner.Id] = kept;
+            else drafts.Remove(owner.Id);
             AgentPick.SelectedItem = agentName; RunMode.SelectedItem = runMode;
             Prompt.Text = typed.Length == 0 ? prompt : prompt.Length == 0 ? typed : prompt + "\n" + typed;
             draft.Clear(); draft.AddRange(attachments); draft.AddRange(added); selectedSkills = skills; approvedPlan = previousPlan; freshContext = previousFresh; RefreshDraft(); RefreshSkillsLabel();

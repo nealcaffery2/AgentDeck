@@ -36,6 +36,20 @@ public partial class MainWindow
     // The pre-flight step needs one engine that can run: Hermes, or a signed-in Codex or Claude. Requiring Hermes alone blocked people who already had one.
     private bool EngineReady() => HermesClient.Installed(HermesSettings) || roster.Codex || roster.Claude;
 
+    // What Codex or Claude still needs before the roster can use it, as a step the user can take; null when it is ready.
+    // The gate reads the roster, so the row and the hint must too: an installed CLI is not a usable engine.
+    private string? EngineStep(bool codex)
+    {
+        var (name, command, usable, paused) = codex ? ("Codex", "codex", roster.Codex, settings.CodexPaused) : ("Claude", "claude", roster.Claude, settings.ClaudePaused);
+        if (usable) return null;
+        if (paused) return $"turn {name} back on in Settings";
+        if (ToolPath.Find(command) is null) return $"install {name}";
+        if (!codex && !settings.ClaudeCreditsOff) return "confirm Claude's usage credits are off in Settings";
+        // A label with limits under it means Codex answered while signed in, so what is missing is usage, not a sign-in.
+        if (codex && CodexHealth.Text.Contains('\n')) return "wait for Codex usage to reset";
+        return $"sign in to {name}";
+    }
+
     // The setup specs check: what this PC can hold decides which models AgentDeck offers and lets you install.
     private string LocalModelsBrief()
     {
@@ -52,8 +66,8 @@ public partial class MainWindow
         (string Name, bool Ready, Action Get)[] engines =
         [
             ("Ollama  ·  free, local", ToolPath.Find("ollama") is not null, () => Open("https://ollama.com/download")),
-            ("Codex", ToolPath.Find("codex") is not null, () => Open("https://developers.openai.com/codex/cli")),
-            ("Claude Code", ToolPath.Find("claude") is not null, () => Open("https://claude.com/claude-code")),
+            ("Codex", roster.Codex, () => Open("https://developers.openai.com/codex/cli")),
+            ("Claude Code", roster.Claude, () => Open("https://claude.com/claude-code")),
             // Hermes is built in: its button installs and checks it right here, and the step waits for it.
             // Gemini and Grok: Set up installs the CLI if needed and runs its own browser sign-in in a console window.
             ("Gemini CLI", ToolPath.Find("gemini") is not null, () => { }),
@@ -67,8 +81,12 @@ public partial class MainWindow
             var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10), MinHeight = 36 };
             var dot = new Ellipse { Width = 8, Height = 8, Fill = ready ? TourAccent : new SolidColorBrush(Color.FromRgb(0x5A, 0x63, 0x8A)), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             // A Button, not a TextBlock: the tour window starts DragMove on mouse down, which swallowed the TextBlock's click.
+            // Installed but not usable yet: name the missing step instead of a download button for something already installed.
+            var codexRow = name == "Codex";
+            var pending = !ready && (codexRow || name == "Claude Code") && ToolPath.Find(codexRow ? "codex" : "claude") is not null ? EngineStep(codexRow) : null;
             FrameworkElement state = ready
                 ? ReadyLabel()
+                : pending is not null ? new TextBlock { Text = char.ToUpperInvariant(pending[0]) + pending[1..], FontSize = 12, Foreground = Brushes.White, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, MaxWidth = 300, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }
                 : new Button { Content = "Get it", FontSize = 13, Style = (Style)FindResource("QuietButton"), Foreground = Brushes.White, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
             // Set up during the tour: swap the button for the same label and dot an engine that was ready at the start gets.
             void ShowReady()
@@ -241,7 +259,7 @@ public partial class MainWindow
             tourGate = () =>
             {
                 next.IsEnabled = steps[index].Ready?.Invoke() ?? true;
-                gateHint.Text = next.IsEnabled ? "" : "Set up Hermes, or sign in to Codex or Claude, to continue.";
+                gateHint.Text = next.IsEnabled ? "" : $"To continue, set up Hermes, or {EngineStep(true)}, or {EngineStep(false)}.";
                 gateHint.Visibility = next.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
             };
             tourGate();

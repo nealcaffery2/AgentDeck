@@ -8,7 +8,8 @@ namespace AgentDeck;
 
 /// <summary>One client for every Jev decision: TypeSafe's own API (api.typesafe.ai/v1/systemone), the key from Settings > API keys or
 /// TYPESAFE_API_KEY. Each feature that calls it has its own Settings switch, all off by default, and every failure answers null so the
-/// caller falls back to what AgentDeck did before Jev (rules, or asking the user). Jev classifies; it never authorizes on its own.</summary>
+/// caller falls back to what AgentDeck did before Jev (rules, or asking the user). Jev approves a tool action only in the approval mode the
+/// user picked for that agent (like Auto review), and it never denies on its own: anything it is unsure of goes to the user.</summary>
 internal static class Jev
 {
     public const string Endpoint = "https://api.typesafe.ai/v1/systemone";
@@ -59,7 +60,9 @@ internal static class Jev
     public static object Boolean(string instructions, string whenTrue, string whenFalse) =>
         new { type = "noul", instructions, criteria = new { @true = whenTrue, @false = whenFalse } };
 
-    public static string Bound(string text, int max) => text.Length > max ? text[..max] : text;
+    // A cut between the halves of a surrogate pair leaves a lone surrogate, which the JSON serializer rejects.
+    public static string Bound(string text, int max) =>
+        text.Length <= max ? text : text[..(max > 0 && char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];
 
     // Answers and timings only, never the prompt or tool text: the log is for tuning thresholds, not a second copy of the chat.
     static readonly object LogLock = new();

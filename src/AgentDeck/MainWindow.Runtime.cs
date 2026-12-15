@@ -143,7 +143,13 @@ public partial class MainWindow
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(9));
         try
         {
-            using var codex = await Task.Run(() => new CodexClient(Workspace)); // the first one lists Codex's MCP servers, up to 30 seconds
+            // The first client lists Codex's MCP servers, up to 30 seconds: the 9 second deadline covers construction too, and a client
+            // that finishes after it is disposed rather than leaked.
+            var creating = Task.Run(() => new CodexClient(Workspace));
+            CodexClient made;
+            try { made = await creating.WaitAsync(timeout.Token); }
+            catch (OperationCanceledException) { _ = creating.ContinueWith(t => t.Result.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion); throw; }
+            using var codex = made;
             var plan = await codex.InitializeAsync(timeout.Token);
             var limits = await codex.GetLimitsAsync(timeout.Token);
             codexUsage = (plan, limits.Windows, DateTimeOffset.Now);
@@ -565,7 +571,7 @@ public partial class MainWindow
                     finally { research.Dispose(); workspaceSession = session; WorkspaceSession.Current.Value = session; route = workerRoute; }
                     context += "\n\nResearch completed before the coding phase:\n" + findings[..Math.Min(8000, findings.Length)];
                 }
-                if (!await RunInWorktreeAsync(run, project, branch!, route, context, images, approved, mode == "Full", ShowEvent, cancellation.Token))
+                if (!await RunInWorktreeAsync(run, project, branch!, route, context, images, approved, mode == "Full", ShowEvent, Record, cancellation.Token))
                     status = "Needs review: some tasks failed";
             }
             else
@@ -782,12 +788,12 @@ public partial class MainWindow
     }
 
     private async Task<bool> RunInWorktreeAsync(RunRecord run, Project owner, string branch, (Agent Agent, LocalModel? Model) route,
-        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
+        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, Action<Assignment> record, CancellationToken ct)
     {
         var worktree = await GitWorkspace.CreateAsync(owner.Root!, branch, WorktreeStorage, ct);
         Log($"{run.Id[..8]} · Worktree {worktree}");
         var box = new WorkerSandbox(worktree, WorktreeStorage, owner.Validation);
-        try { return await RunWorktreeAsync(run, owner, worktree, box, route, context, images, approved, autoKeep, show, ct); }
+        try { return await RunWorktreeAsync(run, owner, worktree, box, route, context, images, approved, autoKeep, show, record, ct); }
         catch
         {
             // A failed or cancelled run must not strand its checkout: offer partial edits for review, otherwise remove it.
@@ -799,13 +805,14 @@ public partial class MainWindow
     }
 
     private async Task<bool> RunWorktreeAsync(RunRecord run, Project owner, string worktree, WorkerSandbox box, (Agent Agent, LocalModel? Model) route,
-        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, CancellationToken ct)
+        string context, Attachment[] images, WorkTask[]? approved, bool autoKeep, Action<RunEvent> show, Action<Assignment> record, CancellationToken ct)
     {
+        // record is the run's own counter (it also calls RecordAssignment), so Build and Full runs report their tokens.
         var tasks = approved ?? await Coordinator.PlanAsync(Workspace, route.Agent, context, images, box.List(""), show,
-            RecordAssignment, ct, route.Agent == Agent.Ollama ? route.Model : null);
+            record, ct, route.Agent == Agent.Ollama ? route.Model : null);
         var plan = new WorkPlan(run.Id, owner.Id, worktree, owner.Validation, tasks, DateTimeOffset.Now);
         SavePlan(plan);
-        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, RecordAssignment, ct, PickSenior, Workspace);
+        plan = await Coordinator.ExecutePlanAsync(plan, box, route.Model!, SavePlan, show, record, ct, PickSenior, Workspace);
         var complete = plan.Tasks.All(t => t.Status == "Done");
         var summary = new StringBuilder(string.Join("\n", plan.Tasks.Select(t => $"{t.Status} · {t.Id} · {t.Title}")));
         if (complete && box.Validation is not null)

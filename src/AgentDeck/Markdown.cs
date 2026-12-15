@@ -37,25 +37,30 @@ internal static partial class Markdown
 
     /// <summary>The numbers of "[code N]" placeholders that sit on a line of their own, so Render draws that block in place.</summary>
     public static HashSet<int> CodeLines(string text, int count) =>
-        text.Replace("\r", "").Split('\n').Select(l => CodeLine().Match(l.Trim())).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value))
-            .Where(n => n >= 1 && n <= count).ToHashSet();
+        text.Replace("\r", "").Split('\n').Select(l => CodeIndex(l, count)).Where(n => n > 0).ToHashSet();
+
+    // Model text can hold "[code 99999999999]": TryParse, or the whole reply fails to render on an OverflowException. 0 means no block.
+    static int CodeIndex(string line, int count) =>
+        CodeLine().Match(line.Trim()) is { Success: true } m && int.TryParse(m.Groups[1].Value, out var n) && n >= 1 && n <= count ? n : 0;
 
     /// <summary>Heading sizes for #, ##, ### and ####: a clear step above body text, never louder than the chat title.</summary>
     public static double HeadingSize(int level) => level switch { 1 => 20, 2 => 17, 3 => 15.5, _ => MainWindow.ChatSize };
 
     // code: bodies of the fenced blocks the caller swapped for "[code N]". A placeholder alone on its line is drawn here as a
     // monospace block instead of hiding the code in a collapsed section below the reply.
-    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null, IReadOnlyList<string>? code = null)
+    // blockBackground: the code block sits on the bubble, which is the Control brush, so it takes the details code boxes' Canvas brush.
+    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null, IReadOnlyList<string>? code = null, Brush? blockBackground = null)
     {
         var doc = new FlowDocument { PagePadding = new Thickness(0) };
+        var blockBrush = blockBackground ?? Application.Current?.TryFindResource("Canvas") as Brush ?? codeBackground;
         var offset = 0;
         foreach (var line in text.Replace("\r", "").Split('\n'))
         {
             var lineStart = offset;
             offset += line.Length + 1;
-            if (code is not null && CodeLine().Match(line.Trim()) is { Success: true } placed && int.Parse(placed.Groups[1].Value) is var n && n >= 1 && n <= code.Count)
+            if (code is not null && CodeIndex(line, code.Count) is var n && n > 0)
             {
-                doc.Blocks.Add(CodeBlock(code[n - 1], codeBackground));
+                doc.Blocks.Add(CodeBlock(code[n - 1], blockBrush));
                 continue;
             }
             var p = new Paragraph { Margin = new Thickness(0) };

@@ -22,13 +22,24 @@ public partial class MainWindow
         if (content.Length > 2_000_000) return "Error: content is over 2 MB; split it into several documents.";
         var path = DocumentMaker.PathFor(args["file_name"]?.GetValue<string>(), title.Length > 0 ? title : "Document", format);
         AgentActivity.Report(ActivityKind.File, "Creating " + Path.GetFileName(path));
-        switch (format)
+        try
         {
-            case "pdf": await PrintPdfAsync(DocumentMaker.Html(content, title), path, ct); break;
-            case "docx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Docx(content, title), ct), ct); break;
-            case "xlsx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Xlsx(content, title.Length > 0 ? title : "Sheet1"), ct), ct); break;
-            case "html": await File.WriteAllTextAsync(path, DocumentMaker.Html(content, title), ct); break;
-            default: await File.WriteAllTextAsync(path, content, ct); break;
+            switch (format)
+            {
+                case "pdf": await PrintPdfAsync(DocumentMaker.Html(content, title), path, ct); break;
+                case "docx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Docx(content, title), ct), ct); break;
+                case "xlsx": await File.WriteAllBytesAsync(path, await Task.Run(() => DocumentMaker.Xlsx(content, title.Length > 0 ? title : "Sheet1"), ct), ct); break;
+                case "html": await File.WriteAllTextAsync(path, DocumentMaker.Html(content, title), ct); break;
+                // A markdown table is the documented input, so it is converted: written verbatim it would not be CSV.
+                case "csv": await File.WriteAllTextAsync(path, DocumentMaker.Csv(content), ct); break;
+                default: await File.WriteAllTextAsync(path, content, ct); break;
+            }
+        }
+        catch
+        {
+            // PathFor reserved an empty file; a failed write must not leave it behind looking like a document.
+            try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
         }
         // The full path on its own line is what turns into the Open / Show in folder card in chat.
         return JsonSerializer.Serialize(new { path, bytes = new FileInfo(path).Length }) + "\nSaved: " + path;
