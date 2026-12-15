@@ -126,6 +126,8 @@ public partial class MainWindow
             ToolTip = "Works in Smart (Jev) and Token-max modes with Jev difficulty routing on; it saves as off without Jev routing. If Jev doesn't answer, you are asked anyway. Jev itself still sees the start of the prompt, as it does for routing. Saying yes keeps this chat on local models; /routing auto undoes it." };
         var jevScreen = new CheckBox { Content = Wrapped("Jev: warn the agent when a page, file or message it read looks like it is giving the AI instructions (sends up to 6,000 characters of that result to TypeSafe)"), IsChecked = settings.JevScreen,
             ToolTip = "Prompt-injection screen. It only adds a warning in front of the result; nothing is blocked. Needs a TYPESAFE_API_KEY." };
+        var desktopControl = new CheckBox { Content = Wrapped("Screen control: let agents see your screen and use the mouse and keyboard when you ask (\"take over my screen\", \"click around in Spotify\")"), IsChecked = settings.DesktopControl,
+            ToolTip = "Off by default. Only tasks that ask for it get these tools. The first action in each task asks you and names the app in front; buying, sending, deleting, installing or signing out always asks. Never types passwords or touches UAC or Windows Security. Ctrl+Alt+Backspace stops it." };
         var codeMode = new CheckBox { Content = Wrapped("Code mode: give agents a run_code tool that chains several workspace tools in one short sandboxed script"), IsChecked = settings.CodeMode,
             ToolTip = "Runs JavaScript in a sandbox inside AgentDeck with no file, network or process access of its own. It can only call the tools this task already has, through the same approvals. Up to 30 tool calls and 2 minutes per script." };
         var autoSkills = new CheckBox { Content = Wrapped("Use matching skills from Claude, Codex and shared folders automatically"),
@@ -213,7 +215,7 @@ public partial class MainWindow
                 MaxTotalAttempts = totalTries.SelectedItem is int total ? total : settings.MaxTotalAttempts,
                 ManualAgent = manual.SelectedItem is Agent choice ? choice : settings.ManualAgent,
                 OutputStyle = style.SelectedItem as string ?? settings.OutputStyle, JevRouting = jev.IsChecked == true, AutoSkills = autoSkills.IsChecked == true,
-                JevPrivacy = jevPrivacy.IsChecked == true && jev.IsChecked == true, JevScreen = jevScreen.IsChecked == true, CodeMode = codeMode.IsChecked == true,
+                JevPrivacy = jevPrivacy.IsChecked == true && jev.IsChecked == true, JevScreen = jevScreen.IsChecked == true, CodeMode = codeMode.IsChecked == true, DesktopControl = desktopControl.IsChecked == true,
                 UpdateNotify = notify.IsChecked == true, UpdateFolder = updateFolder.Text.Trim(),
                 UserName = userName.Text.Trim().Length > 0 ? userName.Text.Trim() : settings.UserName, Theme = chosenTheme,
                 UserBubble = userBubble.Text.Trim().Length == 0 || Appearance.Parse(userBubble.Text) is not null ? userBubble.Text.Trim() : settings.UserBubble,
@@ -395,7 +397,7 @@ public partial class MainWindow
             Fold("When a model fails", "Hand off automatically, tries per model and per task", "", escalate,
                 new TextBlock { Text = "Tries per model" }, perAgent, new TextBlock { Text = "Tries per task, all models together" }, totalTries),
             Fold("Advanced", "Parallel tasks, answer length, Jev, code mode, auto skills", "", new TextBlock { Text = "Orchestrate parallel tasks" }, concurrency,
-                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, jevPrivacy, jevScreen, codeMode, autoSkills));
+                new TextBlock { Text = "Answer length (Smart and Token-max modes)" }, style, jev, jevPrivacy, jevScreen, codeMode, desktopControl, autoSkills));
 
         var appearancePage = Page("Appearance", "", () => "Theme: " + chosenTheme);
         Section(appearancePage, "You", new TextBlock { Text = "Your name" }, userName);
