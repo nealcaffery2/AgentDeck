@@ -245,10 +245,14 @@ public partial class MainWindow
         var wasSelected = tab == selectedBrowserTab;
         DropBrowserTab(tab);
         var fresh = new BrowserTab();
-        fresh.Web.Loaded += async (_, _) =>
+        // Once only: popping the browser out or docking it back raises Loaded again, and that must not reload the crash-time page.
+        RoutedEventHandler? reopen = null;
+        reopen = async (_, _) =>
         {
+            fresh.Web.Loaded -= reopen;
             if (await StartBrowserTabAsync(fresh) && address is { Scheme: "http" or "https" }) fresh.Web.CoreWebView2.Navigate(address.AbsoluteUri);
         };
+        fresh.Web.Loaded += reopen;
         browserTabs.Insert(index, fresh);
         browserPages.Children.Add(fresh.Web);
         if (wasSelected || selectedBrowserTab is null) SelectBrowserTab(fresh); else { fresh.Web.Visibility = Visibility.Collapsed; RefreshBrowserTabs(); }

@@ -46,16 +46,24 @@ internal static class BrowserProxy
             }
         });
 
+        void Refuse(JsonNode? request, string why) => ToClient(new JsonObject
+        {
+            ["jsonrpc"] = "2.0", ["id"] = request?["id"]?.DeepClone(),
+            ["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = why } } }
+        }.ToJsonString());
+
         while (stdin.ReadLine() is string input)
         {
             if (string.IsNullOrWhiteSpace(input)) continue;
             JsonNode? request = null;
             try { request = JsonNode.Parse(input); } catch (System.Text.Json.JsonException) { }
-            if (request?["method"]?.GetValue<string>() != "tools/call" || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
+            var call = request?["method"]?.GetValue<string>() == "tools/call";
+            if (call && NavigationRefusal(request!["params"]?["name"]?.GetValue<string>() ?? "", request["params"]?["arguments"]) is { } refused) { Refuse(request, refused); continue; }
+            if (!call || !Vault.HasPlaceholder(input)) { ToChild(input); continue; }
             try
             {
                 // A script or navigation tool could hand the real value straight back (or to another site), so only typing tools get one.
-                var tool = request["params"]?["name"]?.GetValue<string>() ?? "";
+                var tool = request!["params"]?["name"]?.GetValue<string>() ?? "";
                 if (!FillTool(tool)) throw new InvalidOperationException($"Saved logins can only be typed into a page (fill, fill_form or type_text), not passed to '{tool}'.");
                 var host = await SelectedHostAsync(ToChild);
                 using var store = OpenStore();
@@ -69,17 +77,24 @@ internal static class BrowserProxy
             }
             catch (InvalidOperationException ex)
             {
-                // Refuse without touching the browser. The model sees why, never a secret.
-                ToClient(new JsonObject
-                {
-                    ["jsonrpc"] = "2.0", ["id"] = request?["id"]?.DeepClone(),
-                    ["result"] = new JsonObject { ["isError"] = true, ["content"] = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = ex.Message } } }
-                }.ToJsonString());
+                Refuse(request, ex.Message); // without touching the browser: the model sees why, never a secret
             }
         }
         try { childIn.Close(); child.WaitForExit(3000); } catch (Exception) { }
         await Task.WhenAny(pump, Task.Delay(1000));
         return 0;
+    }
+
+    /// <summary>Why a page-opening call is refused, or null. Only http and https: file:// and the like would let a snapshot read local
+    /// files that file_read guards, and an init script is code the tool list never allows.</summary>
+    internal static string? NavigationRefusal(string tool, JsonNode? args)
+    {
+        if (tool is not ("navigate_page" or "new_page")) return null;
+        if (args?["initScript"] is { } script && script.ToString().Length > 0) return $"Refused: '{tool}' cannot run an init script.";
+        if (args?["url"] is not { } raw) return null; // back, forward and reload carry no URL
+        var url = raw.GetValueKind() == System.Text.Json.JsonValueKind.String ? raw.GetValue<string>().Trim() : "";
+        return url == "about:blank" || Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? null
+            : $"Refused: '{tool}' only opens http or https pages.";
     }
 
     internal static bool FillTool(string name) => name is "fill" or "fill_form" || name.StartsWith("type", StringComparison.Ordinal);

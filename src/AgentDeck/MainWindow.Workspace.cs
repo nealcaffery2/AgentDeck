@@ -400,8 +400,14 @@ public partial class MainWindow
 
     // After a saved login is typed into a page, a script that reads field values could carry the password off the page (scrubbing only covers
     // text that comes back). Heuristic: on that site, scripts naming passwords or reading values are refused; clicking submit still works.
-    [System.Text.RegularExpressions.GeneratedRegex(@"password|\.value\b|FormData|\.elements\b|getAttribute\s*\(\s*['""]value|outerHTML", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    // Plain "value" also catches el['value'], defaultValue and getAttribute('value'). Best effort only: every script still needs approval.
+    [System.Text.RegularExpressions.GeneratedRegex(@"password|value|FormData|\.elements\b|\.forms\b|innerHTML|outerHTML|querySelectorAll\s*\(\s*['""`][^'""`]*input", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     internal static partial System.Text.RegularExpressions.Regex ReadsFields();
+
+    // When a saved login or code was last typed into each host, for any task: a screenshot sent to a paired PC could show it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> vaultTypedAt = new(StringComparer.OrdinalIgnoreCase);
+    internal static void MarkVaultTyped(string? host) { if (host is not null) vaultTypedAt[host] = DateTime.UtcNow; }
+    internal static bool VaultTypedRecently(string? host) => host is not null && vaultTypedAt.TryGetValue(host, out var at) && DateTime.UtcNow - at < TimeSpan.FromMinutes(5);
 
     internal static string ClipScript(string text, int max) => text.Length <= max ? text : text[..max] + $"\n[{text.Length - max:N0} more characters not shown]";
 
@@ -537,7 +543,8 @@ public partial class MainWindow
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
                 async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, true)).Ok;
-                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)));
+                // BrowserDownloadAsync has no token of its own, so Stop ends the run here and the download winds down on its own timeout.
+                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800))).WaitAsync(ct);
             }
             case "browser_read":
             {
@@ -609,6 +616,7 @@ public partial class MainWindow
         try { value = Vault.Resolve($"{{{{vault:{label}.{field}}}}}", entries, host, audit); }
         catch (InvalidOperationException ex) { return "Error: " + ex.Message.Replace("in Chrome", "in the Browser tab"); }
         var result = System.Text.Json.JsonSerializer.Deserialize<string>(await PageScriptAsync(web.CoreWebView2, Vault.FillScript(selector, field, value, host!)));
+        if (result == "ok") MarkVaultTyped(host);
         return result == "ok" ? $"Filled the {(field == "code" ? "2FA code" : field)} for {label} on {host}." : "Error: " + result + ".";
     }
 

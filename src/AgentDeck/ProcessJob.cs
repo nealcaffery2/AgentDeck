@@ -7,6 +7,8 @@ namespace AgentDeck;
 // KILL_ON_JOB_CLOSE ties them to this process: when AgentDeck exits for any reason (crash, Task Manager, sign-out) Windows
 // closes the job handle and ends them, so nothing is left running in the background. AgentDeck itself is never in the job,
 // and only processes passed to Add join it, so apps the user opens (Explorer, files, Obsidian) are never ended with it.
+// The terminal's shell is left out on purpose, so apps a user starts from it outlive AgentDeck.
+// Known gap: a child joins after Process.Start returns, so anything it spawns in that first moment escapes the job.
 internal static class ProcessJob
 {
     private const int ExtendedLimitInformation = 9;
@@ -24,16 +26,13 @@ internal static class ProcessJob
     internal static void Add(Process? process)
     {
         if (process is null || Job.Value == 0) return;
-        try { if (!process.HasExited) AssignProcessToJobObject(Job.Value, process.Handle); }
+        try
+        {
+            // A failed join leaves the child alive after AgentDeck exits; leave a trace so that is findable.
+            if (!process.HasExited && !AssignProcessToJobObject(Job.Value, process.Handle))
+                Trace.WriteLine($"ProcessJob: could not add process {process.Id} to the job (Win32 error {Marshal.GetLastWin32Error()}).");
+        }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }
-    }
-
-    /// <summary>For children started with CreateProcess directly (the terminal's pseudo console): the raw process handle.</summary>
-    internal static void AddHandle(nint process)
-    {
-        if (process == 0 || Job.Value == 0) return;
-        try { AssignProcessToJobObject(Job.Value, process); }
-        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { }
     }
 
     private static nint Create()

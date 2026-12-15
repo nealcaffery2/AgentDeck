@@ -170,6 +170,8 @@ public partial class MainWindow
             }
             (sx, sy) = ((int)(element.Bounds.Left + element.Bounds.Width / 2), (int)(element.Bounds.Top + element.Bounds.Height / 2));
             if (!await DesktopControl.BringToFrontAsync(handle, ct)) return $"Error: could not bring {window.Label} to the front.";
+            // As on the coordinate path: another window may now cover the element's center, and the click would land in it.
+            if (DesktopControl.WindowAt(sx, sy) != handle) return $"Error: \"{element.Name}\" in {window.Label} is covered or has moved. Call desktop_elements again.";
         }
         else
         {

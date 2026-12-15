@@ -38,7 +38,10 @@ public partial class MainWindow
                     ct.ThrowIfCancellationRequested();
                     if (activeRun is not null || preparing) return "Error: the owner is busy with another task.";
                     if (!ReviewToolAction("Remote browser request", "A paired computer requests " + name + " in this computer's browser.", args, ct)) return "Error: the owner declined this action.";
-                    await OpenBrowserForAgentAsync();
+                    var web = await OpenBrowserForAgentAsync();
+                    // A scrub cannot redact pixels: right after a saved login or code was typed, the field (or a show-password toggle) may be on screen.
+                    if (name == "browser_screenshot" && VaultTypedRecently(web.Source?.IdnHost))
+                        return "Error: a saved login was typed into this page in the last few minutes, so a screenshot is refused. Use browser_read instead.";
                     if (name == "browser_screenshot") return await CaptureBrowserToolAsync(true);
                     // This PC's own saved secrets come out here, before the page leaves for the paired PC (and any screen it runs).
                     return Vault.Scrub(await AgentTool(name, args, ct), Vault.Secrets(store));
