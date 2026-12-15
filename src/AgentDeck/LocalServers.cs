@@ -17,6 +17,8 @@ internal static class LocalServers
         ("LM Studio", "http://127.0.0.1:1234/v1/"),
         ("Lemonade", "http://127.0.0.1:13305/v1/"),
         ("Lemonade", "http://127.0.0.1:8000/api/v1/"),
+        // Magnitude's control node serves the same OpenAI-compatible API on 8080; it runs on Apple Silicon, so on Windows it arrives over a tunnel to 127.0.0.1.
+        // The name stays: it is part of each model's id, and saved OffModels entries match on it.
         ("llama.cpp server", "http://127.0.0.1:8080/v1/"),
     ];
 
