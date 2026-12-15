@@ -65,6 +65,7 @@ public partial class MainWindow
         try
         {
             voiceServer = Process.Start(start);
+            ProcessJob.Add(voiceServer); // a voice model holds GBs of graphics memory; it must not outlive AgentDeck
             voiceServerEngine = engine + "@" + host;
             Dispatcher.ShutdownStarted -= OnShutdownStopVoice;
             Dispatcher.ShutdownStarted += OnShutdownStopVoice;

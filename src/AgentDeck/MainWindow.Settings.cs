@@ -141,7 +141,7 @@ public partial class MainWindow
         };
 
         var captureChats = new CheckBox { Content = Wrapped("Save chats to the second brain's raw/ folder (agents turn them into wiki notes when asked)"), IsChecked = settings.CaptureChats };
-        var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key)"), IsChecked = settings.BrainSearch };
+        var brainSearch = new CheckBox { Content = Wrapped("Second brain search: run qmd on this PC so agents can search the wiki (free, no key; the first time it asks before installing Node.js and qmd)"), IsChecked = settings.BrainSearch };
 
         // Updates
         var notify = new CheckBox { Content = "Tell me when a newer AgentDeck build is ready", IsChecked = settings.UpdateNotify, Margin = new Thickness(0, 0, 0, 8) };
@@ -155,7 +155,7 @@ public partial class MainWindow
             checkNow.IsEnabled = false; updateStatus.Text = "Checking…";
             await CheckOnlineAsync();
             checkNow.IsEnabled = true;
-            updateStatus.Text = CheckForUpdate(true) is { } newer ? $"Newer build found: {newer}." : $"You are on the newest build (v{Running}).";
+            updateStatus.Text = await CheckForUpdateAsync(true) is { } newer ? $"Newer build found: {newer}." : $"You are on the newest build (v{Running}).";
             restartNow.Content = OnlineNewer && pendingUpdate is null ? "Update (download and install)" : "Refresh (restart AgentDeck)";
         };
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
@@ -230,12 +230,13 @@ public partial class MainWindow
             store.Save("notify", this.notify);
             store.Save("settings", settings);
             ApplyJarvis();
-            if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library);
+            if (settings.BrainSearch && !Connectors.BrainUp) _ = StartBrainSearch(Library, userAsked: true);
+            else if (!settings.BrainSearch) StopBrainSearch(); // off means the qmd server stops now, not at the next restart
             BrowserTool.Enabled = settings.BrowserAccess;
             BrowserDriver.Control = BrowserTool.Control = settings.BrowserControl;
             ApplyAppearance();
             if (activeRun is null) RenderAll(); // re-rendering mid-run would detach the reply that is still streaming
-            CheckForUpdate(false);
+            _ = CheckForUpdateAsync(false);
             CloseSettings(this, new RoutedEventArgs());
             UpdateHealth();
         }

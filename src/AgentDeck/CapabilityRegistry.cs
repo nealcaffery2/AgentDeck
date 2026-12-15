@@ -14,6 +14,26 @@ internal sealed record Capability(string Name, string Description, string Ecosys
 
 internal static partial class CapabilityRegistry
 {
+    private static readonly TimeSpan CacheLife = TimeSpan.FromSeconds(30);
+    private static readonly object CacheLock = new();
+    private static (string? Root, DateTime At, Capability[] Found)? cache;
+
+    /// <summary>The last scan for this project folder if it is under 30 seconds old, else null.</summary>
+    public static Capability[]? Cached(string? root)
+    {
+        lock (CacheLock)
+            return cache is { } c && string.Equals(c.Root, root, StringComparison.OrdinalIgnoreCase) && DateTime.UtcNow - c.At < CacheLife ? c.Found : null;
+    }
+
+    /// <summary>Discover, reusing a scan from the last 30 seconds. Fresh installs of a skill show up within that time.</summary>
+    public static Capability[] DiscoverCached(string? root)
+    {
+        if (Cached(root) is { } found) return found;
+        found = Discover(root);
+        lock (CacheLock) cache = (root, DateTime.UtcNow, found);
+        return found;
+    }
+
     public static Capability[] Discover(string? root)
     {
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

@@ -32,13 +32,13 @@ public partial class MainWindow
         var context = text.Length == 0 ? "" : "Shared library, MAIN.md (applies to every project):\n" + Cap(text, 4000) + "\n";
         var guide = Path.Combine(Library, "FIELD_GUIDE.md");
         if (File.Exists(guide) && File.ReadAllLines(guide).Skip(1).Where(l => l.Trim().Length > 0).TakeLast(GuideLines).ToArray() is { Length: > 0 } lessons)
-            context += "Field guide (lessons agents learned; follow them):\n" + string.Join("\n", lessons) + "\n";
+            context += "Field guide (lessons the user approved; follow them):\n" + string.Join("\n", lessons) + "\n";
         if (Root is { } root && File.Exists(Path.Combine(root, "DECISIONS.md")))
             context += "Project DECISIONS.md (owned by the planner; follow it, do not rewrite it):\n" + Cap(File.ReadAllText(Path.Combine(root, "DECISIONS.md")).Trim(), 4000) + "\n";
         if (Directory.Exists(Path.Combine(Library, "wiki")))
             context += $"Second brain (the user's Obsidian vault): {Library}. Read wiki/personal/profile.md and wiki/index.md first, and follow the vault's CLAUDE.md if it has one. Search its wiki/ for background before asking; save notes worth keeping there as markdown, one idea per note.\n";
-        return context + "To record a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
-            "When you plan and make a design decision for this project, add a ```decision block; AgentDeck appends it to DECISIONS.md.\n";
+        return context + "To suggest a lasting lesson for all agents, add a ```field-guide block (one short line per lesson). " +
+            "When you plan and make a design decision for this project, add a ```decision block. The user decides whether either is saved.\n";
     }
 
     private const int GuideLines = 60;
@@ -47,25 +47,58 @@ public partial class MainWindow
     private static partial System.Text.RegularExpressions.Regex LessonBlocks();
 
     // Cursor's swarm lessons: one shared, line-capped field guide for every agent, and a planner-owned DECISIONS.md per project.
-    internal void Learn(string output)
+    // Both are fed back into every later prompt with "follow them", so text from an agent (which may have read a hostile web page) is only
+    // ever offered: it is saved when the user clicks Save. fromUser: the user typed it (thumbs-down feedback), so it is saved directly.
+    internal void Learn(string output, bool fromUser = false)
     {
         foreach (System.Text.RegularExpressions.Match m in LessonBlocks().Matches(output))
         {
-            var lines = m.Groups[2].Value.Split('\n').Select(x => x.Trim().TrimStart('-', ' ')).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
+            var lines = m.Groups[2].Value.Split('\n').Select(x => TextSafety.Clean(x.Trim().TrimStart('-', ' '))).Where(x => x.Length > 0).Take(10).Select(x => "- " + Cap(x, 300)).ToArray();
             if (lines.Length == 0) continue;
-            if (m.Groups[1].Value == "field-guide")
-            {
-                var file = Path.Combine(Library, "FIELD_GUIDE.md");
-                var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
-                File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
-                Log($"Field guide learned {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
-            }
-            else if (Root is { } root)
-            {
-                File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
-                Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
-            }
+            var decision = m.Groups[1].Value == "decision";
+            if (decision && (Root is null || (RunMode.SelectedItem as string ?? "Ask") == "Ask")) continue; // read-only chats never write into the user's repo
+            if (fromUser) SaveLessons(decision, lines, Root);
+            else ProposeLessons(decision, lines, Root);
         }
+    }
+
+    private void SaveLessons(bool decision, string[] lines, string? root)
+    {
+        if (!decision)
+        {
+            var file = Path.Combine(Library, "FIELD_GUIDE.md");
+            var old = File.Exists(file) ? File.ReadAllLines(file).Skip(1) : [];
+            File.WriteAllLines(file, old.Where(l => l.Trim().Length > 0).Concat(lines).TakeLast(GuideLines).Prepend("# Field guide")); // oldest lessons fall off
+            Log($"Field guide saved {lines.Length} {(lines.Length == 1 ? "lesson" : "lessons")}");
+        }
+        else if (root is not null)
+        {
+            File.AppendAllLines(Path.Combine(root, "DECISIONS.md"), lines.Select(l => $"{l} ({DateTime.Now:yyyy-MM-dd})"));
+            Log($"Recorded {lines.Length} {(lines.Length == 1 ? "decision" : "decisions")} in DECISIONS.md");
+        }
+    }
+
+    /// <summary>A card under the answer with the exact lines and Save / Dismiss. Nothing is written until Save.</summary>
+    private void ProposeLessons(bool decision, string[] lines, string? root)
+    {
+        var card = new Border { Background = (System.Windows.Media.Brush)FindResource("Panel"), BorderBrush = (System.Windows.Media.Brush)FindResource("Line"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 10, 14, 10), Margin = new Thickness(0, 0, 0, 12), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left };
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock { Text = decision ? $"An agent suggested adding this to DECISIONS.md in {Path.GetFileName(root!.TrimEnd('\\', '/'))}:" : "An agent suggested a lesson for every future prompt (FIELD_GUIDE.md):",
+            FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = string.Join("\n", lines), TextWrapping = TextWrapping.Wrap, Foreground = (System.Windows.Media.Brush)FindResource("Muted"), Margin = new Thickness(0, 6, 0, 8) });
+        var save = new Button { Content = "Save", Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
+        var dismiss = new Button { Content = "Dismiss", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(12, 5, 12, 5) };
+        System.Windows.Automation.AutomationProperties.SetName(save, decision ? "Save decision" : "Save lesson");
+        save.Click += (_, _) =>
+        {
+            try { SaveLessons(decision, lines, root); Conversation.Children.Remove(card); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { save.Content = "Could not save"; App.LogError(ex); }
+        };
+        dismiss.Click += (_, _) => Conversation.Children.Remove(card);
+        stack.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { save, dismiss } });
+        card.Child = stack;
+        Conversation.Children.Add(card);
     }
 
     internal string[] LibraryFiles() => Directory.EnumerateFiles(Library, "*.md", SearchOption.AllDirectories)
@@ -73,11 +106,31 @@ public partial class MainWindow
         .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p.StartsWith('.')) && f != "MAIN.md")
         .Order(StringComparer.OrdinalIgnoreCase).Take(300).ToArray();
 
+    // Reads every SKILL.md on this PC, so a 30 second cache keeps typing after "/" from rescanning the disk on each keystroke.
     internal Capability[] AttachableSkills()
     {
-        try { return CapabilityRegistry.Discover(Root).Where(c => c.Kind == "Skill" && c.Portable).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToArray(); }
+        try { return Attachable(CapabilityRegistry.DiscoverCached(Root)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
+
+    private static Capability[] Attachable(Capability[] all) => all.Where(c => c.Kind == "Skill" && c.Portable).OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    /// <summary>The cached skills when fresh, else null after starting a scan off the UI thread that calls <paramref name="ready"/> on the UI thread.</summary>
+    private Capability[]? AttachableSkillsOrScan(Action ready)
+    {
+        var root = Root;
+        if (CapabilityRegistry.Cached(root) is { } cached) return Attachable(cached);
+        if (skillScan is { IsCompleted: false }) return null; // one scan at a time; it refreshes the popup when it ends
+        skillScan = Task.Run(() =>
+        {
+            try { CapabilityRegistry.DiscoverCached(root); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+            Dispatcher.BeginInvoke(ready);
+        });
+        return null;
+    }
+
+    private Task? skillScan;
 
     // Attached library files, attached skills and any extra notes in the agent's folder.
     internal string AgentKnowledge(AgentProfile agent)

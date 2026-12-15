@@ -197,6 +197,29 @@ internal static class TeamWorkers
             text.Length > ResultLimit ? text[..(ResultLimit - 6)] + "\n[cut]" : text, state, model, edits, validationExit), replace: Result(folder, request) is null);
     }
 
+    /// <summary>Deletes job records (requests, results, running and cancel markers) and stray temp files last written before the cutoff.
+    /// Worker offers stay: each PC keeps rewriting its own. Returns how many files went.</summary>
+    internal static int Prune(string folder, DateTime cutoffUtc)
+    {
+        var removed = 0;
+        try
+        {
+            var dir = WorkerDirectory(folder);
+            if (!Directory.Exists(dir)) return 0;
+            foreach (var file in new DirectoryInfo(dir).EnumerateFiles())
+            {
+                var name = file.Name;
+                var record = name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && new[] { "request-", "code-", "review-", "result-", "running-", "cancel-" }.Any(p => name.StartsWith(p, StringComparison.Ordinal));
+                if (!record || (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.LastWriteTimeUtc >= cutoffUtc) continue;
+                try { file.Delete(); removed++; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return removed;
+    }
+
     private static void CheckWorker(TeamWorkRequest request, string machine)
     {
         if (!Same(request.To, machine)) throw new InvalidOperationException("This request is addressed to another worker.");
