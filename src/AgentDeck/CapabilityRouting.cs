@@ -15,8 +15,15 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (goal is not null && Regex.IsMatch(text, @"^(try again|retry|continue|do it|go ahead|start|yes|pause it|resume it|change that|update it)\b", RegexOptions.IgnoreCase)) text += "\n" + goal;
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
         var edit = Has(@"\b(fix|edit|change|implement|refactor|build|write|create)\b.{0,100}\b(code|app|component|repo|script|function|website|frontend|backend|file)\b");
-        var generate = !edit && Has(@"\b(generate|draw|render|make|create|design)\b.{0,70}\b(image|picture|illustration|logo|thumbnail|artwork)\b");
-        var browser = Has(@"\b(scrape|browse|look up|search the web|visit|open the site|research|verify online|check online)\b") || Has(@"https?://")
+        // A document to hand over (PDF, Word, Excel, CSV): document_create makes it. "create a Word document file" is not a code edit.
+        var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
+            || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
+        if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
+        var generate = !edit && (Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce)\b.{0,70}\b(image|picture|pic|photo|illustration|logo|thumbnail|artwork|poster|wallpaper|icon|banner|meme|avatar|portrait|sticker|cover art|drawing|painting)s?\b")
+            || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
+        var browser = Has(@"\b(scrape|browse|look up|search the web|search online|google|visit|open the site|research|verify online|check online|surf the web)\b") || Has(@"https?://")
+            || Has(@"\b(go to|open|visit|search|check|find .{0,40} on|look .{0,20} on|shop on|buy .{0,40} on|order .{0,40} (on|from))\b\W{0,3}(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|facebook marketplace|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")
+            || Has(@"\bgo to [a-z0-9-]+\.(com|net|org|io|ai|co|dev|gov|edu)\b")
             || Has(@"\b(open|go to|pull up|put on|play|navigate to|load)\b.{0,60}\b(in|on|with) (?:the |my |agentdeck'?s? )*(browser|br(?:ow|wo|o)s?w?e?r|site|website)\b")
             || Has(@"\b(current|latest|this week|today|up.to.date|recent)\b.{0,100}\b(information|sources|documentation|release|reports?|availability|news|prices|weather|listings|trends|rates|channels|videos)\b");
         // Fetching a file is real execution: a model that can only talk must never be handed it. No link given means the agent has to find one first.
@@ -32,18 +39,18 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         if (scheduledRequest && !Has(@"\b(now|first|also)\b")) edit = false;
         var routines = scheduledRequest || !edit && Has(@"\b(schedule|remind me|routines?|every (day|week|weekday|morning|monday|hour))\b");
         var connector = Has(@"\b(send|read|search|update|add|check)\b.{0,80}\b(email|gmail|slack|notion|calendar|google drive|crm|salesforce)\b") || Connectors.All.Any(c => text.Contains(c.Name, StringComparison.OrdinalIgnoreCase));
-        var desktop = Has(@"\b(remote into|control my (computer|desktop)|use my (computer|desktop)|click.{0,35}desktop|open.{0,35}desktop app)\b");
+        var desktop = Has(@"\b(remote into|control my (computer|desktop|pc|screen|mouse)|use my (computer|desktop|pc|screen|mouse)|take over my (screen|computer|desktop|pc|mouse)|click.{0,35}desktop|open.{0,35}desktop app|click around (in|on) )\b");
         // Scheduling describes future work; the scheduled prompt is analyzed again when it actually runs.
         if (routines && !edit && !Has(@"\b(now|first|also)\b")) { browser = false; files = false; terminal = false; generate = false; connector = false; download = false; }
         var target = Has(@"\b(remote computer|remote browser|home computer.*browser|home pc.*browser)\b") ? ToolTarget.RemoteComputer
             : Has(@"\b(my browser|my chrome|my brave|existing browser|personal browser)\b") ? ToolTarget.PersonalBrowser : ToolTarget.Embedded;
         var tier = Smart.Heuristic(prompt).Item1;
-        if (browser || files || terminal || routines || generate || connector || download) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
+        if (browser || files || terminal || routines || generate || connector || download || document) tier = (Tier)Math.Max((int)tier, (int)Tier.Standard);
         var management = Has(@"\b(add|attach|learn|change|update|rename|connect|call yourself)\b.{0,70}\b(skill|skills|connection|connections|your name|your role|yourself)\b");
         // The wider agent toolkit (what ChatGPT, Claude, Grok, Gemini, Venice and Manus offer), mapped onto what AgentDeck can run.
         var research = !routines && Has(@"\b(deep research|research report|in-depth (report|analysis|research)|comprehensive (report|overview|analysis)|literature review|market research|due diligence|compare .{0,40}sources|find everything)\b");
         var codeRun = !routines && (Has(@"\b(analy[sz]e|chart|graph|plot|visuali[sz]e|pivot|regression|statistics|summari[sz]e)\b.{0,60}\b(data|dataset|csv|spreadsheet|excel|xlsx|table|numbers|sales|metrics)\b")
-            || Has(@"\b(create|make|build|generate|export|convert)\b.{0,60}\b(spreadsheet|excel|xlsx|csv|word doc(ument)?|docx|powerpoint|pptx|slide deck|slides|pdf)\b"));
+            || Has(@"\b(create|make|build|generate|export|convert)\b.{0,60}\b(powerpoint|pptx|slide deck|slides)\b"));
         var reasoning = Has(@"\b(prove|proof|derive|derivation|solve (this|the|for)|integral|equation|step.by.step|optimi[sz]e|big.o|complexity|puzzle|logic problem)\b");
         var speech = !routines && (Has(@"\b(read (this|it|that) (aloud|out loud)|text.to.speech|tts|voice ?over|narrat(e|ion)|say (this|it) out loud|audio version)\b")
             || Has(@"\b(make|create|generate|record|produce)\b.{0,40}\b(audio|voice|mp3|wav|spoken)\b.{0,30}\b(file|clip|recording|message|saying|that says|of)\b"));
@@ -57,6 +64,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             || Has(@"\b(compute mesh|peer compute|paired devices?|my (other )?(computers|devices)|mesh (nodes|status|jobs)|routing (for|of) (this|that))\b");
         if (research) browser = true;
         if (codeRun) terminal = true;
+        // A document alone needs document_create, not a shell: CodeRun offers the tool, terminal stays as the request had it.
+        if (document && !routines) codeRun = true;
         if (research || reasoning) tier = Tier.Heavy;
         var github = Has(@"\b(github|git (status|fetch|pull|push)|(?:sync|pull|push|fetch) (?:the |this |my )?(?:repo|repository|commits|changes))\b");
         // "my email", "my inbox": the person's own mailbox, which needs an app connector (AgentMail is the agent's own inbox).

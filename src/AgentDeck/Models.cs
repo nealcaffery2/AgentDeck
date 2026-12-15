@@ -32,7 +32,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null,
     bool Jarvis = false, string JarvisVoice = "bm_george",
     string JarvisEngine = "kokoro", string JarvisServer = "", bool JarvisShare = false,
-    bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false);
+    bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false, bool DesktopControl = false);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch
