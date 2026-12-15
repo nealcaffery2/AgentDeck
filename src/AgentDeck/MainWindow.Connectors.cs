@@ -305,7 +305,7 @@ public partial class MainWindow
             Muted(Connectors.OnPath(Connectors.PhoneHarness) ? "phone-harness is installed." : "phone-harness is not on PATH yet."),
             Link("Install guide", "https://github.com/phone-harness/phone-harness"));
         var error = new TextBlock { Foreground = Brushes.IndianRed, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8, 0, 0) };
-        var save = new Button { Content = "Save connectors", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
+        var save = new Button { Content = "Save connectors", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 12, 0, 0) };
         save.Click += async (_, _) =>
         {
             save.IsEnabled = false;

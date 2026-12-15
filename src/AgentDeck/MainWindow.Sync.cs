@@ -191,7 +191,7 @@ public partial class MainWindow
             var pick = new Microsoft.Win32.OpenFileDialog { Filter = "Pictures|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files|*.*" };
             if (pick.ShowDialog(this) == true) background.Text = pick.FileName;
         };
-        var save = new Button { Content = "Save project settings", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Canvas"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 0) };
+        var save = new Button { Content = "Save project settings", Background = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("OnAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 16, 0, 0) };
         var body = new StackPanel { Margin = new Thickness(20) };
         void Note(string text) => body.Children.Add(new TextBlock { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
         body.Children.Add(new TextBlock { Text = "Project name" });

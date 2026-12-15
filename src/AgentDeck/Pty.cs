@@ -51,6 +51,7 @@ internal sealed class Pty : IDisposable
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 CloseHandle(info.hThread);
                 process = info.hProcess;
+                ProcessJob.AddHandle(info.hProcess); // the shell and whatever it runs close with AgentDeck, even after a crash
             }
             finally { Marshal.FreeHGlobal(environment); }
             // Only now: the console and the child hold their own ends, and ours would stop EOF from ever arriving.

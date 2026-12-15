@@ -565,7 +565,7 @@ internal static class WorkspaceUiChecks
         Require(window.MainContext().Contains("wrangler") && window.LibraryFiles().Contains(Path.Combine("clozr", "deploy.md"))
             && knowledge.Contains("Clozr deploys from main") && knowledge.Contains("Terse replies"),
             "MAIN.md reaches every run; agents read their attached library files and extra notes in their folder");
-        for (var i = 0; i < 65; i++) window.Learn($"ok\n```field-guide\n- lesson {i}\n```");
+        for (var i = 0; i < 65; i++) window.Learn($"ok\n```field-guide\n- lesson {i}\n```", fromUser: true);
         var guide = File.ReadAllLines(Path.Combine(window.Library, "FIELD_GUIDE.md"));
         Require(guide.Length == 61 && guide[0] == "# Field guide" && guide[^1] == "- lesson 64" && window.MainContext().Contains("- lesson 64") && !window.MainContext().Contains("- lesson 4\n"),
             "Agents add lessons to a shared FIELD_GUIDE.md capped at 60 lines, and every run reads it");

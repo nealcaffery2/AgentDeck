@@ -75,9 +75,9 @@ public partial class MainWindow
     {
         var bar = new StackPanel { Orientation = Orientation.Horizontal };
         Button? copy = null;
-        copy = ActionButton(CopyIcon, "Copy", () =>
+        copy = ActionButton(CopyIcon, "Copy", async () =>
         {
-            if (TryCopy(TextSafety.Answer(entry.Text))) Copied(copy!);
+            if (await TryCopyAsync(TextSafety.Answer(entry.Text))) Copied(copy!);
             else ComposerStatus.Text = "Copy failed. Try again.";
         });
         bar.Children.Add(copy);
