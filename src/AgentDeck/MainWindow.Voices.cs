@@ -102,7 +102,8 @@ public partial class MainWindow
         if (!File.Exists(path))
         {
             if (await LoadVoiceAsync(null) is not { } model) return null;
-            var pcm = await model.SynthesizeAsync(text, KokoroVoiceManager.GetVoice(voice));
+            // Counted like any render, so turning Jarvis off cannot dispose the model mid-sentence.
+            if (await KokoroAsync(model, text, voice) is not { } pcm) return null;
             Directory.CreateDirectory(VoiceRoot);
             using var file = new WaveFileWriter(path, new WaveFormat(24000, 16, 1));
             file.Write(pcm, 0, pcm.Length);

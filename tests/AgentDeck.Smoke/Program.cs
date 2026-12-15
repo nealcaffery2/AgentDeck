@@ -51,6 +51,9 @@ static async Task<int> RunAsync(string[] args)
         await SweepPerfChecks.RunAsync();
         await DocumentChecks.RunAsync();
         await SweepDesktopChecks.RunAsync();
+        await ReviewBrowserChecks.RunAsync();
+        await ReviewRoutingChecks.RunAsync();
+        await ReviewPerfChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();
         await DelegationChecks.RunAsync();

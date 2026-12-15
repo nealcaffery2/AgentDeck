@@ -543,8 +543,7 @@ public partial class MainWindow
                 if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == WorkspaceSession.Current.Value?.AgentId)) == Approvals.ReadOnly)
                     return "Error: this agent is read only, so it cannot download files.";
                 async Task<bool> Approve(string question) => (await ApproveAsync("Save this file?", question, true)).Ok;
-                // BrowserDownloadAsync has no token of its own, so Stop ends the run here and the download winds down on its own timeout.
-                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800))).WaitAsync(ct);
+                return await BrowserDownloadAsync(args["url"]?.GetValue<string>(), args["click"]?.GetValue<string>(), Approve, TimeSpan.FromSeconds(Num("timeout_seconds", 300, 1800)), ct: ct);
             }
             case "browser_read":
             {
