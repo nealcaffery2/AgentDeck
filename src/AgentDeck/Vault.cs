@@ -57,11 +57,17 @@ internal static partial class Vault
         return site.StartsWith("www.") ? site[4..] : site;
     }
 
+    // Exactly the saved host (and its www. twin, since NormalizeSite strips www.). Subdomains do not match: any subdomain of a big
+    // site can be someone else's page (user content, hosted apps), and a login saved for one host is not a login for all of them.
     public static bool HostMatches(string site, string host)
     {
-        host = host.ToLowerInvariant();
-        return host == site || host.EndsWith("." + site);
+        host = host.ToLowerInvariant().TrimEnd('.');
+        site = site.ToLowerInvariant();
+        return host == site || host == "www." + site;
     }
+
+    /// <summary>Pages a saved login may be typed into: https, or plain http on this PC only (nothing on the network can read loopback).</summary>
+    public static bool SecurePage(Uri page) => page.Scheme == Uri.UriSchemeHttps || page.Scheme == Uri.UriSchemeHttp && page.IsLoopback;
 
     public static bool HasPlaceholder(string text) => text.Contains("{{vault:");
 
@@ -134,6 +140,7 @@ internal static partial class Vault
     public static List<string> Secrets(DeckStore store)
     {
         var found = new List<string>(KeyValues());
+        found.AddRange(Connectors.SecretValues());
         foreach (var entry in Load(store))
             try
             {
@@ -156,7 +163,8 @@ internal static partial class Vault
         static string Js(string s) => System.Text.Json.JsonSerializer.Serialize(s);
         return $$"""
             (() => {
-              if (location.hostname !== {{Js(host)}}) return 'the page changed before the fill, nothing was typed';
+              const local = location.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+              if ((location.protocol !== 'https:' && !local) || location.hostname !== {{Js(host)}}) return 'the page changed before the fill, nothing was typed';
               const field = {{Js(field)}};
               const pick = {
                 password: 'input[type=password]',

@@ -13,11 +13,13 @@ internal sealed record GpuOffer(string Provider, string Id, string Gpu, double V
 internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "");
 
 // Rent a GPU machine that runs Ollama, with the user's own RunPod or Vast.ai key. Billing runs until Stop; AgentDeck never holds money.
-// ponytail: the pod runs stock Ollama without its own auth. RunPod's proxy URL is HTTPS with an unguessable pod id; Vast.ai is plain HTTP
-// to a public port, which the offer note says. A per-pod auth proxy is the upgrade if that matters.
+// shortcut: the pod runs stock Ollama without its own auth, so anyone who finds the address can use the GPU (and see prompts) while it is
+// rented. RunPod's proxy URL is HTTPS with an unguessable pod id; Vast.ai is plain HTTP to a public port. Every offer note says so.
+// A per-pod auth proxy is the upgrade.
 internal static class GpuRental
 {
     public const string Image = "ollama/ollama";
+    public const string Open = "no password: anyone who finds its address can use this GPU while you rent it";
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
     private static async Task<JsonNode?> Send(HttpMethod method, string url, string key, object? body, CancellationToken ct)
@@ -28,7 +30,11 @@ internal static class GpuRental
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(40));
         using var response = await Http.SendAsync(request, timeout.Token);
         var text = await response.Content.ReadAsStringAsync(timeout.Token);
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {TextSafety.Clean(text)[..Math.Min(200, text.Length)]}");
+        if (!response.IsSuccessStatusCode)
+        {
+            var clean = TextSafety.Clean(text); // cleaning can shorten the text, so cut the cleaned copy by its own length
+            throw new InvalidOperationException($"{new Uri(url).Host} refused ({(int)response.StatusCode}): {clean[..Math.Min(200, clean.Length)]}");
+        }
         var json = text.Length == 0 ? null : JsonNode.Parse(text);
         if (json?["errors"] is JsonArray { Count: > 0 } errors) throw new InvalidOperationException("RunPod: " + TextSafety.Clean(errors[0]?["message"]?.ToString() ?? "error"));
         return json;
@@ -43,7 +49,7 @@ internal static class GpuRental
             var data = await RunPod(key, "query { gpuTypes { id displayName memoryInGb lowestPrice(input: { gpuCount: 1 }) { uninterruptablePrice stockStatus } } }", ct);
             return (data?["data"]?["gpuTypes"] as JsonArray ?? new JsonArray()).Select(g => (g, price: g?["lowestPrice"]?["uninterruptablePrice"]?.GetValue<double?>() ?? 0, stock: g?["lowestPrice"]?["stockStatus"]?.ToString()))
                 .Where(x => x.price > 0 && x.stock is { Length: > 0 } and not "None" && (x.g?["memoryInGb"]?.GetValue<double>() ?? 0) >= minVramGb)
-                .Select(x => new GpuOffer("RunPod", x.g!["id"]!.ToString(), x.g["displayName"]?.ToString() ?? x.g["id"]!.ToString(), x.g["memoryInGb"]!.GetValue<double>(), x.price, x.stock + " stock · HTTPS"))
+                .Select(x => new GpuOffer("RunPod", x.g!["id"]!.ToString(), x.g["displayName"]?.ToString() ?? x.g["id"]!.ToString(), x.g["memoryInGb"]!.GetValue<double>(), x.price, x.stock + " stock · HTTPS · " + Open))
                 .OrderBy(o => o.PerHour).Take(30).ToArray();
         }
         var offers = await Send(HttpMethod.Post, "https://console.vast.ai/api/v0/bundles/", key, new Dictionary<string, object>
@@ -52,7 +58,7 @@ internal static class GpuRental
             ["gpu_ram"] = new { gte = minVramGb * 1000 }, ["order"] = new[] { new[] { "dph_total", "asc" } }, ["type"] = "on-demand", ["limit"] = 30
         }, ct);
         return (offers?["offers"] as JsonArray ?? new JsonArray()).Where(o => o is not null).Select(o => new GpuOffer("Vast.ai", o!["id"]!.ToString(), o["gpu_name"]?.ToString() ?? "GPU",
-            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTP only, prompts not encrypted")).ToArray();
+            (o["gpu_ram"]?.GetValue<double>() ?? 0) / 1024, o["dph_total"]?.GetValue<double>() ?? 0, (o["geolocation"]?.ToString() ?? "") + " · HTTP only, prompts not encrypted · " + Open)).ToArray();
     }
 
     /// <summary>Starts the machine and returns its id. Billing starts now.</summary>

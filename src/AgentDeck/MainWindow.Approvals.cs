@@ -19,9 +19,18 @@ internal static class Approvals
     ];
     public static string Of(AgentProfile? agent) => Modes.Any(m => m.Key == agent?.Approvals) ? agent!.Approvals : Ask;
 
-    /// <summary>What "Always allow" remembers: the exact command or file, but browser control as a whole (its detail is the chat goal, which changes every message).</summary>
+    /// <summary>What "Always allow" remembers: the exact command or file. Page scripts and saved-login fills are remembered per site: their card's
+    /// first line is "Page: host", so allowing one site never allows another. Without that line the browser card covers the whole chat.</summary>
     public static string AlwaysKey(string title, string detail) =>
-        title is "Control pages in AgentDeck's browser?" or "Sign in with a saved login?" ? title : title + "\n" + detail;
+        title is not ("Control pages in AgentDeck's browser?" or "Sign in with a saved login?") ? title + "\n" + detail
+        : detail.StartsWith(PagePrefix, StringComparison.Ordinal) ? title + "\n" + detail.Split('\n')[0] : title;
+
+    public const string PagePrefix = "Page: ";
+
+    /// <summary>Whether the card may be skipped. The agent's own mode decides; the chat's run mode only lets "Full" skip it for agents that
+    /// are not set to ask. Swarm, Build and the rest never skip it. canSkip false (installing skills) always asks.</summary>
+    public static bool Skips(string mode, string? permission, bool canSkip) =>
+        canSkip && (mode == RunEverything || permission == "Full" && mode != Ask);
 
     /// <summary>Reads the reviewer's JSON reply; anything unclear is not an approval.</summary>
     public static (bool Allow, string Reason) Verdict(string reply)
@@ -45,13 +54,13 @@ internal static class Approvals
 
 public partial class MainWindow
 {
-    /// <summary>The one gate for agent actions. wouldAsk is whether the chat's run mode asks for this action at all.</summary>
-    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool wouldAsk)
+    /// <summary>The one gate for agent actions. canSkip false means the card shows even in Full mode (Approvals.Skips).</summary>
+    private async Task<(bool Ok, string Why)> ApproveAsync(string title, string detail, bool canSkip)
     {
         var session = WorkspaceSession.Current.Value;
         var mode = Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session?.AgentId));
         if (mode == Approvals.ReadOnly) return (false, "Error: this agent is read only, so it cannot run commands, downloads or page scripts. Tell the user what you would do instead.");
-        if (!wouldAsk || mode == Approvals.RunEverything) return (true, "");
+        if (Approvals.Skips(mode, session?.Permission, canSkip)) return (true, "");
         var key = Approvals.AlwaysKey(title, detail);
         if (session is not null && alwaysAllowed.TryGetValue(session.ProjectId, out var allowed) && allowed.Contains(key)) return (true, "");
         string? note = null;
@@ -112,9 +121,14 @@ public partial class MainWindow
             Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 16), MaxWidth = 620, HorizontalAlignment = HorizontalAlignment.Left,
         };
         System.Windows.Automation.AutomationProperties.SetName(card, "Approval needed: " + title);
+        // Announced to screen readers without moving focus: a card arriving mid-typing must not take the next Enter as Allow.
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(card, System.Windows.Automation.AutomationLiveSetting.Assertive);
+        Button? allowKey = null, denyKey = null;
         void Answer(bool allow, string word)
         {
             if (!done.TrySetResult(allow)) return;
+            if (allowKey is not null) System.Windows.Input.AccessKeyManager.Unregister("A", allowKey);
+            if (denyKey is not null) System.Windows.Input.AccessKeyManager.Unregister("D", denyKey);
             if (chat.Pending == card) chat.Pending = null;
             buttons.Children.Clear();
             buttons.Children.Add(new TextBlock { Text = word, Foreground = (Brush)FindResource(allow ? "Mint" : "Muted"), FontSize = 13 });
@@ -125,6 +139,12 @@ public partial class MainWindow
         var deny = new Button { Content = "Deny", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(18, 6, 18, 6) };
         allow.Click += (_, _) => Answer(true, "Allowed");
         deny.Click += (_, _) => Answer(false, "Denied");
+        // Alt+A / Alt+D answer from the keyboard. Registered by hand so the labels stay plain "Allow" and "Deny".
+        System.Windows.Input.AccessKeyManager.Register("A", allowKey = allow);
+        System.Windows.Input.AccessKeyManager.Register("D", denyKey = deny);
+        allow.ToolTip = "Alt+A"; deny.ToolTip = "Alt+D";
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(allow, "Alt+A");
+        System.Windows.Automation.AutomationProperties.SetAcceleratorKey(deny, "Alt+D");
         buttons.Children.Add(allow);
         if (alwaysKey is not null)
         {
@@ -156,7 +176,8 @@ public partial class MainWindow
             WelcomePanel.Visibility = Visibility.Collapsed;
             Motion.Enter(card);
             ConversationScroll.ScrollToEnd();
-            allow.Focus();
+            (System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(card) ?? System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(card))
+                ?.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
         }
         return done.Task;
     }

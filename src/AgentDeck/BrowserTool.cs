@@ -52,7 +52,17 @@ internal static class BrowserTool
     // AgentDeck's own Terminal and Browser tools are always on; Chrome when Settings allows it; then the user's connectors.
     public static string ClaudeConfig => "{\"mcpServers\":{" + DeckTools.ClaudeServers + ClaudeChrome + (IncludeConnectors ? Connectors.ClaudeServers : "") + "}}";
 
-    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? ",mcp__" + Server : "") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
+    // Claude runs with --permission-mode dontAsk, so whatever is listed here runs in the person's own signed-in Chrome with no prompt.
+    // Only reading, navigating and typing (fill is how {{vault:...}} logins work); never evaluate_script, upload_file or any other tool
+    // that runs code or reads local files. Anything unlisted is refused.
+    internal static readonly string[] ClaudeChromeTools =
+    [
+        "list_pages", "select_page", "new_page", "close_page", "navigate_page", "wait_for", "take_snapshot", "take_screenshot",
+        "list_console_messages", "get_console_message", "list_network_requests", "get_network_request",
+        "click", "hover", "fill", "fill_form", "press_key", "handle_dialog",
+    ];
+
+    public static string ClaudeAllowed => "mcp__" + DeckTools.Server + (AttachChrome ? string.Concat(ClaudeChromeTools.Select(t => ",mcp__" + Server + "__" + t)) : "") + (IncludeConnectors ? Connectors.ClaudeAllowed : "");
 
     public static string CodexConfig => "mcp_servers={ " + DeckTools.CodexServer + CodexChrome + (IncludeConnectors ? Connectors.CodexServers : "") + " }";
 }

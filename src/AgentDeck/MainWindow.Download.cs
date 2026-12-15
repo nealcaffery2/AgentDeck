@@ -66,7 +66,7 @@ public partial class MainWindow
             else
             {
                 Log("Agent clicked to download: " + click);
-                var clicked = await core.ExecuteScriptAsync("(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
+                var clicked = await PageScriptAsync(core, "(q=>{let el=null;try{el=document.querySelector(q)}catch{}" +
                     "if(!el){const t=q.trim().toLowerCase();el=[...document.querySelectorAll('a,button,[role=button],input[type=submit]')].find(x=>(x.innerText||x.value||x.getAttribute('aria-label')||'').trim().toLowerCase().includes(t))}" +
                     "if(!el)return 'none';el.click();return 'clicked'})(" + JsonSerializer.Serialize(click) + ")");
                 if (clicked.Contains("none")) return $"Error: no element matching \"{click}\" on {core.Source}. Use browser_read to find the link.";
@@ -87,6 +87,8 @@ public partial class MainWindow
             if (download.State != CoreWebView2DownloadState.Completed)
                 return $"Error: the download failed ({download.InterruptReason}).";
             var path = download.ResultFilePath;
+            // WebView2 normally marks downloads itself; this covers a runtime or policy that does not, so SmartScreen still checks the file.
+            NativeTools.MarkFromInternet(path, Uri.TryCreate(download.Uri, UriKind.Absolute, out var from) ? from : null);
             string hash;
             await using (var file = File.OpenRead(path)) hash = Convert.ToHexString(await SHA256.HashDataAsync(file)).ToLowerInvariant();
             var bytes = new FileInfo(path).Length;

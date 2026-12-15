@@ -62,6 +62,9 @@ internal static class BrowserProxy
                 var entries = Vault.Load(store);
                 void Audit(VaultAudit a) { try { store.Append("vault-audit", a); } catch (Exception) { } }
                 Rewrite(request["params"]?["arguments"], text => Vault.Resolve(text, entries, host, Audit));
+                // Ask again right before typing: a navigation during the lookup would otherwise get the value. chrome-devtools-mcp's fill
+                // cannot check the host itself, so this narrows the gap to one round trip.
+                if (await SelectedHostAsync(ToChild) != host) throw new InvalidOperationException("Refused: the page in Chrome changed while the login was looked up, so nothing was typed.");
                 ToChild(request.ToJsonString());
             }
             catch (InvalidOperationException ex)
@@ -109,7 +112,8 @@ internal static class BrowserProxy
         // The marker must be outside the URL: a background tab at https://site/?selectedTab=1 is not the selected page.
         var line = listPages.Split('\n').FirstOrDefault(l => Regex.Replace(l, @"https?://[^\s\]\)]+", "").Contains("selected", StringComparison.OrdinalIgnoreCase));
         var url = line is null ? null : Regex.Match(line, @"https?://[^\s\]\)]+").Value;
-        return Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : null;
+        // https (or this PC) only: a saved login never goes to a page anyone on the network can read or rewrite.
+        return Uri.TryCreate(url, UriKind.Absolute, out var uri) && Vault.SecurePage(uri) ? uri.Host : null;
     }
 
     static void Rewrite(JsonNode? node, Func<string, string> replace)

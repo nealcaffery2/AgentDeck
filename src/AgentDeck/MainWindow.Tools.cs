@@ -155,7 +155,9 @@ public partial class MainWindow
                     if (query.Length < 2) throw new InvalidOperationException("Say what the skill should do.");
                     var found = (await StoreCatalog.SkillsAsync("All time", "All", query, ct, 10)).OrderByDescending(s => s.Name.Equals(query, StringComparison.OrdinalIgnoreCase)).ThenByDescending(s => s.Count).FirstOrDefault()
                         ?? throw new InvalidOperationException("No skill on ClawHub matches " + query + ".");
-                    if (session.Permission != "Full" && !ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
+                    // Always the person's own answer, even in Full mode or for a run-everything agent: a skill is code and instructions every agent then follows.
+                    if (Approvals.Of(agentProfiles.FirstOrDefault(a => a.Id == session.AgentId)) == Approvals.ReadOnly) return "Error: this agent is read only, so it cannot install skills.";
+                    if (!ReviewToolAction("Install a skill", $"Install the skill {found.Name} by {found.Publisher} from ClawHub ({found.Count:N0} downloads)? Skills are instructions and scripts every agent can use.", args, ct))
                         return "Error: the user declined installing " + found.Name + ".";
                     var installed = await StoreCatalog.InstallSkillAsync(found, StoreCatalog.SkillRoots(), ct);
                     AgentActivity.Report(ActivityKind.Skill, found.Name);
@@ -178,7 +180,10 @@ public partial class MainWindow
                 {
                     if (!Uri.TryCreate(args["url"]?.GetValue<string>(), UriKind.Absolute, out var link)) return "Error: url must be a full http(s) link.";
                     var folder = NativeTools.DownloadFolder(session.Root);
-                    if (session.Permission != "Full" && !ReviewToolAction("Download a file", $"Download this file to {folder}? It is saved only, never opened or run.", args, ct)) return "Error: the download was declined. Do not retry it.";
+                    if (link.Scheme is not ("http" or "https")) return "Error: url must be a full http(s) link.";
+                    // Same gate as browser_download, so the agent's approval mode (read only, reviews, run everything) applies.
+                    if (await ApproveAsync("Save this file?", $"Download {link.GetLeftPart(UriPartial.Path)} from {link.Host} into {folder}? It is saved only, never opened or run.", true) is { Ok: false } no)
+                        return no.Why.Contains("declined") ? "Error: the download was declined. Do not retry it." : no.Why;
                     AgentActivity.Report(ActivityKind.File, "Download · " + link.Host);
                     try
                     {
@@ -213,14 +218,20 @@ public partial class MainWindow
         await using (var file = File.Create(path)) await web.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, file);
         AgentActivity.Report(ActivityKind.Browser, "Captured current page");
         if (remote) return JsonSerializer.Serialize(new { image = Convert.ToBase64String(await File.ReadAllBytesAsync(path)) });
-        if (WorkspaceSession.Current.Value is { } session) session.CapturedImage = path;
-        AddCapturedImage(path);
+        var session = WorkspaceSession.Current.Value;
+        if (session is not null) session.CapturedImage = path;
+        AddCapturedImage(path, session?.ProjectId);
         return JsonSerializer.Serialize(new { path });
     }
 
-    private void AddCapturedImage(string path)
+    // The screenshot belongs to the chat whose task took it, not whichever chat is on screen (an MCP call carries no RunChat of its own).
+    private void AddCapturedImage(string path, string? chat = null)
     {
+        if (chat is not null && chat != project?.Id && !live.ContainsKey(chat)) return; // that chat is gone; the tool result still has the path
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)]));
+        var prior = RunChat.Value;
+        if (chat is not null) RunChat.Value = chat;
+        try { AddEntry(new Entry("AgentDeck", "Browser screenshot", [new Attachment(Path.GetFileName(path), path, new FileInfo(path).Length, image.PixelWidth, image.PixelHeight)])); }
+        finally { RunChat.Value = prior; }
     }
 }

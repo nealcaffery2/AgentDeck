@@ -148,7 +148,9 @@ internal static class LocalWorkspace
                         : await session.CallAsync(name, parsed, ct);
                     if (result.StartsWith("Error:", StringComparison.Ordinal)) failures++; else failures = 0;
                 }
-                catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; }
+                // UriFormatException (a bad url argument) and COMException (WebView2) are the tool's failure, not the run's.
+                catch (Exception ex) when (ex is InvalidOperationException or JsonException or UnauthorizedAccessException or ArgumentException or UriFormatException
+                    or System.Runtime.InteropServices.COMException) { result = "Error: " + TextSafety.Clean(ex.Message); failures++; }
                 delta($"\n[workspace] {name}\n");
                 messages.Add(new { role = "tool", tool_name = name, content = result.Length > 14000 ? result[..14000] + "\n[truncated]" : result });
                 if (session.CapturedImage is { } path && model.Vision)
