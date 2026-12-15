@@ -26,7 +26,14 @@ internal static class DocumentChecks
         var first = DocumentMaker.PathFor("my: report?.pdf", "x", "pdf", folder);
         File.WriteAllText(first, "");
         Require(Path.GetFileName(first) == "my report.pdf" && Path.GetFileName(DocumentMaker.PathFor("my: report?.pdf", "x", "pdf", folder)) == "my report (2).pdf", "File names are cleaned and never overwrite an earlier document");
+        Require(Path.GetFileName(DocumentMaker.PathFor(null, "Version 2.0 Release Notes", "docx", folder)) == "Version 2.0 Release Notes.docx"
+            && Path.GetFileName(DocumentMaker.PathFor("notes v1.5.DOCX", "x", "docx", folder)) == "notes v1.5.docx", "A title keeps its dots; only a known extension comes off the file name");
+        Require(Path.GetFileName(DocumentMaker.PathFor("con", "x", "pdf", folder)) == "con file.pdf" && Path.GetFileName(DocumentMaker.PathFor("COM1.notes", "x", "pdf", folder)) == "COM1 file.notes.pdf"
+            && Path.GetFileName(DocumentMaker.PathFor("Console", "x", "pdf", folder)) == "Console.pdf", "Windows device names get a suffix; longer words are untouched");
+        var raced = Enumerable.Range(0, 16).AsParallel().Select(_ => DocumentMaker.PathFor("same", "x", "txt", folder)).ToArray();
+        Require(raced.Distinct().Count() == 16 && raced.All(File.Exists), "Concurrent requests each reserve a different file");
         Directory.Delete(folder, true);
+        Require(DocumentMaker.Csv("| Name | Note |\n|---|---|\n| **Bob** | says \"hi\", twice |\n") == "Name,Note\r\nBob,\"says \"\"hi\"\", twice\"\r\n", "csv from a markdown table is real CSV with quoted fields");
 
         TaskNeeds Needs(string prompt) => TaskNeeds.Analyze(prompt, null, false);
         foreach (var ask in new[] { "give me a PDF of my meeting notes", "put this in a spreadsheet", "create a Word document file with the agenda", "save this as a pdf" })

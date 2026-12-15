@@ -15,6 +15,7 @@ internal static class JevChecks
         Require(Jev.Flag("page text", 0.8).StartsWith(Jev.InjectionWarning) && Jev.Flag("page text", 0.5) == "page text" && Jev.Flag("page text", null) == "page text", "Injection screen warns at 0.7 and leaves text alone otherwise");
         Require(await Jev.InjectionAsync("browser_open", "opened https://example.com", default) is null && await Jev.InjectionAsync("terminal_read", "PS> dir", default) is null, "Only pages, files and messages are screened; terminal output never leaves");
         Require(Jev.ScreenedTools.Order().SequenceEqual(new[] { "browser_read", "browser_run_js", "communications", "file_read" }), "Pages, page scripts, files and messages are all screened");
+        Require(Jev.Bound("ab\U0001F600c", 3) == "ab" && Jev.Bound("ab\U0001F600c", 4) == "ab\U0001F600" && Jev.Bound("abc", 5) == "abc", "Jev.Bound never splits a surrogate pair");
         var reshaped = JsonDocument.Parse("{\"answers\":{\"safe\":0.9,\"injection\":[1]}}").RootElement;
         Require(Jev.Noul(reshaped, "safe") is null && Jev.Score(reshaped, "injection") is null && Jev.Noul(JsonDocument.Parse("[]").RootElement, "safe") is null, "A reshaped Jev reply reads as no answer instead of throwing");
 
@@ -44,7 +45,10 @@ internal static class JevChecks
         var loop = await CodeRunner.RunAsync("let n = 0; while (true) { tools.files_list({}); n++ }", tools, Fake, default);
         Require(loop.Contains($"allows {CodeRunner.MaxCalls} tool calls") && calls.Count == CodeRunner.MaxCalls, "run_code stops at its tool-call budget");
         Require((await CodeRunner.RunAsync("while (true) {}", tools, Fake, default)).Contains("Error: the script stopped"), "An endless loop is stopped");
-        Require((await CodeRunner.RunAsync("let x = ;", tools, Fake, default)).Contains("Result:\nError: Unexpected token"), "A syntax error comes back as text");
+        // Jint wraps the parse error as a SyntaxError ("Error: Unexpected token"); the unwrapped fallback says "did not parse". Either is text.
+        var syntax = await CodeRunner.RunAsync("let x = ;", tools, Fake, default);
+        Require(syntax.Contains("Result:\nError: ") && syntax.Contains("Unexpected token"), "A syntax error comes back as text");
+        Require((await CodeRunner.RunAsync("tools.files_list(function () {})", tools, Fake, default)).Contains("Result:\nError: files_list: arguments must be a plain JSON object"), "A non-JSON tool argument comes back as a script error");
         Require((await CodeRunner.RunAsync("typeof System + typeof importNamespace + typeof require + typeof fetch", tools, Fake, default)).EndsWith("undefinedundefinedundefinedundefined"), "Scripts get no .NET, module or network access");
         Require((await CodeRunner.RunAsync("typeof tools.run_code + typeof tools.terminal_run", ["files_list", CodeRunner.Tool], Fake, default)).EndsWith("undefinedundefined"), "Scripts see only the task's tools and never run_code itself");
         Require((await CodeRunner.RunAsync("tools.terminal_run", tools, Fake, default)).EndsWith("(no result)") , "A tool outside the task is simply absent");

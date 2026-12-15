@@ -56,9 +56,16 @@ internal static class CodeRunner
             bag.Set(tool, new Jint.Runtime.Interop.ClrFunction(engine, tool, (_, args) =>
             {
                 if (++calls > MaxCalls) throw new JavaScriptException($"run_code allows {MaxCalls} tool calls per script.");
-                var input = args.Length > 0 && !args[0].IsUndefined() && !args[0].IsNull()
-                    ? JsonNode.Parse(Stringify(engine, args[0])) as JsonObject ?? []
-                    : new JsonObject();
+                JsonObject input;
+                // A function or other non-JSON argument must come back to the script as an error, not fault the whole run_code call.
+                try
+                {
+                    input = args.Length > 0 && !args[0].IsUndefined() && !args[0].IsNull()
+                        ? JsonNode.Parse(Stringify(engine, args[0])) as JsonObject ?? []
+                        : new JsonObject();
+                }
+                catch (Exception ex) when (ex is not JavaScriptException and not OperationCanceledException)
+                { throw new JavaScriptException($"{tool}: arguments must be a plain JSON object ({TextSafety.Clean(ex.Message)})"); }
                 string result;
                 // WaitAsync holds the 2-minute and Stop deadline even for a tool that ignores its token.
                 try { result = invoke(tool, input, limit.Token).WaitAsync(limit.Token).GetAwaiter().GetResult(); }
@@ -84,6 +91,7 @@ internal static class CodeRunner
             outcome = value.IsUndefined() ? "(no result)" : value.IsString() ? value.AsString() : Stringify(engine, value);
         }
         catch (JavaScriptException ex) { outcome = "Error: " + ex.Message; }
+        // Jint normally wraps parse errors as a SyntaxError JavaScriptException; this catches one that escapes unwrapped.
         catch (Acornima.ParseErrorException ex) { outcome = "Error: the script did not parse: " + ex.Message; }
         catch (Exception ex) when (ex is TimeoutException or JintException or OperationCanceledException)
         { outcome = "Error: the script stopped: " + (ex is OperationCanceledException or ExecutionCanceledException ? "time limit or task stopped" : ex.Message); }

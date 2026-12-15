@@ -36,8 +36,10 @@ internal static class Smart
     public static async Task<SmartPlan> PlanAsync(Settings s, string prompt, bool vision, CancellationToken ct)
     {
         var (tier, source, mechanical) = Heuristic(prompt);
-        bool privateData = false, script = false;
-        if (s.JevRouting && JevReady)
+        // Privacy fails closed: with the switch on and no key or no answer, the user is asked.
+        bool privateData = s.JevRouting && s.JevPrivacy, script = false;
+        // An image task keeps the rules tier, so Jev is worth a call only for the privacy or code-mode flags.
+        if (s.JevRouting && JevReady && (!vision || s.JevPrivacy || s.CodeMode))
             try
             {
                 var root = await JevAsync(prompt, s, ct);
@@ -51,7 +53,7 @@ internal static class Smart
             catch (Exception)
             {
                 source += ", Jev unavailable"; // network, quota or shape change: the local rules above still decide
-                privateData = s.JevPrivacy;     // privacy fails closed: with no answer, the user is asked
+                privateData = s.JevPrivacy;
             }
         return Decide(s, tier, source, mechanical, stageFloor: false) with { Private = privateData, Script = script };
     }
@@ -112,9 +114,10 @@ internal static class Smart
         return await Jev.AskAsync("routing", new { task = Jev.Bound(prompt, 4000) }, questions, ct) ?? throw new InvalidOperationException("Jev unavailable");
     }
 
-    /// <summary>Private at 0.8 (a false yes only asks the user once), script at 0.7 (a false yes only offers one more tool).</summary>
+    /// <summary>Private at 0.8 (a false yes only asks the user once), script at 0.7 (a false yes only offers one more tool).
+    /// A missing private answer counts as private: privacy fails closed.</summary>
     public static (bool Private, bool Script) ParseFlags(JsonElement root, Settings s) =>
-        (s.JevPrivacy && Jev.Noul(root, "private") >= 0.8, s.CodeMode && Jev.Noul(root, "script") >= 0.7);
+        (s.JevPrivacy && (Jev.Noul(root, "private") ?? 1) >= 0.8, s.CodeMode && Jev.Noul(root, "script") >= 0.7);
 
     /// <summary>Reads the Decisions answer. Low confidence rounds the tier up: a bigger model than needed costs less than a wrong answer.</summary>
     public static (Tier, bool) ParseJev(JsonElement root, Tier fallback)

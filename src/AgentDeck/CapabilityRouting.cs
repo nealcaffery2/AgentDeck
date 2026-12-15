@@ -6,7 +6,7 @@ internal enum ToolTarget { Embedded, PersonalBrowser, RemoteComputer }
 internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Terminal, bool ImageGeneration, bool Routines, bool Edits, Tier Tier, ToolTarget Target, int ContextTokens = 0, bool Connector = false, bool ExecutionRequired = true, bool Desktop = false, bool AgentManagement = false, bool GitHub = false, bool Communications = false, bool Download = false, bool Explicit = false, bool Pdf = false,
     bool Research = false, bool CodeRun = false, bool Speech = false, string? NoExecutor = null, bool Mesh = false, bool SkillInstall = false, string? App = null, string? Lead = null)
 {
-    public bool Tools => SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
+    public bool Tools => CodeRun || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
     /// <summary>The one word the track record is kept under.</summary>
     public string Primary => Download ? "download" : Desktop ? "desktop" : Connector ? "apps" : Browser ? "browser" : Terminal ? "terminal" : Files ? "files" : Vision ? "vision" : Tools ? "tools" : "text";
     public static TaskNeeds Analyze(string prompt, string? goal, bool images, int contextChars = 0)
@@ -19,7 +19,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
         var document = Has(@"\b(create|make|build|generate|export|convert|give|send|save|turn|put|write|draft|produce|prepare|compile|format)\b.{0,60}\b(spreadsheets?|excel|xlsx|csv|word doc(ument)?s?|word files?|docx|pdfs?|documents?)\b")
             || Has(@"\b(as|into|in|to) an? (pdf|word doc(ument)?|word file|docx|spreadsheet|excel (file|sheet|workbook)|xlsx|csv)\b");
         if (document && !Has(@"\b(code|app|component|repo|script|function|website|frontend|backend|class|module)\b")) edit = false;
-        var generate = !edit && (Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce)\b.{0,70}\b(image|picture|pic|photo|illustration|logo|thumbnail|artwork|poster|wallpaper|icon|banner|meme|avatar|portrait|sticker|cover art|drawing|painting)s?\b")
+        // "a PDF report with a photo" names a picture inside the document, not a picture to generate: a document needs the verb on the image itself.
+        var generate = !edit && (!document || Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce) (me )?(an? |some |the |new )*(image|picture|pic|photo|illustration|logo|icon|drawing|painting|artwork)s?\b")) && (Has(@"\b(generate|draw|render|make|create|design|paint|sketch|produce)\b.{0,70}\b(image|picture|pic|photo|illustration|logo|thumbnail|artwork|poster|wallpaper|icon|banner|meme|avatar|portrait|sticker|cover art|drawing|painting)s?\b")
             || Has(@"^\s*(please )?(draw|paint|sketch) (me )?(a|an|the|my)\b(?! (conclusion|comparison|distinction|line between|blank))"));
         var browser = Has(@"\b(scrape|browse|look up|search the web|search online|google|visit|open the site|research|verify online|check online|surf the web)\b") || Has(@"https?://")
             || Has(@"\b(go to|open|visit|search|check|find .{0,40} on|look .{0,20} on|shop on|buy .{0,40} on|order .{0,40} (on|from))\b\W{0,3}(?:on |at )?(www\.)?(amazon|ebay|walmart|target|best ?buy|etsy|youtube|reddit|zillow|redfin|craigslist|facebook marketplace|google|wikipedia|linkedin|indeed|costco|home depot|lowe'?s|newegg|aliexpress)\b")

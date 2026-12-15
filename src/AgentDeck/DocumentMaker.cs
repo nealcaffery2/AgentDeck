@@ -16,21 +16,47 @@ internal static partial class DocumentMaker
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "AgentDeck");
 
-    /// <summary>A file name that Windows accepts and that never overwrites an earlier document.</summary>
+    /// <summary>A file name that Windows accepts and that never overwrites an earlier document. The file is created empty here, so two
+    /// requests at once never get the same path; the writer then overwrites that reserved file.</summary>
     public static string PathFor(string? name, string title, string format, string? folder = null)
     {
         folder ??= Folder;
         Directory.CreateDirectory(folder);
-        var stem = Path.GetFileNameWithoutExtension(string.IsNullOrWhiteSpace(name) ? title : name);
+        var stem = title;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            // Only a known extension comes off: "Version 2.0 Release Notes" keeps its dot.
+            stem = name.Trim();
+            var dot = stem.LastIndexOf('.');
+            if (dot >= 0 && Formats.Contains(stem[(dot + 1)..].ToLowerInvariant())) stem = stem[..dot];
+        }
         // Windows' own reserved set, spelled out: Path.GetInvalidFileNameChars differs by OS. # % & break file links in chat.
         stem = string.Concat(stem.Select(c => c < ' ' || "<>:\"/\\|?*#%&".Contains(c) ? ' ' : c)).Trim().TrimEnd('.');
         stem = Regex.Replace(stem, @"\s+", " ");
         if (stem.Length == 0) stem = "Document";
-        if (stem.Length > 80) stem = stem[..80].Trim();
+        if (stem.Length > 80) stem = stem[..80].Trim().TrimEnd('.');
+        // CON, NUL, COM1 and the rest open a device instead of a file on Windows, with or without an extension.
+        stem = ReservedName().Replace(stem, "$1 file");
         var path = Path.Combine(folder, $"{stem}.{format}");
-        for (var n = 2; File.Exists(path); n++) path = Path.Combine(folder, $"{stem} ({n}).{format}");
-        return path;
+        for (var n = 2; ; n++)
+        {
+            try
+            {
+                using (new FileStream(path, FileMode.CreateNew, FileAccess.Write)) { }
+                return path;
+            }
+            catch (IOException) when (n < 10_000 && (File.Exists(path) || Directory.Exists(path))) { }
+            path = Path.Combine(folder, $"{stem} ({n}).{format}");
+        }
     }
+
+    /// <summary>CSV text for the csv format: a markdown table or loose rows, each field quoted when it holds a comma, quote or line break.</summary>
+    internal static string Csv(string content) =>
+        string.Join("\r\n", Rows(content).Select(row => string.Join(",", row.Select(cell =>
+        {
+            var value = Plain(cell.Trim());
+            return value.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+        })))) + "\r\n";
 
     // ---- markdown blocks: the one parser behind HTML, PDF and Word ----
 
@@ -331,6 +357,7 @@ internal static partial class DocumentMaker
     [GeneratedRegex(@"^(#{1,6})\s+(.+)$")] private static partial Regex HeadingLine();
     [GeneratedRegex(@"^[-*+]\s+(.+)$")] private static partial Regex BulletLine();
     [GeneratedRegex(@"^(\d{1,4})[.)]\s+(.+)$")] private static partial Regex NumberedLine();
+    [GeneratedRegex(@"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?=\s*(\.|$))", RegexOptions.IgnoreCase)] private static partial Regex ReservedName();
     [GeneratedRegex(@"^:?-{2,}:?$")] private static partial Regex SeparatorCell();
     [GeneratedRegex(@"\*\*(?<b>.+?)\*\*|(?<![\w*])\*(?<i>[^*\s][^*]*?)\*(?![\w*])|(?<!\w)_(?<u>[^_\s][^_]*?)_(?!\w)|`(?<c>[^`]+)`|\[(?<lt>[^\]]+)\]\((?<lu>[^)\s]+)\)")] private static partial Regex InlineMark();
 }
