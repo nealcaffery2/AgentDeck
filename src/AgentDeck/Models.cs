@@ -28,7 +28,7 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = false,
     string UserName = "", string Theme = "AgentDeck", string UserBubble = "", string AgentBubble = "", bool UpdateNotify = true, string UpdateFolder = "",
-    bool CaptureChats = true, bool BrainSearch = true,
+    bool CaptureChats = false, bool BrainSearch = false, // off for new installs: capture writes every chat to disk, search installs and runs Node.js and qmd
     bool AutoEscalation = true, int MaxFailedAttemptsPerAgent = 2, int MaxTotalAttempts = 4, string[]? LocalServers = null,
     bool Jarvis = false, string JarvisVoice = "bm_george",
     string JarvisEngine = "kokoro", string JarvisServer = "", bool JarvisShare = false,

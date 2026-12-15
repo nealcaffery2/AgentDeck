@@ -31,6 +31,9 @@ public partial class MainWindow
     [GeneratedRegex(@"(?<![A-Za-z0-9])(I?Q\d(?:_[A-Z0-9]+)*|BF16|F16)(?=[.-])", RegexOptions.IgnoreCase)]
     private static partial Regex QuantTag();
 
+    /// <summary>Runs the GPU probe (nvidia-smi can take up to 3 s) once off the UI thread at startup, so model pages and routing read a cached answer.</summary>
+    internal static Task PrimeHardwareAsync() => Task.Run(() => { var found = DetectHardware(); Interlocked.CompareExchange(ref hardware, found, null); });
+
     internal static Hardware DetectHardware()
     {
         var memory = ComputeHost.Memory();

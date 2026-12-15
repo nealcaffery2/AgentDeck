@@ -20,12 +20,28 @@ internal static class TeamChat
         File.Move(temp, target, true);
     }
 
+    /// <summary>Name, size and write time of every other PC's chat file: when it is unchanged there is nothing new to read.</summary>
+    public static string Stamp(string folder, string machine)
+    {
+        var dir = Dir(folder);
+        try
+        {
+            if (!Directory.Exists(dir)) return "";
+            return string.Join("|", new DirectoryInfo(dir).EnumerateFiles("chat-*.jsonl").Where(f => !f.Name.Equals($"chat-{machine}.jsonl", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).Select(f => $"{f.Name}:{f.Length}:{f.LastWriteTimeUtc.Ticks}"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Guid.NewGuid().ToString("N"); } // unreadable now: read again next poll
+    }
+
     public static List<Entry> ReadOthers(string folder, string machine)
     {
         var result = new List<Entry>();
         var dir = Dir(folder);
         if (!Directory.Exists(dir)) return result;
-        foreach (var file in Directory.EnumerateFiles(dir, "chat-*.jsonl").Where(f => !f.EndsWith($"chat-{machine}.jsonl", StringComparison.OrdinalIgnoreCase)))
+        string[] files;
+        try { files = Directory.GetFiles(dir, "chat-*.jsonl"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return result; } // the share dropped mid-poll
+        foreach (var file in files.Where(f => !f.EndsWith($"chat-{machine}.jsonl", StringComparison.OrdinalIgnoreCase)))
         {
             try
             {

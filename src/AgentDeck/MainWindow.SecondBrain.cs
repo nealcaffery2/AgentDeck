@@ -27,7 +27,13 @@ public partial class MainWindow
     {
         try
         {
-            var vault = settings.LibraryPath is { Length: > 0 } custom && Directory.Exists(custom) ? custom : DefaultVault;
+            // The first start adopts AgentDeck's own vault once. A Library path the user later empties in Settings stays empty, and one
+            // that is missing for now (an unplugged drive) is left as it is rather than swapped for the default.
+            string vault;
+            if (settings.LibraryPath is { Length: > 0 } custom) { if (!Directory.Exists(custom)) return; vault = custom; }
+            else if (!store.Load("brain-default-adopted", false)) vault = DefaultVault;
+            else return;
+            store.Save("brain-default-adopted", true);
             // The template fills in only AgentDeck's own vault and vaults the user chose to set up. One attached "as it is" is never changed;
             // a folder picked in Settings keeps the old behavior (folders only).
             var mode = new Dictionary<string, bool>(store.Load("brain-mode", new Dictionary<string, bool>()), StringComparer.OrdinalIgnoreCase);
@@ -35,14 +41,8 @@ public partial class MainWindow
             if (setUp != false) CreateVault(vault, Path.Combine(data, "library"), setUp == true || IsDefaultVault(vault) ? BrainTemplate : null);
             if (settings.LibraryPath != vault) { settings = settings with { LibraryPath = vault }; store.Save("settings", settings); }
             RegisterVault(vault, ObsidianConfig);
-            if (!ObsidianInstalled() && !store.Load("obsidian-install-tried", false))
-            {
-                store.Save("obsidian-install-tried", true);
-                using var winget = Process.Start(new ProcessStartInfo("winget", "install --id Obsidian.Obsidian -e --silent --accept-source-agreements --accept-package-agreements")
-                    { UseShellExecute = false, CreateNoWindow = true });
-                if (winget is not null) await winget.WaitForExitAsync();
-            }
-            if (settings.BrainSearch) await StartBrainSearch(vault);
+            // Obsidian, Node.js and qmd are installed only from a button that names them (the tour's "Install Obsidian", Settings' search box).
+            if (settings.BrainSearch) await StartBrainSearch(vault, userAsked: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException) { App.LogError(ex); }
     }
@@ -124,6 +124,27 @@ public partial class MainWindow
             where.Text = "Ready in a new chat. Send it after the tour.";
         };
         row.Children.Add(open); row.Children.Add(attach); row.Children.Add(profile);
+        if (!ObsidianInstalled())
+        {
+            var install = Make("Install Obsidian…");
+            install.ToolTip = "Installs Obsidian with Windows Package Manager (winget install Obsidian.Obsidian). Asks first.";
+            install.Click += async (_, _) =>
+            {
+                if (DeckBox.Show(tourWindow ?? this, "Install Obsidian, the free note app that opens your second brain?\n\nAgentDeck runs: winget install --id Obsidian.Obsidian\n\nYou can also skip this; the vault is plain markdown files.",
+                    "Install Obsidian", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+                install.IsEnabled = false; where.Text = "Installing Obsidian…";
+                try
+                {
+                    using var winget = Process.Start(new ProcessStartInfo("winget", "install --id Obsidian.Obsidian -e --silent --accept-source-agreements --accept-package-agreements")
+                        { UseShellExecute = false, CreateNoWindow = true });
+                    if (winget is not null) await winget.WaitForExitAsync();
+                    where.Text = ObsidianInstalled() ? "Obsidian is installed. Open in Obsidian shows your second brain." : "Obsidian did not install. Get it from obsidian.md.";
+                }
+                catch (System.ComponentModel.Win32Exception) { where.Text = "winget is not available. Get Obsidian from obsidian.md."; }
+                install.IsEnabled = true;
+            };
+            row.Children.Add(install);
+        }
         if (ClaudeCaptureButton(text => where.Text = text) is { } capture) row.Children.Add(capture);
         Say();
         panel.Children.Add(where);
@@ -131,19 +152,26 @@ public partial class MainWindow
         return panel;
     }
 
-    /// <summary>Installs and starts qmd for the vault, then hands "Second brain search" to every agent. Node is installed at most once.</summary>
-    internal async Task StartBrainSearch(string vault)
+    /// <summary>Starts qmd for the vault, then hands "Second brain search" to every agent. Node.js and qmd are installed only when the user
+    /// turned search on just now (<paramref name="userAsked"/>) and says yes to a box that names them; a plain start never installs anything.</summary>
+    internal async Task StartBrainSearch(string vault, bool userAsked)
     {
         try
         {
-            Connectors.BrainUp = await SecondBrainServices.SetUpSearch(vault, Log, () =>
-            {
-                if (store.Load("node-install-tried", false)) return false;
-                store.Save("node-install-tried", true);
-                return true;
-            });
+            Connectors.BrainUp = await SecondBrainServices.SetUpSearch(vault, Log, what => userAsked && Dispatcher.Invoke(() =>
+                DeckBox.Show(this, $"Second brain search needs software that is not on this PC yet:\n\n{what}\n\nInstall it now? It downloads from the publishers and runs on this PC only.",
+                    "Second brain search", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException) { App.LogError(ex); Connectors.BrainUp = false; }
+        Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
+        RefreshOverview();
+    }
+
+    /// <summary>Search turned off: end the qmd server AgentDeck started and take the tool away from agents.</summary>
+    internal void StopBrainSearch()
+    {
+        SecondBrainServices.StopSearch();
+        Connectors.BrainUp = false;
         Connectors.Apply(connectors.Where(c => c.Id is not ("agentmail" or "agentphone")));
         RefreshOverview();
     }

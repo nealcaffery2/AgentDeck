@@ -40,6 +40,7 @@ internal sealed class ProviderProcess : IDisposable
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
         process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start {command}.");
+        ProcessJob.Add(process); // ends with AgentDeck even on a crash, with whatever the CLI started after this point
         error = process.StandardError.ReadToEndAsync();
     }
 

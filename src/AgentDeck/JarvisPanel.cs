@@ -69,7 +69,14 @@ internal sealed class JarvisPanel : Window
         var outer = Ring(150, 2, 0.55, [6, 4]);
         var middle = Ring(118, 6, 0.35, [1, 3]);
         var inner = Ring(86, 1.5, 0.8, [18, 6]);
-        Spin(outer, 22, false); Spin(middle, 14, true); Spin(inner, 9, false);
+        // A forever animation keeps WPF drawing frames even for a hidden or closed window, so the rings turn only while the panel shows.
+        void Turn(bool on)
+        {
+            if (on) { Spin(outer, 22, false); Spin(middle, 14, true); Spin(inner, 9, false); }
+            else foreach (var ring in new[] { outer, middle, inner }) ((RotateTransform)ring.RenderTransform).BeginAnimation(RotateTransform.AngleProperty, null);
+        }
+        IsVisibleChanged += (_, e) => Turn(e.NewValue is true);
+        Closed += (_, _) => Turn(false);
         var core = new Ellipse
         {
             Width = 54, Height = 54, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = pulse,

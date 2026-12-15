@@ -11,16 +11,23 @@ public partial class MainWindow
     private CliState[] cliStates = [];
     private DispatcherTimer? syncTimer;
 
-    // Looks for Codex and Claude Code on startup and every 15 seconds, so one opened later is picked up without a restart.
+    // Looks for Codex and Claude Code on startup and every minute, so one opened later is picked up without a restart. The scan walks
+    // their session folders and lists processes, so it pauses while AgentDeck is minimized.
     private void StartSync()
     {
         RefreshSync();
-        syncTimer = new DispatcherTimer(TimeSpan.FromSeconds(15), DispatcherPriority.Background, (_, _) => RefreshSync(), Dispatcher);
+        syncTimer = new DispatcherTimer(TimeSpan.FromSeconds(60), DispatcherPriority.Background, (_, _) => { if (WindowState != WindowState.Minimized) RefreshSync(); }, Dispatcher);
     }
+
+    private bool syncing;
 
     private async void RefreshSync()
     {
-        var found = await Task.Run(ExternalCli.Scan);
+        if (syncing) return; // a slow disk must not stack scans
+        syncing = true;
+        CliState[] found;
+        try { found = await Task.Run(ExternalCli.Scan); }
+        finally { syncing = false; }
         var appeared = found.Where(n => n.Running > 0 && !cliStates.Any(o => o.Name == n.Name && o.Running > 0)).Select(n => n.Name).ToArray();
         cliStates = found;
         SyncStatus.Text = "Sync: " + string.Join("\n" + new string(' ', 6), found.Select(x => x.Status));
@@ -77,8 +84,9 @@ public partial class MainWindow
         if (machine.Length == 0) store.Save("machine-id", machine = Guid.NewGuid().ToString("N")[..8]);
         teamTimer = new DispatcherTimer(TimeSpan.FromSeconds(4), DispatcherPriority.Background, async (_, _) =>
         {
-            PollTeam();
+            await PollTeamAsync();
             await PollMeshAsync();
+            PruneMesh();
         }, Dispatcher);
     }
 
@@ -110,13 +118,41 @@ public partial class MainWindow
         }
     }
 
-    private void PollTeam()
+    private bool pollingTeam;
+    private string teamStamp = "";
+
+    // A team folder is often a network or synced drive: the reads run off the UI thread, only when a chat file changed, and not while minimized.
+    private async Task PollTeamAsync()
     {
-        if (project is not { Team: { Length: > 0 } folder } || IsCloud(folder) || activeRun is not null) return;
-        if (!TeamChat.Merge(entries, TeamChat.ReadOthers(folder, machine))) return;
-        store.Save($"entries:{project.Id}", entries);
-        RenderAll();
-        Log("Team chat updated from the shared folder.");
+        if (pollingTeam || WindowState == WindowState.Minimized || project is not { Team: { Length: > 0 } folder } current || IsCloud(folder) || activeRun is not null) return;
+        pollingTeam = true;
+        try
+        {
+            var mine = machine;
+            var (stamp, others) = await Task.Run(() =>
+            {
+                var now = TeamChat.Stamp(folder, mine);
+                return (now, now == teamStamp ? null : TeamChat.ReadOthers(folder, mine));
+            });
+            if (others is null || project?.Id != current.Id || activeRun is not null) return;
+            teamStamp = stamp;
+            if (!TeamChat.Merge(entries, others)) return;
+            store.Save($"entries:{current.Id}", entries);
+            RenderAll();
+            Log("Team chat updated from the shared folder.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // folder offline: try again next poll
+        finally { pollingTeam = false; }
+    }
+
+    private readonly Dictionary<string, DateTime> meshPruned = new(StringComparer.OrdinalIgnoreCase);
+
+    // Mesh job files are never removed by the jobs themselves; clear ones older than a week, at most once a day per folder.
+    private void PruneMesh()
+    {
+        if (project is not { Team: { Length: > 0 } folder } || IsCloud(folder) || meshPruned.TryGetValue(folder, out var last) && DateTime.UtcNow - last < TimeSpan.FromDays(1)) return;
+        meshPruned[folder] = DateTime.UtcNow;
+        _ = Task.Run(() => TeamWorkers.Prune(folder, DateTime.UtcNow.AddDays(-7)));
     }
 
     private void RenderAll()

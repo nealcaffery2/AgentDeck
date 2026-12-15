@@ -34,7 +34,7 @@ public partial class MainWindow
     {
         JarvisButton.Visibility = settings.Jarvis ? Visibility.Visible : Visibility.Collapsed;
         ApplyVoiceServer();
-        if (!settings.Jarvis) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); jarvisUi?.Close(); return; }
+        if (!settings.Jarvis) { wake?.RecognizeAsyncCancel(); wake?.Dispose(); wake = null; StopVoice(); jarvisUi?.Close(); UnloadVoice(); return; }
         _ = LoadVoiceAsync(null);
         if (wake is not null) return;
         try
@@ -239,6 +239,18 @@ public partial class MainWindow
             return null;
         }
     });
+
+    // The Kokoro model holds a few hundred MB once loaded; turning Jarvis off gives that back. A sentence still rendering gets a minute
+    // to finish before the model is released, so it never disappears under a running synthesis.
+    private static void UnloadVoice()
+    {
+        if (Interlocked.Exchange(ref kokoro, null) is not { } loaded) return;
+        _ = loaded.ContinueWith(async done =>
+        {
+            await Task.Delay(TimeSpan.FromMinutes(1));
+            if (done.IsCompletedSuccessfully && (object?)done.Result is IDisposable model) model.Dispose();
+        }, TaskScheduler.Default).Unwrap();
+    }
 
     internal Task<KokoroWavSynthesizer?> LoadVoiceForCheck() => LoadVoiceAsync(null);
 

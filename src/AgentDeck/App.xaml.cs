@@ -41,7 +41,11 @@ public partial class App : Application
         // Failures on background tasks used to vanish; they go to errors.log and never close the app.
         TaskScheduler.UnobservedTaskException += (_, error) => { error.SetObserved(); LogError(error.Exception); };
         AppDomain.CurrentDomain.UnhandledException += (_, error) => { if (error.ExceptionObject is Exception ex) LogError(ex); };
-        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        // Software drawing puts every frame (scrolling, the Jarvis rings) on the CPU, so it is kept for PCs without a usable graphics card
+        // (render tier 0: some VMs, Remote Desktop) and as an escape hatch for a driver that draws badly: AGENTDECK_SOFTWARE_RENDER=1.
+        if (Environment.GetEnvironmentVariable("AGENTDECK_SOFTWARE_RENDER") == "1" || System.Windows.Media.RenderCapability.Tier >> 16 == 0)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        ProcessJob.Start();
         try
         {
             desktopInstance = new Mutex(true, "Local\\AgentDeck.Desktop." + Environment.UserName, out var first);
@@ -53,6 +57,8 @@ public partial class App : Application
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
             _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();
+            _ = Task.Run(() => PruneOldFiles(data, DateTime.UtcNow.AddDays(-30)));
+            _ = AgentDeck.MainWindow.PrimeHardwareAsync();
         }
         catch (Exception ex)
         {
@@ -102,8 +108,36 @@ public partial class App : Application
         return what + "\n\nDetails: " + TextSafety.Clean(ex.Message) + "\n\nFull details are in " + ErrorLog;
     }
 
+    /// <summary>Deletes AgentDeck's own leftovers older than the cutoff: browser screenshots and the text pulled out of attached PDFs
+    /// (made again on the next send). Only these two kinds, only under AgentDeck's data folder, never a file the user picked.</summary>
+    internal static int PruneOldFiles(string data, DateTime cutoffUtc)
+    {
+        var removed = 0;
+        foreach (var (folder, pattern) in new[] { (Path.Combine(data, "browser-shots"), "*"), (Path.Combine(data, "attachments"), "*.pdf.txt") })
+        {
+            try
+            {
+                if (!Directory.Exists(folder)) continue;
+                foreach (var file in Directory.EnumerateFiles(folder, pattern))
+                {
+                    try
+                    {
+                        var info = new FileInfo(file);
+                        if ((info.Attributes & FileAttributes.ReparsePoint) != 0 || info.LastWriteTimeUtc >= cutoffUtc) continue;
+                        info.Delete();
+                        removed++;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // in use: next start
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return removed;
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        SecondBrainServices.StopSearch();
         store?.Dispose();
         desktopInstance?.ReleaseMutex(); desktopInstance?.Dispose();
         base.OnExit(e);

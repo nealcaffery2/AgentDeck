@@ -84,6 +84,7 @@ public partial class MainWindow
             foreach (var key in new[] { "GH_TOKEN", "GITHUB_TOKEN", "GH_HOST" }) start.Environment.Remove(key);
             foreach (var arg in new[] { "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key" }) start.ArgumentList.Add(arg);
             using var cli = Process.Start(start) ?? throw new InvalidOperationException("Could not start GitHub sign-in.");
+            ProcessJob.Add(cli); // a sign-in left waiting for its code must not outlive AgentDeck
             using var stop = ct.Register(() => { try { if (!cli.HasExited) cli.Kill(true); } catch (InvalidOperationException) { } });
             Window? codeWindow = null;
             using var closeCode = new Disposer(() => codeWindow?.Close());
@@ -97,12 +98,12 @@ public partial class MainWindow
                 if (System.Text.RegularExpressions.Regex.Match(line, @"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b") is { Success: true } found) code = found.Value;
                 if (line.Contains("https://github.com/login/device", StringComparison.Ordinal) && code is not null)
                 {
-                    var copied = TryCopy(code);
+                    var copied = await TryCopyAsync(code);
                     status.Text = $"Your code: {code}{(copied ? "  (copied)" : "")}\nEnter it on the GitHub page and approve. This screen updates when you finish.";
                     // The browser covers AgentDeck, so the code also sits in a small window that stays on top until sign-in ends.
                     var shown = code;
                     var copy = new Button { Content = "Copy code", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 12, 8, 0) };
-                    copy.Click += (_, _) => copy.Content = TryCopy(shown) ? "Copied" : "Copy failed, type it";
+                    copy.Click += async (_, _) => copy.Content = await TryCopyAsync(shown) ? "Copied" : "Copy failed, type it";
                     var open = new Button { Content = "Open GitHub", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 12, 0, 0), IsDefault = true };
                     open.Click += (_, _) => Process.Start(new ProcessStartInfo("https://github.com/login/device") { UseShellExecute = true });
                     codeWindow = new Window
@@ -243,20 +244,23 @@ public partial class MainWindow
             status.Text = $"{repoName} is connected as {owner.Login}. Fetch, Pull and Push below work on {Path.GetFileName(root.TrimEnd('\\', '/'))}.";
         }
         afterSignIn = AutoLink;
-        _ = Work(async ct =>
-        {
-            if (GitAccounts.Count == 0 && ToolPath.Find("gh") is not null)
-            {
-                status.Text = "Looking for GitHub logins on this PC…";
-                try { foreach (var saved in await GitHubSync.Import(ct)) SaveGitAccount(saved); } catch (InvalidOperationException) { }
-                Accounts();
-            }
-            if (GitAccounts.Count == 0) { status.Text = "Sign in with browser to connect GitHub."; return; }
-            await AutoLink(ct);
-        });
+        // Opening the panel only shows what is saved. Importing this PC's gh logins and linking the chat happen on a click
+        // (Use saved GitHub logins, Sign in with browser, Link to this chat), never just because the panel opened.
+        if (GitAccounts.Count == 0) status.Text = "Sign in with browser or use saved GitHub logins to connect GitHub.";
     }
 
     /// <summary>Copies text and says whether it really landed. The clipboard is often held by another app for a moment, and the old code said "copied" either way.</summary>
+    internal static async Task<bool> TryCopyAsync(string text)
+    {
+        for (var attempt = 0; attempt < 8; attempt++)
+        {
+            try { Clipboard.SetDataObject(text, true); if (Clipboard.GetText() == text) return true; }
+            catch (System.Runtime.InteropServices.ExternalException) { }
+            await Task.Delay(60); // waits without freezing the window while another app holds the clipboard
+        }
+        return false;
+    }
+
     internal static bool TryCopy(string text)
     {
         for (var attempt = 0; attempt < 8; attempt++)
