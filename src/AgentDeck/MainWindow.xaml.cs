@@ -39,6 +39,9 @@ public partial class MainWindow : Window
         projects = store.Load<List<Project>>("projects", [new("general", "General", null, "General")]);
         InitializeComponent();
         ProjectsColumn.MinWidth = ProjectsMinimumWidth;
+        ConversationScroll.ScrollChanged += ConversationScrolled;
+        System.ComponentModel.DependencyPropertyDescriptor.FromProperty(HeaderedContentControl.HeaderProperty, typeof(Expander))
+            .AddValueChanged(LocalModelsSection, (_, _) => RefreshSignInCallout()); // the header is rewritten right after each health check
         InitWorkspace();
         InitCompute();
         LoadConnectors();
@@ -80,6 +83,7 @@ public partial class MainWindow : Window
             try { TeamWorkers.Withdraw(previous.Folder, machine); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log(ShortError(ex)); }
         }
+        if (project is { } left) KeepDraft(left.Id);
         project = selected;
         if (SidebarState.Unread.Remove(selected.Id)) ProjectsList.Items.Refresh();
         if (selected.Agents is { Length: > 0 } members && !members.Contains(ActiveAgent?.Id ?? "") && agentProfiles.FirstOrDefault(a => members.Contains(a.Id)) is { } member)
@@ -92,17 +96,39 @@ public partial class MainWindow : Window
         store.Save("selected-project", selected.Id);
         entries = live.TryGetValue(selected.Id, out var running) ? running.Entries : store.Load<List<Entry>>($"entries:{selected.Id}", []);
         if (selected.Team is { Length: > 0 } shared) TeamChat.Merge(entries, TeamChat.ReadOthers(shared, machine));
-        ApplyAppearance();
+        ApplyAppearance(); // cheap now: Appearance.Apply skips an unchanged theme and background
+        stickToBottom = true;
+        newBelow = false;
         RenderAll();
         SetBusy(activeRun is not null);
         selectedSkills = [];
         RefreshSkillsLabel();
-        draft.Clear();
-        Prompt.Clear();
-        RefreshDraft();
+        RestoreDraft(selected.Id);
         RefreshTool();
         if (entries.Count == 0 && Goal is null) AskGoal();
         _ = RefreshEnvironmentAsync();
+    }
+
+    // Unsent text and attachments stay with their chat: switching away used to throw them out.
+    private readonly Dictionary<string, (string Text, List<Attachment> Files)> drafts = [];
+
+    private void KeepDraft(string chat)
+    {
+        if (Prompt.Text.Length == 0 && draft.Count == 0) drafts.Remove(chat);
+        else drafts[chat] = (Prompt.Text, [.. draft]);
+    }
+
+    private void RestoreDraft(string chat)
+    {
+        draft.Clear();
+        Prompt.Clear();
+        if (drafts.Remove(chat, out var kept))
+        {
+            draft.AddRange(kept.Files);
+            Prompt.Text = kept.Text;
+            Prompt.CaretIndex = Prompt.Text.Length;
+        }
+        RefreshDraft();
     }
 
     private void AddProject(object sender, RoutedEventArgs e)
@@ -134,6 +160,9 @@ public partial class MainWindow : Window
         var max = WindowState == WindowState.Maximized;
         BorderThickness = max ? new Thickness(7) : new Thickness(0);
         MaxGlyph.Text = max ? "" : "";
+        // Nothing to watch while minimized: stop the working dots and the shimmer, resume them on restore.
+        UpdateBusyMotion();
+        if (ThinkingRow.Visibility == Visibility.Visible) SetShimmer(true);
     }
 
     private void ToggleProjects(object sender, RoutedEventArgs e)
@@ -353,7 +382,8 @@ public partial class MainWindow : Window
         SaveEntries();
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
-        ConversationScroll.ScrollToEnd();
+        if (entry.Author == "You") stickToBottom = true; // sending is a request to see the reply
+        if (stickToBottom) ConversationScroll.ScrollToEnd();
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\[([^\]\r\n]{1,200})\]\((https?://[^\s)]+)\)|(?<![(\[])\bhttps?://[^\s<>()\]]+")]
@@ -463,6 +493,8 @@ public partial class MainWindow : Window
             code.Add((match.Groups[1].Value, match.Groups[2].Value.TrimEnd()));
             return $"[code {code.Count}]";
         });
+        // A block on its own line is drawn in place by Markdown.Render; only one fenced mid-sentence still needs a section below.
+        var inlineCode = Markdown.CodeLines(text, code.Count);
         text = Images().Replace(text, match =>
         {
             var source = match.Groups[2].Value;
@@ -486,75 +518,99 @@ public partial class MainWindow : Window
             return match.Groups[2].Success ? $"{label} [{index + 1}]" : $"{label} [{index + 1}]{match.Value[url.Length..]}";
         });
         content.Visibility = Visibility.Collapsed; // the TextBox keeps the plain text; the rich view below shows it formatted
+        var streaming = reveal is not null;
         if (content.Tag is RichTextBox rich)
         {
-            rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), reveal is null ? null : FadeFor(reveal, content.Text, rich));
+            // A streaming repaint lands about every 50 ms; past 4,000 characters a full markdown rebuild each time is the cost, so a long reply rebuilds at most every 250 ms.
+            if (!streaming || content.Text.Length <= 4000 || RebuildDue(rich))
+                rich.Document = Markdown.Render(content.Text, (Brush)FindResource("Control"), streaming ? FadeFor(reveal!, content.Text, rich) : null, [.. code.Select(c => c.Body)]);
             rich.Visibility = content.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         var card = (Panel)content.Parent;
         foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "work-plan").ToArray()) card.Children.Remove(old);
         if (plan is not null) card.Children.Add(WorkPlanCard(plan));
-        var open = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
-            .Where(x => x.Visibility == Visibility.Visible && x.Tag is string).Select(x => (string)x.Tag).ToHashSet();
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
-            card.Children.Remove(old);
-        var details = new StackPanel { Tag = "details", Margin = new Thickness(0, content.Text.Length > 0 ? 10 : 0, 0, 0) };
+        // While a reply streams, the sections, pictures, question and admin cards and file cards wait for the end: rebuilding them every repaint
+        // recreated text boxes, decoded images and checked every path on disk 20 times a second.
+        if (!streaming)
+        {
+            var existing = card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").SelectMany(x => ((Panel)x).Children.OfType<FrameworkElement>())
+                .Where(x => x.Tag is string).ToArray();
+            var open = existing.Where(x => x.Visibility == Visibility.Visible).Select(x => (string)x.Tag).ToHashSet();
+            var seen = existing.Select(x => (string)x.Tag).ToHashSet();
+            foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "details").ToArray())
+                card.Children.Remove(old);
+            var details = new StackPanel { Tag = "details", Margin = new Thickness(0, content.Text.Length > 0 ? 10 : 0, 0, 0) };
 
-        if (TextSafety.Thinking(raw) is { Length: > 0 } thinking)
-            AddSection(details, "thinking", "Thinking", $"{thinking.Split(' ', '\n').Length} words", open,
-                new TextBox { Text = thinking, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = (Brush)FindResource("Muted"),
-                    Background = Brushes.Transparent, BorderThickness = new Thickness(0), MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        for (var i = 0; i < code.Count; i++)
-        {
-            var (language, body) = code[i];
-            AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
-                new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
-                    Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
-                    HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        }
-        if (sources.Count > 0)
-        {
-            var list = new StackPanel();
-            for (var i = 0; i < sources.Count; i++)
-                list.Children.Add(SourceRow(i + 1, sources[i].Title, sources[i].Url));
-            AddSection(details, "sources", "Sources", sources.Count.ToString(), open, list);
-        }
-        if (images.Count > 0)
-        {
-            var strip = new WrapPanel();
-            foreach (var (alt, source) in images)
+            if (TextSafety.Thinking(raw) is { Length: > 0 } thinking)
+                AddSection(details, "thinking", "Thinking", $"{thinking.Split(' ', '\n').Length} words", open,
+                    new TextBox { Text = thinking, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = (Brush)FindResource("Muted"),
+                        Background = Brushes.Transparent, BorderThickness = new Thickness(0), MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            for (var i = 0; i < code.Count; i++)
             {
-                var picture = new BitmapImage();
-                try
-                {
-                    picture.BeginInit();
-                    picture.UriSource = source;
-                    picture.DecodePixelWidth = 480;
-                    picture.CacheOption = BitmapCacheOption.OnLoad;
-                    picture.EndInit();
-                }
-                // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
-                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
-                var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
-                System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
-                strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
+                if (inlineCode.Contains(i + 1)) continue;
+                var (language, body) = code[i];
+                AddSection(details, $"code{i}", $"Code {i + 1}", $"{(language.Length > 0 ? language + " · " : "")}{body.Split('\n').Length} line{(body.Contains('\n') ? "s" : "")}", open,
+                    new TextBox { Text = body, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
+                        Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 360,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, seen);
             }
-            AddSection(details, "images", "Images", images.Count.ToString(), open, strip);
+            if (sources.Count > 0)
+            {
+                var list = new StackPanel();
+                for (var i = 0; i < sources.Count; i++)
+                    list.Children.Add(SourceRow(i + 1, sources[i].Title, sources[i].Url));
+                AddSection(details, "sources", "Sources", sources.Count.ToString(), open, list);
+            }
+            if (images.Count > 0)
+            {
+                var strip = new WrapPanel();
+                foreach (var (alt, source) in images)
+                {
+                    var picture = new BitmapImage();
+                    try
+                    {
+                        picture.BeginInit();
+                        picture.UriSource = source;
+                        picture.DecodePixelWidth = 640; // shown at most 320 wide: 2x for high-DPI screens, never the full camera size
+                        picture.CacheOption = BitmapCacheOption.OnLoad; // read once and let go, so the agent can still replace or delete the file
+                        picture.EndInit();
+                    }
+                    // A reply can point at a local picture that is missing or is not an image. Skip it; the saved chat must still open.
+                    catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or System.Net.WebException) { continue; }
+                    var image = new Image { Source = picture, MaxHeight = 220, MaxWidth = 320, Stretch = Stretch.Uniform, ToolTip = alt.Length > 0 ? alt : source.ToString() };
+                    System.Windows.Automation.AutomationProperties.SetName(image, alt.Length > 0 ? alt : "Image");
+                    strip.Children.Add(new Border { Child = image, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 8, 8) });
+                }
+                // Pictures an agent shows are the answer: open unless the reader closed them.
+                AddSection(details, "images", "Images", images.Count.ToString(), open, strip, seen);
+            }
+            if (details.Children.Count > 0)
+                card.Children.Add(details);
+            foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string is "question" or "admin").ToArray())
+                card.Children.Remove(old);
+            if (question is { Text.Length: > 0 })
+                card.Children.Add(QuestionCard(question));
         }
-        if (details.Children.Count > 0)
-            card.Children.Add(details);
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string == "question").ToArray())
-            card.Children.Remove(old);
-        if (question is { Text.Length: > 0 })
-            card.Children.Add(QuestionCard(question));
-        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string is "admin" or "tasks").ToArray())
+        foreach (var old in card.Children.OfType<FrameworkElement>().Where(x => x.Tag as string is "tasks").ToArray())
             card.Children.Remove(old);
         if (tasks is { Length: > 0 })
             card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, TaskList(tasks));
+        if (streaming) return;
         foreach (var command in admin.Where(x => x.Length > 0))
             card.Children.Add(AdminCard(command));
         AddFileCards(card, raw);
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<RichTextBox, System.Runtime.CompilerServices.StrongBox<long>> rebuilt = new();
+
+    private bool RebuildDue(RichTextBox rich)
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        var last = rebuilt.GetOrCreateValue(rich);
+        if (last.Value != 0 && (now - last.Value) * 1000.0 / System.Diagnostics.Stopwatch.Frequency < 250) return false;
+        last.Value = now;
+        return true;
     }
 
     private Border TaskList((string Text, string Status)[] tasks)
@@ -724,9 +780,11 @@ public partial class MainWindow : Window
             BorderBrush = (Brush)FindResource("Mint"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
     }
 
-    private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body)
+    // seen: sections this card already had. One listed there keeps the reader's open or closed choice; a new one passed seen starts open.
+    private void AddSection(Panel details, string key, string title, string summary, HashSet<string> open, UIElement body, HashSet<string>? seen = null)
     {
-        var holder = new Border { Child = body, Tag = key, Margin = new Thickness(22, 4, 0, 8), Visibility = open.Contains(key) ? Visibility.Visible : Visibility.Collapsed };
+        var shown = open.Contains(key) || seen is not null && !seen.Contains(key);
+        var holder = new Border { Child = body, Tag = key, Margin = new Thickness(22, 4, 0, 8), Visibility = shown ? Visibility.Visible : Visibility.Collapsed };
         var chevron = new TextBlock { Text = holder.Visibility == Visibility.Visible ? "⌄" : "›", Width = 14, Foreground = (Brush)FindResource("Muted"), FontSize = 13 };
         var header = new StackPanel { Orientation = Orientation.Horizontal };
         header.Children.Add(chevron);
@@ -776,7 +834,8 @@ public partial class MainWindow : Window
     private void HugRich(RichTextBox rich)
     {
         // Only plain paragraphs shrink; lists, tables and code keep the full width they need.
-        if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph)) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
+        // Headings are larger than the measuring font, so a hugged heading would wrap; they keep full width too.
+        if (!rich.Document.Blocks.All(b => b is System.Windows.Documents.Paragraph { Tag: null })) { rich.ClearValue(FrameworkElement.WidthProperty); return; }
         var plain = new System.Windows.Documents.TextRange(rich.Document.ContentStart, rich.Document.ContentEnd).Text.Trim();
         if (plain.Length == 0) return;
         var text = Measured(plain, rich, FontWeights.SemiBold);
@@ -825,7 +884,7 @@ public partial class MainWindow : Window
         var custom = mine ? Appearance.Parse(settings.UserBubble) : Appearance.Parse(settings.AgentBubble);
         Brush? bubble = custom is { } own ? new SolidColorBrush(own) : null;
         if (custom is { } fixedColor) content.Foreground = Appearance.ReadableOn(fixedColor);
-        else content.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        else content.SetResourceReference(Control.ForegroundProperty, mine ? "OnAccent" : "Text"); // canvas color on a light accent failed contrast in light themes
         card.Children.Add(content);
         var rich = new RichTextBox { IsReadOnly = true, IsDocumentEnabled = true, FontSize = ChatSize, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
             Padding = new Thickness(0), Visibility = Visibility.Collapsed, Focusable = true };
@@ -843,7 +902,7 @@ public partial class MainWindow : Window
             CornerRadius = new CornerRadius(mine ? 22 : 18), HorizontalAlignment = row.HorizontalAlignment };
         if (bubble is null) bubbleBox.SetResourceReference(Border.BackgroundProperty, mine ? "Mint" : "Control");
         // Formatted replies use the rich box; it must follow the same live text color, or a theme switch left dark text on a dark bubble.
-        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "Canvas" : "Text");
+        if (custom is { } richColor) rich.Foreground = Appearance.ReadableOn(richColor); else rich.SetResourceReference(Control.ForegroundProperty, mine ? "OnAccent" : "Text");
         // Copy, reply and the rest sit under the bubble and appear on hover or keyboard focus.
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = row.HorizontalAlignment, Margin = new Thickness(8, 2, 8, 0), Opacity = 0 };
         actions.Children.Add(MessageActions(entry));
@@ -854,7 +913,13 @@ public partial class MainWindow : Window
         // Hover anywhere on a message to see exactly when it was sent, like Claude.
         if (entry.At is { } at) System.Windows.Controls.ToolTipService.SetToolTip(bubbleBox, at.ToLocalTime().ToString("MMM d, yyyy, h:mm tt"));
         row.Children.Add(line);
-        void Show() => actions.Opacity = row.IsMouseOver || row.IsKeyboardFocusWithin ? 1 : 0;
+        // A short fade instead of a pop; hiding is quicker than showing.
+        void Show()
+        {
+            var target = row.IsMouseOver || row.IsKeyboardFocusWithin ? 1.0 : 0.0;
+            if (!Motion.On) { actions.BeginAnimation(UIElement.OpacityProperty, null); actions.Opacity = target; return; }
+            actions.BeginAnimation(UIElement.OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(target, TimeSpan.FromMilliseconds(target > 0 ? 120 : 90)) { EasingFunction = Motion.Out });
+        }
         row.MouseEnter += (_, _) => Show();
         row.MouseLeave += (_, _) => Show();
         row.IsKeyboardFocusWithinChanged += (_, _) => Show();
@@ -862,6 +927,118 @@ public partial class MainWindow : Window
         ShowAnswer(content, entry.Text);
         ShowWhenText(content);
         return content;
+    }
+
+    // Follow new output only while the reader is at the bottom. Scrolling up (offset falls with no content change) lets go;
+    // reaching the bottom again, or pressing the pill, takes hold again.
+    private bool stickToBottom = true;
+    private bool newBelow;
+    internal bool StickToBottom => stickToBottom;
+
+    private void ConversationScrolled(object sender, ScrollChangedEventArgs e)
+    {
+        var atBottom = ConversationScroll.ScrollableHeight - ConversationScroll.VerticalOffset < 24;
+        if (atBottom) { stickToBottom = true; newBelow = false; }
+        else if (e.VerticalChange < 0 && e.ExtentHeightChange == 0 && e.ViewportHeightChange == 0) stickToBottom = false;
+        else if (e.ExtentHeightChange > 0 && !stickToBottom) newBelow = true;
+        var show = !stickToBottom && newBelow;
+        if (show == (JumpToLatest.Visibility == Visibility.Visible)) return;
+        JumpToLatest.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) Motion.Fade(JumpToLatest, 160);
+    }
+
+    private void JumpToLatestClick(object sender, RoutedEventArgs e)
+    {
+        stickToBottom = true;
+        newBelow = false;
+        JumpToLatest.Visibility = Visibility.Collapsed;
+        ConversationScroll.ScrollToEnd();
+    }
+
+    // The sidebar status rows and the empty-chat call to action share one handler: sign in when the CLI asks for it,
+    // open the download page when the CLI is missing, otherwise check again.
+    private void SignInClick(object sender, RoutedEventArgs e)
+    {
+        var claude = (sender as FrameworkElement)?.Tag as string == "Claude";
+        var row = claude ? ClaudeHealth : CodexHealth;
+        if (row.Text.Contains("Click here to sign in")) { SignInProvider(row, null!); return; }
+        if (row.Text.Contains("CLI missing"))
+        {
+            try { Process.Start(new ProcessStartInfo(claude ? "https://claude.com/claude-code" : "https://developers.openai.com/codex/cli") { UseShellExecute = true }); }
+            catch (System.ComponentModel.Win32Exception ex) { ComposerStatus.Text = ex.Message; }
+            return;
+        }
+        UpdateHealth();
+    }
+
+    // Sign-in lived only in the collapsed sidebar footer. With no engine ready, the empty chat says so and offers it.
+    private void RefreshSignInCallout()
+    {
+        if (LocalModelsSection.Header as string == "Checking local models…") return;
+        var none = !roster.Codex && !roster.Claude && !roster.Gemini && !roster.Grok && roster.Models.Length == 0;
+        SignInCallout.Visibility = none ? Visibility.Visible : Visibility.Collapsed;
+        if (none)
+        {
+            CalloutCodex.Content = CodexHealth.Text.Contains("CLI missing") ? "Install Codex" : "Sign in to Codex";
+            CalloutClaude.Content = ClaudeHealth.Text.Contains("CLI missing") ? "Install Claude Code" : "Sign in to Claude";
+            System.Windows.Automation.AutomationProperties.SetName(CalloutCodex, (string)CalloutCodex.Content);
+            System.Windows.Automation.AutomationProperties.SetName(CalloutClaude, (string)CalloutClaude.Content);
+        }
+        tourGate?.Invoke(); // a sign-in finished during the tour opens its pre-flight step
+    }
+
+    // One storyboard for the four working dots, started and stopped from code: the old per-dot Loaded storyboards ran forever,
+    // collapsed or minimized, and drifted apart because each had its own length.
+    private System.Windows.Media.Animation.Storyboard? busyDots;
+    private bool busyNow;
+
+    partial void OnBusyChanged(bool busy)
+    {
+        busyNow = busy;
+        UpdateBusyMotion();
+    }
+
+    private void UpdateBusyMotion()
+    {
+        var run = busyNow && Motion.On && WindowState != WindowState.Minimized;
+        if (run && busyDots is null)
+        {
+            busyDots = DotsStoryboard([BusyDot0, BusyDot1, BusyDot3, BusyDot2]); // clockwise around the 2x2 grid
+            busyDots.Begin(ThinkingRow, true);
+        }
+        else if (!run && busyDots is not null)
+        {
+            busyDots.Remove(ThinkingRow);
+            busyDots = null;
+        }
+        if (busyDots is null)
+            foreach (var dot in new[] { BusyDot0, BusyDot1, BusyDot2, BusyDot3 }) dot.Opacity = busyNow ? 0.7 : 0.25; // animations off: lit, not pulsing
+    }
+
+    internal const double DotCycle = 1.2, DotStep = 0.3;
+
+    // Dot i peaks DotStep after its turn starts and fades back over the next DotStep; all breakpoints sit on multiples of DotStep,
+    // so key frames there trace the pulse exactly and every dot shares the one cycle.
+    internal static double DotLevel(double seconds)
+    {
+        var d = (seconds % DotCycle + DotCycle) % DotCycle;
+        return d < DotStep ? 0.25 + 0.75 * d / DotStep : d < 2 * DotStep ? 1 - 0.75 * (d - DotStep) / DotStep : 0.25;
+    }
+
+    private static System.Windows.Media.Animation.Storyboard DotsStoryboard(System.Windows.Shapes.Ellipse[] dots)
+    {
+        var cycle = TimeSpan.FromSeconds(DotCycle);
+        var board = new System.Windows.Media.Animation.Storyboard { Duration = cycle, RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever };
+        for (var i = 0; i < dots.Length; i++)
+        {
+            var frames = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames { Duration = cycle };
+            for (var k = 0; k * DotStep <= DotCycle + 0.0001; k++)
+                frames.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(DotLevel(k * DotStep - i * DotStep), System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(k * DotStep))));
+            System.Windows.Media.Animation.Storyboard.SetTarget(frames, dots[i]);
+            System.Windows.Media.Animation.Storyboard.SetTargetProperty(frames, new PropertyPath(UIElement.OpacityProperty));
+            board.Children.Add(frames);
+        }
+        return board;
     }
 
     // "Trevor Rice · 8:32 AM", with the day added when it was not today.

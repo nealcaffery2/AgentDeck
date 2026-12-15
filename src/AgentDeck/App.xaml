@@ -9,6 +9,8 @@
     <SolidColorBrush x:Key="Muted" Color="#A6B5B1"/>
     <SolidColorBrush x:Key="Mint" Color="#91E6BC"/>
     <SolidColorBrush x:Key="Blue" Color="#4F8DFF"/>
+    <!-- Text and icons drawn on the accent color; Appearance.Apply picks it by contrast for each theme. -->
+    <SolidColorBrush x:Key="OnAccent" Color="#141719"/>
     <SolidColorBrush x:Key="GlassCanvas" Color="#B4141719"/>
     <SolidColorBrush x:Key="GlassPanel" Color="#9C1B2022"/>
     <SolidColorBrush x:Key="GlassCard" Color="#8C272E31"/>
@@ -65,7 +67,7 @@
           <Grid>
             <Ellipse x:Name="Ring" Margin="-3" Stroke="{DynamicResource Mint}" StrokeThickness="1.5" Visibility="Collapsed"/>
             <Ellipse x:Name="Dot" Fill="{DynamicResource Mint}"/>
-            <Path x:Name="Arrow" Data="M 7,1 L 7,13 M 2,6 L 7,1 12,6" Stroke="{DynamicResource Canvas}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            <Path x:Name="Arrow" Data="M 7,1 L 7,13 M 2,6 L 7,1 12,6" Stroke="{DynamicResource OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Dot" Property="Opacity" Value="0.88"/></Trigger>
@@ -386,15 +388,36 @@
         <Setter.Value>
           <ControlTemplate TargetType="CheckBox">
             <Border x:Name="Track" Width="38" Height="22" CornerRadius="11" Background="{DynamicResource Line}" BorderThickness="2" BorderBrush="Transparent">
-              <Border x:Name="Knob" Width="16" Height="16" CornerRadius="8" Background="{DynamicResource Text}" HorizontalAlignment="Left" Margin="1,0,0,0"/>
+              <!-- The knob slides 16 px (34 inner width, 16 knob, 1 px inset each side) instead of jumping between alignments. -->
+              <Border x:Name="Knob" Width="16" Height="16" CornerRadius="8" Background="{DynamicResource Text}" HorizontalAlignment="Left" Margin="1,0,0,0">
+                <Border.RenderTransform><TranslateTransform X="0"/></Border.RenderTransform>
+              </Border>
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="IsChecked" Value="True">
                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource Blue}"/>
-                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
-                <Setter TargetName="Knob" Property="Margin" Value="0,0,1,0"/>
                 <Setter TargetName="Knob" Property="Background" Value="White"/>
               </Trigger>
+              <!-- Windows "show animations" off: the knob still moves, without the slide. -->
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/>
+                  <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="False"/>
+                </MultiDataTrigger.Conditions>
+                <Setter TargetName="Knob" Property="RenderTransform"><Setter.Value><TranslateTransform X="16"/></Setter.Value></Setter>
+              </MultiDataTrigger>
+              <MultiDataTrigger>
+                <MultiDataTrigger.Conditions>
+                  <Condition Binding="{Binding IsChecked, RelativeSource={RelativeSource Self}}" Value="True"/>
+                  <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
+                </MultiDataTrigger.Conditions>
+                <MultiDataTrigger.EnterActions><BeginStoryboard><Storyboard>
+                  <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="16" Duration="0:0:0.15"><DoubleAnimation.EasingFunction><QuinticEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                </Storyboard></BeginStoryboard></MultiDataTrigger.EnterActions>
+                <MultiDataTrigger.ExitActions><BeginStoryboard><Storyboard>
+                  <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TranslateTransform.X)" To="0" Duration="0:0:0.15"><DoubleAnimation.EasingFunction><QuinticEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction></DoubleAnimation>
+                </Storyboard></BeginStoryboard></MultiDataTrigger.ExitActions>
+              </MultiDataTrigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Mint}"/>
               </Trigger>

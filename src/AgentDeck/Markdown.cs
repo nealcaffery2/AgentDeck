@@ -32,7 +32,20 @@ internal static partial class Markdown
     [GeneratedRegex(@"^(#{1,4})\s+(.*)$|^(\s*)([-*•]|\d+[.)])\s+(.*)$")]
     private static partial Regex Block();
 
-    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null)
+    [GeneratedRegex(@"^\[code (\d+)\]$")]
+    private static partial Regex CodeLine();
+
+    /// <summary>The numbers of "[code N]" placeholders that sit on a line of their own, so Render draws that block in place.</summary>
+    public static HashSet<int> CodeLines(string text, int count) =>
+        text.Replace("\r", "").Split('\n').Select(l => CodeLine().Match(l.Trim())).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value))
+            .Where(n => n >= 1 && n <= count).ToHashSet();
+
+    /// <summary>Heading sizes for #, ##, ### and ####: a clear step above body text, never louder than the chat title.</summary>
+    public static double HeadingSize(int level) => level switch { 1 => 20, 2 => 17, 3 => 15.5, _ => MainWindow.ChatSize };
+
+    // code: bodies of the fenced blocks the caller swapped for "[code N]". A placeholder alone on its line is drawn here as a
+    // monospace block instead of hiding the code in a collapsed section below the reply.
+    public static FlowDocument Render(string text, Brush codeBackground, Fade? fade = null, IReadOnlyList<string>? code = null)
     {
         var doc = new FlowDocument { PagePadding = new Thickness(0) };
         var offset = 0;
@@ -40,15 +53,23 @@ internal static partial class Markdown
         {
             var lineStart = offset;
             offset += line.Length + 1;
+            if (code is not null && CodeLine().Match(line.Trim()) is { Success: true } placed && int.Parse(placed.Groups[1].Value) is var n && n >= 1 && n <= code.Count)
+            {
+                doc.Blocks.Add(CodeBlock(code[n - 1], codeBackground));
+                continue;
+            }
             var p = new Paragraph { Margin = new Thickness(0) };
             var block = Block().Match(line);
             var body = line;
             if (block.Success && block.Groups[1].Success)
             {
                 body = block.Groups[2].Value;
+                var level = block.Groups[1].Length;
                 p.FontWeight = FontWeights.SemiBold;
-                p.FontSize = MainWindow.ChatSize; p.FontWeight = FontWeights.SemiBold;
-                p.Margin = new Thickness(0, 6, 0, 2);
+                p.FontSize = HeadingSize(level);
+                p.LineHeight = p.FontSize * 1.3;
+                p.Margin = new Thickness(0, level == 1 ? 10 : 8, 0, 4);
+                p.Tag = "heading"; // MainWindow.HugRich leaves headings at full width
             }
             else if (block.Success)
             {
@@ -62,6 +83,14 @@ internal static partial class Markdown
             doc.Blocks.Add(p);
         }
         return doc;
+    }
+
+    // A Section, not a Paragraph, so the bubble keeps full width for it. Wraps rather than scrolls: a FlowDocument block cannot scroll sideways.
+    private static Section CodeBlock(string body, Brush background)
+    {
+        var size = MainWindow.ChatSize - 2;
+        var paragraph = new Paragraph(new Run(body)) { Margin = new Thickness(0), FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = size, LineHeight = size * 1.45 };
+        return new Section(paragraph) { Background = background, Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 6, 0, 6) };
     }
 
     internal static void AddInlines(InlineCollection inlines, string text, Brush codeBackground, Fade? fade = null, int start = 0)
