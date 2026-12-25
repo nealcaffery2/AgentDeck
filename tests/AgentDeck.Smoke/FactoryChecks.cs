@@ -66,6 +66,7 @@ internal static class FactoryChecks
         var gates = new Dictionary<string, TaskCompletionSource>(); var making = 0; var most = 0; var sent = new List<string>();
         async Task<(string, string)> Make(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
         {
+            if (item.Rented) return await window.MakeShotAsync(item, who, say, ct);
             sent.Add(item.Prompt); most = Math.Max(most, ++making);
             try
             {
@@ -161,6 +162,9 @@ internal static class FactoryChecks
             Check(await Status(Add("waving", character: maya.GetProperty("id").GetString())) == "" && window.Factory.Items[^1].Character == window.Factory.Characters[0].Id, "A saved character goes into a new shot");
             Check(await Status(new { action = "add", kind = "image", prompts = Enumerable.Repeat("x", ContentFactory.MaxShots + 1) }) != "", "A list too long is refused with the reason");
             Check(await Status(new { action = "edit", ids = Array.Empty<string>(), ask = "cut it" }) != "", "Editing needs a finished shot");
+
+            // ---------- a rented GPU ----------
+            await FactoryVastChecks.RunAsync(window, store, await File.ReadAllBytesAsync(Picture(folder)), Check, Until, Do);
 
             // ---------- the PC window ----------
             var web = await window.OpenFactoryAsync() ?? throw new InvalidOperationException("The Content Factory window did not open.");

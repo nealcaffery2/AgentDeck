@@ -9,11 +9,13 @@ namespace AgentDeck;
 internal sealed record FactoryCharacter(string Id, string Name, string Look, string? Picture);
 
 /// <summary>One picture or clip to make, and what came of it. State: waiting, working, done, failed or stopped. Shape: tall, wide or square.
-/// Engine: auto, light, comfy, "comfy|" and a model, or kling (paid). Closeness is how far a picture may move from its start picture, 0 to 1.</summary>
+/// Engine: auto, light, comfy, "comfy|" and a model, "vast|" and a model (a rented GPU), or kling (paid). Closeness is how far a picture may move from its start picture, 0 to 1.</summary>
 internal sealed record FactoryItem(string Id, string Kind, string Prompt, string Shape, int Seconds, string Engine, DateTimeOffset At, string State = "waiting", string? Note = null, string? File = null,
     string? Character = null, string? From = null, double Closeness = 0.6, long Seed = 0, bool Keep = false, DateTimeOffset? After = null, DateTimeOffset? Started = null, int Took = 0, string? Maker = null, string? Cost = null)
 {
     public bool Paid => Engine == "kling";
+    /// <summary>Made on a rented GPU. It may start over after a restart: the limit agreed for the list still holds.</summary>
+    public bool Rented => Engine.StartsWith("vast|", StringComparison.Ordinal);
 }
 
 /// <summary>Makes one item and returns its file and what made it.</summary>
@@ -96,6 +98,7 @@ internal sealed class ContentFactory
 
     internal void Pause(bool on)
     {
+        if (closed) return;
         Paused = on;
         store.Save("factory-paused", on);
         if (!on) _ = RunAsync();

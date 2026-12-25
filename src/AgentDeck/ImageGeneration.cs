@@ -66,7 +66,7 @@ internal static class ImageGeneration
 
     /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and frees the GPU.
     /// Stop ends the render too. Shared by images and video.</summary>
-    internal static async Task<byte[]> ComfyRunAsync(HttpClient client, Uri server, object graphObject, string kind, int maxPolls, int pollMs, CancellationToken ct)
+    internal static async Task<byte[]> ComfyRunAsync(HttpClient client, Uri server, object graphObject, string kind, int maxPolls, int pollMs, CancellationToken ct, bool keepLoaded = false)
     {
         var graph = JsonSerializer.SerializeToNode(graphObject);
         HttpResponseMessage queued;
@@ -112,7 +112,7 @@ internal static class ImageGeneration
             }
             finally
             {
-                await FinishComfyAsync(client, id, !finished);
+                if (!finished || !keepLoaded) await FinishComfyAsync(client, id, !finished); // a rented card has nothing else to make room for
             }
         }
     }
@@ -216,7 +216,7 @@ internal static class ImageGeneration
         static object[] At(string node, int slot = 0) => [node, slot];
         string File(string usual) => model.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? model : usual;
         var family = ComfyFamily(model);
-        if (start is not null && family != "sdxl") throw new InvalidOperationException($"{ComfyLabel(model)} cannot start from a picture here. Pick an SDXL model, such as Animagine or Illustrious.");
+        if (start is not null && family is not ("sdxl" or "flux2-klein")) throw new InvalidOperationException($"{ComfyLabel(model)} cannot start from a picture here. Pick FLUX.2 Klein or an SDXL model, such as Animagine.");
         var graph = new Dictionary<string, object>
         {
             ["5"] = new { class_type = family switch { "sdxl" => "EmptyLatentImage", "flux-schnell" or "z-image" => "EmptySD3LatentImage", _ => "EmptyFlux2LatentImage" }, inputs = new { width, height, batch_size = 1 } },
@@ -250,6 +250,14 @@ internal static class ImageGeneration
                 graph["13"] = new { class_type = "RandomNoise", inputs = new { noise_seed = seed } };
                 graph["14"] = new { class_type = "Flux2Scheduler", inputs = new { steps = 4, width, height } };
                 graph["10"] = new { class_type = "SamplerCustomAdvanced", inputs = new { noise = At("13"), guider = At("11"), sampler = At("12"), sigmas = At("14"), latent_image = At("5") } };
+                if (start is null) break;
+                // Klein redraws from a reference instead of from a half-erased picture, so closeness has no part here.
+                graph["20"] = new { class_type = "LoadImage", inputs = new { image = start } };
+                graph["21"] = new { class_type = "ImageScaleToTotalPixels", inputs = new { image = At("20"), upscale_method = "lanczos", megapixels = 1.0, resolution_steps = 16 } };
+                graph["22"] = new { class_type = "VAEEncode", inputs = new { pixels = At("21"), vae = At("3") } };
+                graph["23"] = new { class_type = "ReferenceLatent", inputs = new { conditioning = At("6"), latent = At("22") } };
+                graph["24"] = new { class_type = "ReferenceLatent", inputs = new { conditioning = At("7"), latent = At("22") } };
+                graph["11"] = new { class_type = "CFGGuider", inputs = new { model = At("1"), positive = At("23"), negative = At("24"), cfg = negative.Length > 0 ? 2.0 : 1.0 } };
                 break;
             case "z-image": // Z-Image Turbo: 8 steps
                 graph["1"] = new { class_type = "UNETLoader", inputs = new { unet_name = File("z_image_turbo_int8_convrot.safetensors"), weight_dtype = "default" } };

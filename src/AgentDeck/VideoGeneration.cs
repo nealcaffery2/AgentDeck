@@ -134,6 +134,11 @@ internal static class VideoGeneration
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(60) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct);
         var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct);
+        return await SaveAsync(mp4, folder, ct);
+    }
+
+    internal static async Task<string> SaveAsync(byte[] mp4, string folder, CancellationToken ct)
+    {
         if (mp4.Length < 12 || !mp4.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new InvalidOperationException("ComfyUI did not return an mp4 video.");
         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
         await File.WriteAllBytesAsync(path, mp4, ct); return path;

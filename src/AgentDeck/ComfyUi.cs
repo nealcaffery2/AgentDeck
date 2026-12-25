@@ -141,7 +141,8 @@ internal static partial class ComfyUi
         if (File.Exists(portable) && File.Exists(Path.Combine(folder, "ComfyUI", "main.py")))
             // The AMD download runs better with PyTorch's own attention (AMD's advice for ROCm).
             return (portable, ["-s", Path.Combine("ComfyUI", "main.py"), "--windows-standalone-build", .. common, .. File.Exists(Path.Combine(folder, "run_amd_gpu.bat")) ? new[] { "--use-pytorch-cross-attention" } : []]);
-        return File.Exists(Path.Combine(folder, "main.py")) && new[] { ".venv", "venv" }.Select(v => Path.Combine(folder, v, "Scripts", "python.exe")).FirstOrDefault(File.Exists) is { } python
+        return File.Exists(Path.Combine(folder, "main.py")) && new[] { ".venv", "venv" }.Where(v => Directory.Exists(Path.Combine(folder, v, "Lib", "site-packages", "torch"))) // an unfinished install has Python but cannot start
+            .Select(v => Path.Combine(folder, v, "Scripts", "python.exe")).FirstOrDefault(File.Exists) is { } python
             ? (python, ["main.py", .. common]) : null;
     }
 

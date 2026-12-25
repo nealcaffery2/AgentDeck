@@ -27,22 +27,22 @@ public partial class MainWindow
             if (factory is not null) return factory;
             factory = new(store, Path.Combine(data, "factory"), FactoryMakerForTests ?? MakeShotAsync);
             var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) }; // for shots set for tonight
-            clock.Tick += (_, _) => _ = factory.RunAsync();
+            clock.Tick += (_, _) => { _ = factory.RunAsync(); _ = WatchFactoryRentalAsync(); };
             clock.Start();
-            Closed += (_, _) => { clock.Stop(); factory.Close(); };
+            Closed += (_, _) => { clock.Stop(); factory.Close(); EndFactoryRentalNow(); };
             return factory;
         }
     }
 
-    /// <summary>Picks up a list left unfinished when AgentDeck closed.</summary>
-    private void ResumeFactory() { if (store.Load("factory-items", new List<FactoryItem>()).Any(i => i.State is "waiting" or "working")) _ = Factory.RunAsync(); }
+    /// <summary>Picks up a list left unfinished when AgentDeck closed, and ends a rental nothing needs any more.</summary>
+    private void ResumeFactory() { if (store.Load("factory-items", new List<FactoryItem>()).Any(i => i.State is "waiting" or "working") || FactoryRental is not null) _ = Factory.RunAsync(); }
 
     // ---------- making one shot ----------
 
     /// <summary>What ComfyUI on this PC had last time it ran, so its models can be picked before it is started.</summary>
     private sealed record FactoryModels(string[] Image, string[] Video);
 
-    private async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
+    internal async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
     {
         var words = FactoryWords(item, who);
         var picture = item.From ?? who?.Picture;
@@ -55,6 +55,7 @@ public partial class MainWindow
             if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret) throw new InvalidOperationException(FactoryKeysMissing);
             return (await Higgsfield.GenerateAsync(id, secret, clip, Factory.Folder, say, ct), "Kling 4.5");
         }
+        if (item.Rented) return await MakeOnVastAsync(item, still, clip, picture, say, ct);
         string? start = null;
         async Task Start(int width, int height) { if (picture is not null) start = await Task.Run(() => ContentFactory.Fit(picture, width, height, Factory.Folder), ct); }
         try
@@ -130,11 +131,13 @@ public partial class MainWindow
             if (had.Image.Length + had.Video.Length == 0) Engine("comfy", "ComfyUI", both, "Free. Its models show here after the first one is made.");
         }
         Engine("light", "Light engine", light, "Free, for small graphics cards. Clips are slow and rough, so use it for tests.");
+        foreach (var e in VastStudio.Engines)
+            Engine(e.Id, e.Name + ", rented", [e.Kind], e.Id switch { "vast|klein" => "Rents an RTX 5090. Keeps a character's face well, at about 10 seconds a picture.", "vast|h3" => "Rents an RTX 5090. The best clips here, with sound, 5 to 10 seconds.", _ => "Rents an RTX 5090. Sharp motion, clips up to 5 seconds, no sound." } + " You see the most it can cost first.", true, VastOff);
         Engine("kling", "Kling 4.5, paid", ["video"], "Paid by the second through Higgsfield. You see the price before anything is sent.", true,
             settings.GoingDark ? "Going Dark is on, so paid cloud models are off." : Higgsfield.Ready ? null : FactoryKeysMissing);
         return PhoneData(new
         {
-            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, engines,
+            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, engines, rental = FactoryRentalFacts(),
             characters = Factory.Characters.Select(c => new { id = c.Id, name = c.Name, look = c.Look, picture = c.Picture is null ? null : Path.GetFileNameWithoutExtension(c.Picture) }),
             items = Factory.Items.Reverse().Take(400).Select(i => new
             {
@@ -165,7 +168,7 @@ public partial class MainWindow
                     if (prompts.Any(p => p.Length > 4000)) return Said("Keep each one under 4,000 characters.");
                     var kind = Text("kind") == "video" ? "video" : "image";
                     var engine = Text("engine") ?? "auto";
-                    if (engine is not ("auto" or "light" or "comfy" or "kling") && !engine.StartsWith("comfy|", StringComparison.Ordinal) || engine == "kling" && kind != "video") return Said("Pick another model for this.");
+                    if (engine is not ("auto" or "light" or "comfy" or "kling") && !engine.StartsWith("comfy|", StringComparison.Ordinal) && !VastStudio.Makes(engine, kind) || engine == "kling" && kind != "video") return Said("Pick another model for this.");
                     var who = Factory.Who(Text("character"));
                     var from = Upload() ?? (Factory.Find(Text("from")) is { Kind: "image", File: { } made } ? made : null);
                     DateTimeOffset? after = Text("when") == "tonight" ? Tonight(DateTimeOffset.Now) : null;
@@ -175,6 +178,9 @@ public partial class MainWindow
                 }
                 case "again" when item is not null:
                     return await FactoryAddAsync([item with { Id = Guid.NewGuid().ToString("N"), At = DateTimeOffset.Now, State = "waiting", Note = null, File = null, Keep = false, Seed = 0, After = null, Started = null, Took = 0, Maker = null, Cost = null }], body);
+                case "release":
+                    foreach (var i in Factory.Items.Where(i => i.Rented && i.State is "waiting" or "working").ToArray()) Factory.Stop(i.Id);
+                    return Said(await EndFactoryRentalAsync() ? "" : "Vast.ai did not confirm. Check your rentals on the Vast.ai website.");
                 case "stop" when item is not null: Factory.Stop(item.Id); return Said("");
                 case "keep" when item is not null: Factory.Keep(item.Id); return Said("");
                 case "remove" when item is not null: Factory.Remove(item.Id); return Said("");
@@ -215,6 +221,12 @@ public partial class MainWindow
             var words = FactoryWords(item, Factory.Who(item.Character));
             if (ModelCatalog.Explicit().IsMatch(words) && (item.Paid || ModelCatalog.Minor().IsMatch(words)))
                 return new { status = item.Paid ? "Kling does not take explicit prompts. Nothing was sent." : "AgentDeck does not make sexual content involving minors." };
+        }
+        if (added.Any(i => i.Rented))
+        {
+            var (ask, agreedTo) = await AgreeVastAsync(added, body);
+            if (ask is not null) return ask;
+            added = agreedTo;
         }
         if (added.Any(i => i.Paid))
         {

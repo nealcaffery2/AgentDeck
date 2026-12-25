@@ -703,6 +703,7 @@ public partial class MainWindow
                             catch (Exception ex) { rentState.Text = ShortError(ex); connect.IsEnabled = true; }
                         };
                     }
+                    else if (rented?.Use == "factory") row.Children.Add(Muted("Content Factory is using this one, and ends it when its list is done."));
                     else row.Children.Add(Muted("Start the instance on Vast.ai with an authenticated HTTPS Ollama API exposed on port 11434, then refresh."));
                     existingRows.Children.Add(row);
                 }
