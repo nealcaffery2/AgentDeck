@@ -52,7 +52,7 @@ public partial class MainWindow
     /// <summary>Sends a message from the phone in the open chat, alone: what the person was typing on this PC, with its files and skills, is set aside
     /// and put back once the message is in the chat or was refused. Returns whether the message was taken and, when it was not, why.
     /// The give-back rule is the one QuickAskAsync uses.</summary>
-    internal async Task<(bool Started, string Status)> RemoteSendAsync(string text)
+    internal async Task<(bool Started, string Status)> RemoteSendAsync(string text, List<Attachment>? added = null)
     {
         text = text.Trim();
         if (text.Length == 0) return (false, "Type a message first.");
@@ -66,6 +66,7 @@ public partial class MainWindow
         {
             if (restored) return;
             restored = true;
+            if (added is not null) draft.RemoveAll(added.Contains); // a refused message leaves nothing of its own in this PC's tray
             sent = activeRun is not null || !Prompt.Text.StartsWith(text, StringComparison.Ordinal); // the composer gives back a message it did not take
             var since = sent ? Prompt.Text : Prompt.Text[text.Length..].TrimStart('\r', '\n');
             if (project?.Id != chat) // the send moved to another chat: the draft waits in its own
@@ -84,7 +85,7 @@ public partial class MainWindow
             Prompt.CaretIndex = Prompt.Text.Length;
             RefreshDraft();
         }
-        draft.Clear(); RefreshDraft();
+        draft.Clear(); if (added is not null) draft.AddRange(added); RefreshDraft();
         selectedSkills = []; RefreshSkillsLabel();
         Prompt.Text = text;
         var send = SubmitWithModeAsync(default, Restore);
@@ -109,7 +110,7 @@ public partial class MainWindow
                 response.StatusCode = 403;
                 return;
             }
-            var (bytes, type) = await AnswerPhoneAsync(request);
+            var (bytes, type) = await AnswerPhoneAsync(request, response);
             response.ContentType = type;
             response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             response.Headers["X-Content-Type-Options"] = "nosniff";

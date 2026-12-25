@@ -102,8 +102,7 @@ public partial class MainWindow
         {
             pc = Environment.MachineName, id = chat.Id, name = PhoneName(chat), busy = run is not null, held = run is { Held: > 0 }, step = run?.Steps.LastOrDefault()?.Label,
             agent = chat.Agents is [var only] ? agentProfiles.FirstOrDefault(a => a.Id == only)?.Name : null,
-            asks = PhoneAsks(chat.Id),
-            entries = PhoneEntries(chat.Id).TakeLast(60).Select(e => new { author = e.Author, text = Cap(e.Text, 20000), at = e.At, files = (e.Attachments ?? []).Select(a => a.Name) }),
+            choice = PhoneChoice(chat), asks = PhoneAsks(chat.Id), entries = PhoneMessages(chat.Id, run is not null),
         });
     }
 
@@ -120,7 +119,7 @@ public partial class MainWindow
     }
 
     /// <summary>Sends a phone message. A new chat exists only from its first message: chat is "+" for one, or "+" and an agent's id for that agent's.</summary>
-    internal async Task<(string? Id, string Status)> PhoneSendAsync(string? chat, string text)
+    internal async Task<(string? Id, string Status)> PhoneSendAsync(string? chat, string text, List<Attachment>? files = null, string? choice = null)
     {
         if (text.Trim().Length == 0) return (null, "Type a message first.");
         if (chat is ['+', .. var agent])
@@ -130,7 +129,8 @@ public partial class MainWindow
         }
         if (chat is not null && live.ContainsKey(chat)) return (chat, "This chat is still working. Stop it or wait for it to finish.");
         if (PhoneOpen(chat) is { Length: > 0 } why) return (chat, why);
-        return (chat, (await RemoteSendAsync(text)).Status);
+        if (choice is not null && chat is not null && PhoneChoose(chat, choice) is { Length: > 0 } refused) return (chat, refused);
+        return (chat, (await RemoteSendAsync(text, files)).Status);
     }
 
     private (string? Id, string Status) PhoneNewChat()
@@ -145,7 +145,7 @@ public partial class MainWindow
     internal string PhoneAnswer(string id, string choice, string? text) =>
         phoneCards.TryGetValue(id, out var card) && PhoneChat(card.Chat) is not null ? card.Answer(choice, text) : "This was already answered.";
 
-    private async Task<(byte[] Body, string Type)> AnswerPhoneAsync(HttpListenerRequest request)
+    private async Task<(byte[] Body, string Type)> AnswerPhoneAsync(HttpListenerRequest request, HttpListenerResponse response)
     {
         const string json = "application/json";
         var path = request.Url?.AbsolutePath;
@@ -154,6 +154,8 @@ public partial class MainWindow
             {
                 "/chats" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneChats)), json),
                 "/thread" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneThread(request.QueryString["chat"]))), json),
+                "/file" => PhoneFile(request, response),
+                "/models" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneModelsPage())), json),
                 "/agents" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneAgentsPage)), json),
                 "/routines" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneRoutinesPage)), json),
                 "/usage" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneUsagePage)), json),
@@ -165,14 +167,23 @@ public partial class MainWindow
                 "/" => (Encoding.UTF8.GetBytes(PhonePage(ShownTheme)), "text/html; charset=utf-8"),
                 _ => throw new InvalidOperationException("Unknown page."),
             };
-        const int max = 256 * 1024;
-        if (request.HttpMethod != "POST" || request.Headers["X-AgentDeck"] != "1" || request.ContentLength64 is < 0 or > max) throw new InvalidOperationException("Refused.");
+        var max = path == "/send" ? PhoneUploadMax : 256 * 1024;
+        if (request.HttpMethod != "POST" || request.Headers["X-AgentDeck"] != "1" || request.ContentLength64 < 0 || request.ContentLength64 > max) throw new InvalidOperationException("Refused.");
         using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
         using var body = JsonDocument.Parse(await reader.ReadToEndAsync());
         string? Text(string key) => body.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         object result = path switch
         {
-            "/send" => await await Dispatcher.InvokeAsync(async () => { var (id, status) = await PhoneSendAsync(Text("chat"), Text("prompt") ?? ""); return new { id, status }; }),
+            "/send" => await await Dispatcher.InvokeAsync(async () => { 
+                List<Attachment> files;
+                try { files = PhoneUploads(body.RootElement); }
+                catch (InvalidOperationException ex) { return new { id = (string?)null, status = ex.Message }; }
+                var (id, status) = await PhoneSendAsync(Text("chat"), Text("prompt") ?? "", files, Text("choice"));
+                return new { id, status };
+            }),
+            "/reply" => new { status = await await Dispatcher.InvokeAsync(() => PhoneReplyToQuestionAsync(Text("chat"), Text("text") ?? "")) },
+            "/mark" => new { status = await Dispatcher.InvokeAsync(() => PhoneMark(Text("chat"), Text("entry"), Text("action"), Text("why"))) },
+            "/choice" => new { status = await Dispatcher.InvokeAsync(() => PhoneChoose(Text("chat"), Text("choice"))) },
             "/stop" => new { status = await Dispatcher.InvokeAsync(() => PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat.") },
             "/answer" => new { status = await Dispatcher.InvokeAsync(() => PhoneAnswer(Text("id") ?? "", Text("choice") ?? "", Text("text"))) },
             "/routine" => new { status = await Dispatcher.InvokeAsync(() => PhoneRoutineAction(Text("id"), Text("action"), JsonNode.Parse(body.RootElement.GetRawText())!.AsObject())) },

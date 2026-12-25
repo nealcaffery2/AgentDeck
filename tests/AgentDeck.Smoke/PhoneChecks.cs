@@ -125,9 +125,47 @@ internal static class PhoneChecks
             window.ProjectsList.SelectedItem = window.ProjectsList.Items.OfType<Project>().Single(p => p.Id == "b");
             await Task.Delay(300);
             Check(All().Any(p => p.Id == kept), "A new chat with a draft in it is kept");
+            await MessagesAsync();
             await PagesAsync();
         }
         finally { window.StopRemote(); }
+
+        async Task MessagesAsync()
+        {
+            var noon = new DateTimeOffset(2026, 12, 25, 14, 31, 0, TimeSpan.Zero);
+            Check(new[] { "What’s today’s date", "whats todays date?", "What is the date today?", "what day is it", "today's date", "Hey, what's the date right now?" }.All(s => QuickReplies.Clock(s, noon) == "Today is Friday, December 25, 2026.")
+                && QuickReplies.Clock("what time is it?", noon) == "It's 2:31 PM." && new[] { "what's today's weather", "date the file", "what is the date of the closing", "time the page", "what time is it in Tokyo" }.All(s => QuickReplies.Clock(s, noon) is null),
+                "The date and time come from the PC's clock, and other questions still go to a model");
+            Check(((string)window.Invoke("BuildContext", "hi", new List<Attachment>(), 26000)!).Contains("Now: " + DateTime.Now.ToString("dddd, MMMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture)), "Every model is told today's date");
+            var reply = MainWindow.PhoneReply("<think>which one</think>Here is the command.\n```bash\nnpm test\n```\n```card\n{\"kind\":\"hotel\",\"title\":\"The Ann\",\"url\":\"javascript:alert(1)\"}\n```\n```question\n{\"question\":\"Run it?\",\"options\":[\"Yes\",\"No\"]}\n```");
+            Check(reply.Thinking == "which one" && reply.Text == "Here is the command.\n```bash\nnpm test\n```" && reply.Cards is [{ Title: "The Ann", Url: null }] && reply.Question is { Text: "Run it?", Options: ["Yes", "No"] }, "A reply reaches the phone as words, thinking, cards and a question, with no raw blocks");
+            var folder = Directory.CreateTempSubdirectory("agentdeck-phone-check").FullName;
+            var made = Path.Combine(folder, "report.html"); File.WriteAllText(made, "<script>1</script>");
+            var secret = Path.Combine(folder, "other.txt"); File.WriteAllText(secret, "no");
+            window.ProjectsList.SelectedItem = window.ProjectsList.Items.OfType<Project>().Single(p => p.Id == "a");
+            store.Save("entries:b", new List<Entry> { new("You", "make it " + secret, [], noon, Id: "m1"), new("AgentDeck", "Done.\n" + made + "\n```question\n{\"question\":\"Send it?\",\"options\":[\"Yes\",\"No\"]}\n```", [], noon, Id: "m2", Route: "x|y") });
+            async Task<JsonElement[]> Thread() => (await Call(Request("/thread?chat=b"))).Json.GetProperty("entries").EnumerateArray().ToArray();
+            var shown = await Thread();
+            Check(shown[0].GetProperty("files").GetArrayLength() == 0 && shown[1].GetProperty("files")[0].GetProperty("name").GetString() == "report.html" && shown[1].GetProperty("question").GetProperty("open").GetBoolean(), "A file a reply hands over and its question show on the phone");
+            using (var file = await http.SendAsync(Request("/file?chat=b&entry=m2&n=0")))
+                Check(file.IsSuccessStatusCode && file.Content.Headers.ContentDisposition?.DispositionType == "attachment" && file.Content.Headers.ContentType?.MediaType == "application/octet-stream", "A page an agent made downloads and never opens as part of the phone app");
+            Check((await Call(Request("/file?chat=b&entry=m2&n=1"))).Code == HttpStatusCode.BadRequest && (await Call(Request("/file?chat=b&entry=m1&n=0"))).Code == HttpStatusCode.BadRequest && (await Call(Request("/file?chat=h&entry=m2&n=0"))).Code == HttpStatusCode.BadRequest
+                && (await Call(Request("/file?chat=b&entry=m2&n=0", login: "guest@example.com"))).Code == HttpStatusCode.Forbidden, "Only a file shown on a message can be fetched, and only by the owner");
+            Check(await Status("/mark", new { chat = "b", entry = "m2", action = "pin" }) == "" && await Status("/mark", new { chat = "b", entry = "m2", action = "good" }) == "" && store.Load<List<Entry>>("entries:b", [])[1] is { Pinned: true, Rating: 1 }
+                && await Status("/mark", new { chat = "b", entry = "m1", action = "good" }) != "" && await Status("/mark", new { chat = "h", entry = "m1", action = "pin" }) != "", "Pin and rating from the phone are saved on the PC");
+            Check(await Status("/choice", new { chat = "b", choice = "Ollama · made-up" }) != "" && await Status("/choice", new { chat = "b", choice = MainWindow.SmartRouting }) == "" && store.Load("chat-choice:b", "") == MainWindow.SmartRouting && (await Call(Request("/models"))).Json.TryGetProperty("groups", out _), "The phone picks the model for a chat, only from those this PC can use");
+            var answered = await Status("/reply", new { chat = "b", text = "Yes" });
+            var after = store.Load<List<Entry>>("entries:b", []);
+            Check(answered == "" ? after.Any(e => e.Answer && e.Text.StartsWith("Yes")) : after.All(e => !e.Answer) && !answered.StartsWith("This was"), "A question in a reply can be answered from the phone, or the phone is told why not: " + answered);
+            for (var i = 0; i < 100 && window.PhoneThread("b").Contains("\"busy\":true"); i++) await Task.Delay(100);
+            var png = Convert.ToBase64String(await http.SendAsync(Request("/icon.png")).Result.Content.ReadAsByteArrayAsync());
+            var before = window.Field<List<Attachment>>("draft").Count;
+            var sentPhoto = await Status("/send", new { chat = "b", prompt = "8 times 7", files = new[] { new { name = "..\\..\\pic.png", data = png } } });
+            var held = store.Load<List<Entry>>("entries:b", []).Where(e => e.Author == "You").SelectMany(e => e.Attachments).ToArray();
+            Check((sentPhoto == "" ? held is [{ Name: "pic.png", IsImage: true }] : held.Length == 0) && window.Field<List<Attachment>>("draft").Count == before, "A photo from the phone goes with its message and never stays in the PC's tray: " + sentPhoto);
+            for (var i = 0; i < 100 && window.PhoneThread("b").Contains("\"busy\":true"); i++) await Task.Delay(100);
+            Check((await Call(Request("/send", new { chat = "b", prompt = "x", files = new[] { new { name = "a.png", data = "not base64!" } } }))).Json.GetProperty("status").GetString() is { Length: > 0 }, "A file that cannot be read is refused with the reason");
+        }
 
         async Task PagesAsync()
         {
@@ -180,6 +218,14 @@ internal static class PhoneChecks
         store.Save("entries:books", new List<Entry> { new("You", "Sort last month's receipts", [], now.AddDays(-1)), new("Ledger", "Sorted 48 receipts. Two have no date.", [], now.AddDays(-1)) });
         store.Save("entries:notes", new List<Entry> { new("You", "Summarize the meeting notes", [], now.AddDays(-3)), new("AgentDeck", "Four decisions and two open questions.", [], now.AddDays(-3)) });
         window.SetProjectsForTests(new Project("empty", "New idea", null, ""), new Project("site", "Pricing page speed", null, ""), new Project("trip", "Austin weekend", null, ""), new Project("books", "Receipts", null, ""), new Project("notes", "Meeting notes", null, ""));
+        var picture = Path.Combine(Path.GetTempPath(), "agentdeck-phone-sample.png");
+        using (var icon = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/AgentDeck;component/AgentDeck.ico")).Stream)
+        using (var to = File.Create(picture)) { var png = new System.Windows.Media.Imaging.PngBitmapEncoder(); png.Frames.Add(System.Windows.Media.Imaging.BitmapDecoder.Create(icon, 0, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames.MaxBy(f => f.PixelWidth)!); png.Save(to); }
+        store.Save("entries:notes", new List<Entry>
+        {
+            new("You", "How do I check the build, and make me a logo?", [], now.AddMinutes(-9), Id: "k1"),
+            new("AgentDeck", "<think>They want a command and a picture. I have both.</think>Run this in the project folder:\n\n```powershell\ndotnet build -c Release --nologo\ndotnet test\n```\n\nThe logo is ready.\n```card\n{\"kind\":\"hotel\",\"title\":\"The Ann Hotel\",\"subtitle\":\"Downtown Austin\",\"price\":\"$189\",\"rating\":4.6,\"reviews\":812,\"url\":\"https://example.com\",\"fields\":{\"Check-in\":\"3 PM\"}}\n```\n```question\n{\"question\":\"Which size should I export?\",\"options\":[\"Small, 256\",\"Large, 1024\"]}\n```", [new("logo.png", picture, 1000, 256, 256), new("notes.txt", picture, 1000, 0, 0)], now.AddMinutes(-8), Id: "k2", Route: "x|y"),
+        });
         SidebarState.Unread.Add("trip"); SidebarState.Failed.Add("books");
         window.RefreshSidebar();
         window.Field<List<AgentProfile>>("agentProfiles").AddRange([new("nova", "Nova", MainWindow.SmartRouting, Role: "Keeps the website fast and working"), new("ledger", "Ledger", "Claude \u00B7 Sonnet", Role: "Receipts and invoices")]);
@@ -198,6 +244,8 @@ internal static class PhoneChecks
         var trip = window.Field<List<Project>>("projects").Single(p => p.Id == "trip");
         window.Invoke("BeginRun", trip, store.Load<List<Entry>>("entries:trip", []), new CancellationTokenSource(), false);
         _ = window.ToolForTests("ask_user", new() { ["kind"] = "question", ["question"] = "Which hotel should I plan around?", ["options"] = new System.Text.Json.Nodes.JsonArray("Downtown, walkable", "South Congress", "Cheapest near the lake") }, Session("trip"), default);
+        // Real answers from the models in Ollama on this PC, for checking a send from end to end.
+        if (Environment.GetEnvironmentVariable("AGENTDECK_PHONE_MODELS") == "1") window.Field("roster", new Roster(false, false, await LocalInference.DiscoverAsync(default)));
         Console.WriteLine("LIVE " + MainWindow.RemotePort);
         var stop = Environment.GetEnvironmentVariable("AGENTDECK_PHONE_STOP")!;
         for (var i = 0; i < 1200 && !File.Exists(stop); i++) await Task.Delay(250);

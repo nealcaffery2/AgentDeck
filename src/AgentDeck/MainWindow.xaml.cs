@@ -571,16 +571,9 @@ public partial class MainWindow : Window
         });
         var text = Questions().Replace(answer, match =>
         {
-            try
-            {
-                using var json = System.Text.Json.JsonDocument.Parse(match.Groups[1].Value);
-                var root = json.RootElement;
-                var options = root.TryGetProperty("options", out var list) && list.ValueKind == System.Text.Json.JsonValueKind.Array
-                    ? list.EnumerateArray().Select(x => x.GetString()).OfType<string>().Where(x => x.Length > 0).Take(6).ToArray() : [];
-                question = new(root.GetProperty("question").GetString() ?? "", options, root.TryGetProperty("multi", out var multi) && multi.ValueKind == System.Text.Json.JsonValueKind.True);
-                return "";
-            }
-            catch (Exception ex) when (ex is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException) { return match.Value; }
+            if (ReadQuestion(match.Groups[1].Value) is not { } read) return match.Value;
+            question = read;
+            return "";
         }).TrimEnd();
         if (!human && question is null && reveal is null && PlainChoices(text) is { } plain) (question, text) = plain;
         text = CodeBlocks().Replace(text, match =>

@@ -559,7 +559,7 @@ public partial class MainWindow
         entries = this.entries; // linking a repository reloads the list; the reply must land in the one that is shown and saved
         project = this.project ?? project; // the folder or repo just picked in "Choose a project" becomes this run's project, so this first message already works in it
         // Like Grok and Jarvis: small talk is answered at once with no model, and every task gets a line the moment you send it.
-        if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && !entries.Any(e => OwnEntry(e) && e.Author == "You") && QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name) is { } quick)
+        if (!screen && answerPrompt is null && !routineRunning && draft.Count == 0 && (QuickReplies.Clock(prompt, DateTimeOffset.Now) ?? (entries.Any(e => OwnEntry(e) && e.Author == "You") ? null : QuickReplies.Answer(prompt, DateTimeOffset.Now, settings.UserName, ActiveAgent?.Name))) is { } quick)
         {
             routeTrace = new RouteTrace(prompt);
             routeTrace.Ok("Instant reply · no model or tools needed");
@@ -2103,7 +2103,9 @@ public partial class MainWindow
     private string? answerPrompt;
 
     // Like Grok Bot: picking an answer goes straight back to the model. The composer is never touched; the card shows what you chose.
-    private async void AnswerQuestion(string question, string answer, bool fresh)
+    private async void AnswerQuestion(string question, string answer, bool fresh) => await AnswerQuestionAsync(question, answer, fresh);
+
+    private async Task AnswerQuestionAsync(string question, string answer, bool fresh)
     {
         var card = lastQuestion;
         if (activeRun is not null || preparing)
@@ -2275,6 +2277,7 @@ public partial class MainWindow
         contextParts.Add(("Messages", context.Length - mark));
         mark = context.Length;
         context.AppendLine("Formatting: put anything the user will copy and paste (code, commands, lyrics, emails, texts, posts, prompts) in its own fenced ``` block; AgentDeck shows each one as a box with a Copy button.");
+        context.AppendLine($"Now: {DateTime.Now.ToString("dddd, MMMM d, yyyy, h:mm tt", System.Globalization.CultureInfo.InvariantCulture)} on the user's PC. Use this whenever the date or time matters.");
         context.AppendLine($"Current user request:\n{prompt}");
         contextParts.Add(("Your request", context.Length - mark));
         mark = context.Length;

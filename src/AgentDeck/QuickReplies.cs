@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace AgentDeck;
@@ -89,6 +90,17 @@ internal static partial class QuickReplies
             _ => null
         };
         return result?.ToString("0.############################", culture) ?? "Division by zero is undefined.";
+    }
+
+    /// <summary>The date or time straight from this PC's clock, at any point in a chat: a model can only guess it. Null for anything else.</summary>
+    public static string? Clock(string prompt, DateTimeOffset now)
+    {
+        var text = Regex.Replace(Regex.Replace(prompt.Trim().ToLowerInvariant(), @"['’]", ""), @"[\s,.!?]+", " ").Trim();
+        text = Regex.Replace(text, @"^(?:(?:hey|hi|ok|okay|jarvis|agentdeck|please|can you|could you|tell me) )+|(?: (?:please|now|right now|today|jarvis))+$", "");
+        var culture = CultureInfo.InvariantCulture;
+        if (Regex.IsMatch(text, @"^(?:(?:whats|what is) )?(?:the |todays )?(?:current )?date(?: is it)?$|^what (?:day|date) (?:is it|is today)$|^what day of the week is it$|^(?:whats|what is) today$|^what todays date is$"))
+            return "Today is " + now.ToString("dddd, MMMM d, yyyy", culture) + ".";
+        return Regex.IsMatch(text, @"^(?:(?:whats|what is) )?(?:the )?(?:current )?time$|^what time is it$") ? "It's " + now.ToString("h:mm tt", culture) + "." : null;
     }
 
     /// <summary>A whole answer for small talk or arithmetic, or null when the prompt needs a model.</summary>

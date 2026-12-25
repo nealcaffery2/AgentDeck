@@ -119,8 +119,17 @@ select option{background:var(--panel);color:var(--text)}
 code{font:13.5px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--control);border-radius:6px;padding:1px 5px}
 pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:auto}pre code{background:none;padding:0;white-space:pre}
 .table{overflow-x:auto}table{border-collapse:collapse;font-size:14.5px}td,th{border-bottom:1px solid var(--line);padding:6px 12px 6px 0;text-align:left;vertical-align:top}.msg .table{margin:0 0 9px}
-.files{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}.files.me{justify-content:flex-end}
-.files span{font-size:13px;background:var(--control);border-radius:12px;padding:5px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.files{display:flex;align-items:flex-end;flex-wrap:wrap;gap:6px;margin:0 0 8px}.files.me{justify-content:flex-end}
+.files a,.files span{font-size:14px;background:var(--control);color:var(--text);border-radius:14px;padding:0 14px;min-height:44px;line-height:44px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+.files a.pic{padding:0;line-height:0;background:none}.files img{max-width:min(260px,72vw);max-height:300px;border-radius:16px;display:block}
+.tools{display:flex;margin:-4px 0 10px 2px;color:var(--muted)}.tools.me{justify-content:flex-end;margin:-4px 2px 10px 0}
+.tools button{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;position:relative}.tools button::after{content:"";position:absolute;inset:-2px 0}
+.tools button:active{background:var(--control)}.tools svg{width:19px;height:19px}.tools [aria-pressed=true]{color:var(--mint)}.tools [aria-pressed=true] svg{fill:currentColor}
+.code{background:var(--canvas);border-radius:14px;margin:0 0 9px;overflow:hidden}.code pre{margin:0;background:none;padding:2px 12px 12px}
+.code .top{display:flex;justify-content:space-between;align-items:center;color:var(--muted);font-size:13px;padding-left:12px}.code .top button{min-height:44px;padding:0 14px;color:var(--text);font-weight:600}
+details{margin:0 0 8px 14px;color:var(--muted);font-size:14.5px;max-width:86%}summary{min-height:44px;display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary svg{width:14px;height:14px;transition:transform .15s}[open]>summary svg{transform:rotate(90deg)}details div{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50dvh;overflow-y:auto}
+.card{max-width:86%;background:var(--panel);border-radius:18px;padding:13px 15px;margin:0 0 8px;overflow-wrap:anywhere}.card b{font-weight:600}.card .line{margin-top:6px}.card a{display:inline-flex;align-items:center;min-height:44px;color:var(--mint);font-weight:600}
 #live{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:14.5px;padding:8px 14px}
 #live i{width:9px;height:9px;border-radius:50%;background:var(--mint);animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.25}}
@@ -135,13 +144,18 @@ pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:aut
 .pill{min-height:44px;border-radius:22px;padding:0 20px;font-weight:600;background:var(--control);flex:1}
 .pill.go{background:var(--mint);color:var(--ink)}
 .pick{display:flex;gap:12px;align-items:center;width:100%;min-height:44px;text-align:left;padding:6px 0}
+.pick[aria-pressed=true] span:first-child{background:var(--mint);color:var(--ink)}
+.pick:disabled{opacity:1}
 .pick span:first-child{width:28px;height:28px;border-radius:9px;background:var(--control);display:grid;place-items:center;font-size:13px;color:var(--muted);flex:none}
 .ask input{width:100%;height:44px;border-radius:22px;border:0;background:var(--control);padding:0 16px;margin-top:10px}
 
 /* Composer */
+#model{margin-left:auto;height:44px;min-width:0;max-width:44%;border:0;border-radius:22px;background-color:var(--control);font-size:14px;font-weight:600;padding-left:16px}
+#tray{display:flex;flex-wrap:wrap;gap:6px;padding:0 2px 8px}#tray button{min-height:44px;border-radius:14px;background:var(--control);padding:0 14px;font-size:14px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#add{color:var(--muted);background:none}
 #say{padding:8px 12px calc(max(var(--bottom),10px) + 2px)}
 #note{color:var(--muted);font-size:14px;padding:0 14px 8px}
-#box{display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:4px 4px 4px 16px}
+#box{display:flex;align-items:flex-end;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:26px;padding:4px}
 #text{flex:1;border:0;background:none;resize:none;padding:10px 0;height:44px;max-height:32dvh;outline:0;line-height:24px}
 #box:focus-within{border-color:var(--mint)}
 #go{background:var(--mint);color:var(--ink)}
@@ -165,11 +179,15 @@ pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:aut
     <div id="bar">
       <button class="round" id="back" aria-label="All chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div id="who"></div>
+      <select id="model" class="field" aria-label="Model"></select>
     </div>
     <div class="scroll" id="scroll"><div id="thread"></div><div id="live" hidden><i></i><span></span></div></div>
     <form id="say">
       <div id="note" role="status" hidden></div>
+      <div id="tray" hidden></div>
+      <input id="pick" type="file" multiple hidden>
       <div id="box">
+        <button class="round" id="add" type="button" aria-label="Add photos or files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
         <textarea id="text" rows="1" aria-label="Message" enterkeyhint="enter"></textarea>
         <button class="round" id="go" type="submit"></button>
       </div>
@@ -201,7 +219,7 @@ function when(iso, long) {
 
 // A small Markdown reader that only ever makes text nodes, so nothing an agent writes can become markup.
 function inline(into, text) {
-  const re = /`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)/g;
+  const re = /`([^`]+)`|\*\*(.+?)\*\*|!?\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)\]]+)/g;
   let at = 0, m;
   while ((m = re.exec(text))) {
     into.append(text.slice(at, m.index)); at = re.lastIndex;
@@ -212,6 +230,22 @@ function inline(into, text) {
   into.append(text.slice(at));
   return into;
 }
+async function copy(text, b) {
+  let ok = true;
+  try { await navigator.clipboard.writeText(text); }
+  catch { const t = el('textarea'); t.value = text; t.readOnly = true; document.body.append(t); t.select(); try { ok = document.execCommand('copy'); } catch { ok = false; } t.remove(); }
+  told(b, ok ? 'Copied' : 'Could not copy');
+}
+// Says on the button itself what happened, then puts the button back.
+function told(b, word) {
+  const was = b.was || (b.was = [...b.childNodes]); clearTimeout(b.wait);
+  b.replaceChildren(...(b.dataset.icon && word === 'Copied' ? [svg('<path d="M5 12.5l4.500 4.500L19 7.500"/>')] : [word])); if (b.dataset.icon) b.setAttribute('aria-label', word);
+  b.wait = setTimeout(() => { b.replaceChildren(...was); if (b.dataset.icon) b.setAttribute('aria-label', b.dataset.icon); }, 1500);
+}
+function codeBox(kind, text) {
+  const b = el('button', '', 'Copy'); b.type = 'button'; b.onclick = () => copy(text, b);
+  return el('div', 'code', el('div', 'top', el('span', '', kind), b), el('pre', '', el('code', '', text)));
+}
 function markdown(text) {
   const out = el('div', 'msg'), lines = text.replace(/\r/g, '').split('\n');
   for (let i = 0; i < lines.length;) {
@@ -219,7 +253,7 @@ function markdown(text) {
     if (/^\s*```/.test(line)) {
       const code = []; i++;
       while (i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i++]);
-      i++; out.append(el('pre', '', el('code', '', code.join('\n'))));
+      i++; out.append(codeBox(line.replace(/^\s*```/, '').trim(), code.join('\n')));
     } else if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] || '')) {
       const table = el('table'), cells = l => l.trim().slice(1, -1).split('|');
       table.append(el('tr', '', ...cells(line).map(c => inline(el('th'), c.trim())))); i += 2;
@@ -445,23 +479,125 @@ function drawHome() {
   if (!chats.length) $('rows').append(el('div', 'none', find ? 'No chats match that.' : 'No chats yet. Tap + to start one.'));
 }
 
+const TOOL = {
+  Copy: '<path d="M9 9h11v11H9zM5 15V4h11"/>', Reply: '<path d="M9 14l-5-5 5-5M4 9h10a6 6 0 0 1 0 12h-3"/>', 'Read aloud': '<path d="M4 9h4l5-4v14l-5-4H4zM16 9a4 4 0 0 1 0 6M18.500 6a8 8 0 0 1 0 12"/>',
+  'Run again': '<path d="M4 12a8 8 0 0 1 14-6M18 2v4h-4M20 12a8 8 0 0 1-14 6M6 22v-4h4"/>', Pin: '<path d="M12 16v6M8 3h8l-1 7 3 3H6l3-3z"/>',
+  'Good answer': '<path d="M7 11l4-8a2.500 2.500 0 0 1 2.500 3L13 9h6a2 2 0 0 1 2 2.300l-1.200 7A2 2 0 0 1 17.800 20H7zM7 11H3v9h4"/>', 'Bad answer': '<path d="M17 13l-4 8a2.500 2.500 0 0 1-2.500-3l.5-3H5a2 2 0 0 1-2-2.300l1.200-7A2 2 0 0 1 6.200 4H17zM17 13h4V4h-4"/>',
+};
+let talking = null;
+function speak(text, key) {
+  const s = window.speechSynthesis; if (!s) return say(open, 'This phone cannot read aloud.');
+  s.cancel(); if (talking === key) { talking = null; return; }
+  const u = new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, ' ').replace(/!?\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`#|>]/g, ' '));
+  talking = key; u.onend = () => { if (talking === key) talking = null; }; s.speak(u);
+}
+function tools(e, i, all) {
+  const me = e.author === 'You', bar = el('div', 'tools' + (me ? ' me' : '')), words = e.text.trim() || e.question?.text || '';
+  const tool = (name, act, on) => { const b = el('button', '', svg(TOOL[name])); b.type = 'button'; b.dataset.icon = name; b.title = name; b.setAttribute('aria-label', name); if (on !== undefined) b.setAttribute('aria-pressed', on); b.onclick = () => act(b); bar.append(b); };
+  const mark = (action, why) => async () => {
+    let status; try { status = (await call('/mark', { chat: open, entry: e.key, action, why })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+    if (status) say(open, status); drawn = ''; load();
+  };
+  if (words) tool('Copy', b => copy(words, b));
+  if (words) tool('Reply', () => {
+    const t = $('text'); t.value = '> ' + e.author + ':\n' + words.slice(0, 400).split('\n').slice(0, 6).map(l => '> ' + l).join('\n') + '\n\n' + t.value;
+    size(); busy($('go').dataset.mode === 'stop'); t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+  });
+  if (!me && words) tool('Read aloud', () => speak(words, e.key));
+  const asked = !me && all.slice(0, i).reverse().find(x => x.author === 'You' && !x.answer);
+  if (asked) tool('Run again', () => send(open, asked.text));
+  if (!me) tool('Pin', mark('pin'), e.pinned);
+  if (!me && e.canRate) {
+    tool('Good answer', mark('good'), e.rating > 0);
+    tool('Bad answer', () => { if (e.rating < 0) return mark('bad')(); const why = prompt('What was wrong? (optional)'); if (why !== null) mark('bad', why)(); }, e.rating < 0);
+  }
+  return bar;
+}
+function questionCard(q) {
+  const card = el('div', 'ask', el('div', 'title', q.text)), problem = el('div', 'note'), picked = new Set(); problem.hidden = true; problem.setAttribute('role', 'status');
+  const answer = async text => {
+    card.querySelectorAll('button,input').forEach(b => b.disabled = true);
+    let status; try { status = (await call('/reply', { chat: open, text })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+    if (status) { problem.textContent = status; problem.hidden = false; card.querySelectorAll('button,input').forEach(b => b.disabled = false); return; }
+    document.activeElement?.blur(); drawn = ''; loadedFor = null; load();
+  };
+  q.options.forEach((o, i) => {
+    const b = el('button', 'pick', el('span', '', String.fromCharCode(65 + i)), el('span', '', o)); b.type = 'button'; b.disabled = !q.open;
+    if (q.multi) b.setAttribute('aria-pressed', false);
+    b.onclick = () => { if (!q.multi) return answer(o); picked.has(o) ? picked.delete(o) : picked.add(o); b.setAttribute('aria-pressed', picked.has(o)); };
+    card.append(b);
+  });
+  if (q.open) {
+    const box = el('input'), all = () => [...q.options.filter(o => picked.has(o)), box.value.trim()].filter(Boolean).join('; ');
+    box.placeholder = q.multi ? 'Anything to add?' : 'Type an answer'; box.setAttribute('aria-label', 'Your answer'); box.maxLength = 2000; box.enterKeyHint = 'send';
+    box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); answer(all()); } };
+    card.append(box, problem, el('div', 'acts', pillButton('Send answer', true, () => answer(all()))));
+  }
+  return card;
+}
+function richCard(c) {
+  const line = (a, b) => el('div', 'line', el('span', '', a), el('span', '', b)), rated = c.rating ? c.rating + ' stars' + (c.reviews ? ' from ' + c.reviews + ' reviews' : '') : '';
+  const card = el('div', 'card', el('b', '', c.title), c.subtitle ? el('div', 'sub', c.subtitle) : null, c.price || rated ? line(c.price || '', rated) : null,
+    ...c.fields.map(f => line(f[0], f[1])), ...c.items.map(f => line(f[0], f[1])), c.total ? line('Total', c.total) : null);
+  if (c.url) { const a = el('a', '', 'Open'); a.href = c.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; card.append(a); }
+  return card;
+}
+function fileList(e) {
+  return el('div', 'files' + (e.author === 'You' ? ' me' : ''), ...e.files.map((f, n) => {
+    const a = el('a', f.image ? 'pic' : ''); a.href = '/file?chat=' + encodeURIComponent(open) + '&entry=' + encodeURIComponent(e.key) + '&n=' + n; a.target = '_blank';
+    if (!f.image) { a.textContent = f.name; a.download = f.name; return a; }
+    const i = el('img'); i.alt = f.name; i.loading = 'lazy'; i.src = a.href; i.onerror = () => { a.className = ''; a.textContent = f.name; };
+    i.onload = () => { const s = $('scroll'); if (s.scrollHeight - s.scrollTop - s.clientHeight < i.height + 160) s.scrollTop = s.scrollHeight; };
+    a.append(i); return a;
+  }));
+}
+const thought = new Set();
+function thinking(e) {
+  const d = el('details', '', el('summary', '', svg(NEXT), 'Thinking, ' + e.thinking.split(/\s+/).length + ' words'), el('div', '', e.thinking));
+  d.open = thought.has(e.key); d.ontoggle = () => d.open ? thought.add(e.key) : thought.delete(e.key);
+  return d;
+}
+
+// Who answers in this chat: smart routing or one model, the choice the PC's composer has.
+let models = null, chosen = {};
+async function drawModels(current) {
+  if (!models) { try { models = await call('/models'); } catch { return; } }
+  const s = $('model'), now = current || chosen[open] || models.current;
+  if (document.activeElement === s || s.dataset.now === now) return;
+  s.dataset.now = now;
+  const known = now === 'Smart routing' || models.groups.some(g => g.models.some(m => m.value === now));
+  s.replaceChildren(...(known ? [] : [new Option(now, now)]), new Option('Smart routing', 'Smart routing'), ...models.groups.map(g => { const o = el('optgroup'); o.label = g.name; o.append(...g.models.map(m => new Option(m.label, m.value))); return o; }));
+  s.value = now;
+}
+$('model').onchange = async () => {
+  const s = $('model'), chat = open, choice = s.value; s.blur(); s.dataset.now = '';
+  if (chat[0] === '+') { chosen[chat] = choice; return; }
+  let status; try { status = (await call('/choice', { chat, choice })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+  say(chat, status); load();
+};
+
 function drawChat(t) {
+  drawModels(t.choice);
   const title = $('who'); title.replaceChildren(face(t.name, true), el('b', '', t.name));
   $('text').placeholder = 'Ask ' + (t.agent || 'AgentDeck');
   const key = JSON.stringify([t.entries, t.asks]);
-  if (key !== drawn && !$('thread').contains(document.activeElement)) {
+  if (key !== drawn && !($('thread').contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) {
     const s = $('scroll'), stick = loadedFor !== open || s.scrollHeight - s.scrollTop - s.clientHeight < 120;
     drawn = key; loadedFor = open;
     const nodes = []; let last = 0, by = '';
-    for (const e of t.entries) {
+    for (const [i, e] of t.entries.entries()) {
       const at = e.at ? +new Date(e.at) : 0;
       if (at && at - last > 36e5) { nodes.push(el('div', 'when', when(e.at, true))); by = ''; }
       if (at) last = at;
       const me = e.author === 'You';
       if (!me && e.author !== by) nodes.push(el('div', 'by', e.author));
       by = e.author;
+      if (e.thinking) nodes.push(thinking(e));
       if (e.text.trim()) nodes.push(me ? el('div', 'msg me', e.text) : markdown(e.text));
-      if (e.files.length) nodes.push(el('div', 'files' + (me ? ' me' : ''), ...e.files.map(f => el('span', '', f))));
+      nodes.push(...e.cards.map(richCard));
+      if (e.question) nodes.push(questionCard(e.question));
+      if (e.files.length) nodes.push(fileList(e));
+      nodes.push(tools(e, i, t.entries));
     }
     if (!t.entries.length && !t.asks.length) nodes.push(el('div', 'none', HINT));
     $('thread').replaceChildren(...nodes, ...t.asks.map(a => askCard(a)));
@@ -474,7 +610,7 @@ function drawChat(t) {
 function busy(on) {
   const go = $('go'), mode = on ? 'stop' : 'send';
   if (go.dataset.mode !== mode) { go.dataset.mode = mode; go.className = 'round' + (on ? ' stop' : ''); go.innerHTML = on ? SQUARE : UP; go.setAttribute('aria-label', on ? 'Stop' : 'Send'); }
-  go.disabled = sending || !on && !$('text').value.trim();
+  go.disabled = sending || !on && !$('text').value.trim() && !tray().length;
 }
 function say(chat, note) { notes[chat] = note; if (chat === open) { $('note').textContent = note; $('note').hidden = !note; } }
 
@@ -515,8 +651,8 @@ function route() {
   if (open) {
     const c = open[0] === '+' ? { name: pages.agents?.find(a => '+' + a.id === open)?.name || 'New chat' } : state.chats.find(x => x.id === open);
     $('who').replaceChildren(...(c ? [face(c.name, true), el('b', '', c.name)] : [])); $('thread').replaceChildren(); $('live').hidden = true;
-    if (open[0] === '+') { $('thread').append(el('div', 'none', HINT)); $('text').placeholder = 'Ask ' + (open === '+' ? 'AgentDeck' : c.name); }
-    $('text').value = drafts[open] || ''; size(); busy(false); say(open, notes[open] || '');
+    if (open[0] === '+') { $('thread').append(el('div', 'none', HINT)); $('text').placeholder = 'Ask ' + (open === '+' ? 'AgentDeck' : c.name); $('model').dataset.now = ''; drawModels(open === '+' ? '' : c.name); }
+    $('text').value = drafts[open] || ''; size(); drawTray(); busy(false); say(open, notes[open] || '');
   }
   load();
 }
@@ -528,17 +664,56 @@ $('say').onsubmit = async e => {
   e.preventDefault();
   if (sending) return;
   const chat = open, stop = $('go').dataset.mode === 'stop', prompt = $('text').value.trim();
-  if (!stop && !prompt) return;
-  sending = true; busy(stop); say(chat, '');
+  if (!stop && !prompt && !tray().length) return;
+  await send(chat, prompt || 'Look at what I attached.', stop, true);
+};
+// typed: the message came from the composer, which is cleared once your PC has it.
+async function send(chat, prompt, stop, typed) {
+  if (sending) return;
+  const files = typed && !stop ? tray() : [];
+  sending = true; busy(stop); say(chat, files.length ? 'Sending' : '');
   try {
-    const r = await call(stop ? '/stop' : '/send', stop ? { chat } : { chat, prompt });
+    const r = await call(stop ? '/stop' : '/send', stop ? { chat } : { chat, prompt, choice: chosen[chat], files: files.map(f => ({ name: f.name, data: f.data })) });
+    say(chat, '');
     if (r.status) say(chat, r.status);
     else if (!stop) {
-      drafts[chat] = '';
-      if (chat === open) { $('text').value = ''; size(); loadedFor = null; if (r.id && r.id !== chat) location.replace('#' + r.id); }
+      if (typed) { drafts[chat] = ''; delete trays[chat]; }
+      delete chosen[chat];
+      if (chat === open) { if (typed) { $('text').value = ''; size(); drawTray(); } loadedFor = null; if (r.id && r.id !== chat) location.replace('#' + r.id); }
     }
-  } catch { say(chat, 'Could not reach your PC. Your message is still here.'); }
+  } catch (e) { say(chat, e.message === 'failed' && files.length ? 'Your PC could not take those files. Try fewer or smaller ones.' : 'Could not reach your PC. ' + (typed ? 'Your message is still here.' : 'Try again.')); }
   sending = false; busy(stop); load();
+}
+
+// Photos and files waiting to go with the next message. Photos are made smaller first, as a camera picture is several times what a model reads.
+const trays = {}, tray = () => trays[open] || [];
+function drawTray() {
+  const s = $('scroll'), low = s.scrollHeight - s.scrollTop - s.clientHeight < 120;
+  $('tray').hidden = !tray().length;
+  $('tray').replaceChildren(...tray().map(f => { const b = el('button', '', f.name + ' ×'); b.type = 'button'; b.setAttribute('aria-label', 'Remove ' + f.name); b.onclick = () => { trays[open] = tray().filter(x => x !== f); drawTray(); busy($('go').dataset.mode === 'stop'); }; return b; }));
+  if (low) s.scrollTop = s.scrollHeight;
+}
+async function shrink(file) {
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type)) return file;
+  try {
+    const pic = await createImageBitmap(file), scale = Math.min(1, 2048 / Math.max(pic.width, pic.height));
+    if (scale === 1 && file.size < 2e6 && /jpeg|png/.test(file.type)) return file;
+    const c = el('canvas'); c.width = Math.round(pic.width * scale); c.height = Math.round(pic.height * scale); c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+    const blob = await new Promise(done => c.toBlob(done, 'image/jpeg', .88));
+    return blob ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg') : file;
+  } catch { return file; }
+}
+$('add').onclick = () => $('pick').click();
+$('pick').onchange = async () => {
+  const chat = open, files = [...$('pick').files]; $('pick').value = ''; say(chat, '');
+  for (const raw of files) {
+    const f = await shrink(raw), now = trays[chat] || [];
+    if (now.length === 6 || now.reduce((n, x) => n + x.size, f.size) > 14e6) { say(chat, 'Up to 6 files and 14 MB in one message.'); break; }
+    const data = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); }).catch(() => null);
+    if (data === null) { say(chat, 'Could not read ' + raw.name + '.'); continue; }
+    trays[chat] = [...now, { name: f.name, size: f.size, data }];
+  }
+  if (chat === open) { drawTray(); busy($('go').dataset.mode === 'stop'); }
 };
 $('new').onclick = () => location.hash = '+';
 $('up').onclick = () => location.hash = '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
