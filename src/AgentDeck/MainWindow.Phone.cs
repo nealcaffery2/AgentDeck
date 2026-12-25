@@ -3,6 +3,7 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows.Media.Imaging;
 
 namespace AgentDeck;
@@ -10,7 +11,7 @@ namespace AgentDeck;
 /// <summary>A card in a chat that the owner can also answer from the phone. Answer returns "" when it was taken, or why it was not.</summary>
 internal sealed record PhoneCard(string Id, string Chat, string Kind, string Title, string Detail, string? Note, string[] Options, Func<string, string?, string> Answer);
 
-// The phone app: chats, messages, approvals and questions over phone access (MainWindow.Remote.cs has the listener and who may use it).
+// The phone app: chats, messages, approvals and questions over phone access. MainWindow.Remote.cs has the listener and who may use it, MainWindow.PhonePages.cs the other tabs.
 public partial class MainWindow
 {
     internal const int PhoneDetail = 20000; // an action longer than this cannot be allowed from the phone, which would not show all of it
@@ -86,7 +87,7 @@ public partial class MainWindow
             }
             return new
             {
-                id = p.Id, name = p.SidebarTitle, group = projects.FirstOrDefault(x => x.Id == p.Parent)?.SidebarTitle ?? "", last = preview, at = seen.At,
+                id = p.Id, name = PhoneName(p), group = projects.FirstOrDefault(x => x.Id == p.Parent)?.SidebarTitle ?? "", last = preview, at = seen.At,
                 busy = run is not null, step = run?.Steps.LastOrDefault()?.Label, asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id), failed = SidebarState.Failed.Contains(p.Id),
             };
         }).OrderByDescending(c => c.asking).ThenByDescending(c => c.busy).ThenByDescending(c => c.at ?? DateTimeOffset.MinValue).ToArray(),
@@ -99,7 +100,7 @@ public partial class MainWindow
         var run = live.GetValueOrDefault(chat.Id);
         return JsonSerializer.Serialize(new
         {
-            pc = Environment.MachineName, id = chat.Id, name = chat.SidebarTitle, busy = run is not null, held = run is { Held: > 0 }, step = run?.Steps.LastOrDefault()?.Label,
+            pc = Environment.MachineName, id = chat.Id, name = PhoneName(chat), busy = run is not null, held = run is { Held: > 0 }, step = run?.Steps.LastOrDefault()?.Label,
             agent = chat.Agents is [var only] ? agentProfiles.FirstOrDefault(a => a.Id == only)?.Name : null,
             asks = PhoneAsks(chat.Id),
             entries = PhoneEntries(chat.Id).TakeLast(60).Select(e => new { author = e.Author, text = Cap(e.Text, 20000), at = e.At, files = (e.Attachments ?? []).Select(a => a.Name) }),
@@ -147,6 +148,10 @@ public partial class MainWindow
             {
                 "/chats" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneChats)), json),
                 "/thread" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneThread(request.QueryString["chat"]))), json),
+                "/agents" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneAgentsPage)), json),
+                "/routines" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneRoutinesPage)), json),
+                "/usage" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneUsagePage)), json),
+                "/settings" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneSettingsPage)), json),
                 "/inter-400.ttf" => (PhoneFont("Regular"), "font/ttf"),
                 "/inter-600.ttf" => (PhoneFont("SemiBold"), "font/ttf"),
                 "/icon.png" => (PhoneIcon.Value, "image/png"),
@@ -165,6 +170,9 @@ public partial class MainWindow
             "/stop" => new { status = await Dispatcher.InvokeAsync(() => PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat.") },
             "/answer" => new { status = await Dispatcher.InvokeAsync(() => PhoneAnswer(Text("id") ?? "", Text("choice") ?? "", Text("text"))) },
             "/new" => await Dispatcher.InvokeAsync(() => { var (id, status) = PhoneNewChat(); return new { id, status }; }),
+            "/agent" => await Dispatcher.InvokeAsync(() => { var (id, status) = PhoneAgentChat(Text("id")); return new { id, status }; }),
+            "/routine" => new { status = await Dispatcher.InvokeAsync(() => PhoneRoutineAction(Text("id"), Text("action"), JsonNode.Parse(body.RootElement.GetRawText())!.AsObject())) },
+            "/setting" => await Dispatcher.InvokeAsync(() => { var (status, warning) = PhoneChangeSetting(Text("name"), Text("value"), body.RootElement.TryGetProperty("confirmed", out var yes) && yes.ValueKind == JsonValueKind.True); return new { status, warning }; }),
             _ => throw new InvalidOperationException("Unknown action."),
         };
         return (JsonSerializer.SerializeToUtf8Bytes(result), json);

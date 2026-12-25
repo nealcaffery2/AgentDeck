@@ -109,8 +109,45 @@ internal static class PhoneChecks
             for (var i = 0; i < 100 && !window.PhoneThread("b").Contains("\"busy\":false"); i++) await Task.Delay(100);
             var made = (await Call(Request("/new", new { }))).Json.GetProperty("id").GetString();
             Check(made is not null && window.Field<List<Project>>("projects").Any(p => p.Id == made), "New chat on the phone makes one on the PC");
+            await PagesAsync();
         }
         finally { window.StopRemote(); }
+
+        async Task PagesAsync()
+        {
+            async Task<JsonElement> Page(string path) => (await Call(Request(path))).Json.GetProperty("data");
+            Settings Now() => window.Field<Settings>("settings");
+            // A new setting must be put on the phone or left to the PC on purpose.
+            var agentsMay = MainWindow.SettingsList(new Settings()).Split('\n').Skip(1).Select(l => l.Split(" = ")[0]);
+            Check(agentsMay.Except(MainWindow.PhoneSettingNames).Order().SequenceEqual(MainWindow.PhonePcOnly.Order()) && MainWindow.PhoneSettingNames.All(agentsMay.Contains), "Every setting is on the phone or named as PC only, and never one agents may not touch");
+            var items = (await Page("/settings")).GetProperty("groups").EnumerateArray().SelectMany(g => g.GetProperty("items").EnumerateArray()).ToArray();
+            Check(items.Length == MainWindow.PhoneSettingNames.Length && items.All(i => i.GetProperty("kind").GetString() != "choice" || i.GetProperty("options").EnumerateArray().Any(o => o.GetProperty("value").GetString() == i.GetProperty("value").GetString())), "Every choice on the phone shows the value the PC has");
+            Check(await Status("/setting", new { name = "OutputStyle", value = "Terse" }) == "" && Now().OutputStyle == "Terse" && store.Load("settings", new Settings()).OutputStyle == "Terse", "A setting changed on the phone is saved on the PC");
+            Check(await Status("/setting", new { name = "OutputStyle", value = "Loud" }) != "" && await Status("/setting", new { name = "SwitchAtPercent", value = "9000" }) != "" && await Status("/setting", new { name = "UserBubble", value = "nope" }) != "" && Now().OutputStyle == "Terse", "A value that is not allowed is refused with the reason");
+            Check(await Status("/setting", new { name = "BypassPermissions", value = "true" }) != "" && await Status("/setting", new { name = "GoingDark", value = "true" }) != "" && await Status("/setting", new { name = "LibraryPath", value = "C:\\" }) != "" && !Now().BypassPermissions && !Now().GoingDark, "The phone cannot turn off approvals or reach PC-only settings");
+            var risky = (await Call(Request("/setting", new { name = "ComputerUse", value = "always" }))).Json.GetProperty("warning").GetString();
+            Check(risky is { Length: > 0 } && Now().ComputerUse == "risky" && await Status("/setting", new { name = "ComputerUse", value = "always", confirmed = true }) == "" && Now().ComputerUse == "always", "A risky setting changes only after its warning is confirmed");
+            await Status("/setting", new { name = "ComputerUse", value = "risky" });
+            Check((await Call(Request("/setting", new { name = "OutputStyle", value = "Auto" }, header: false))).Code == HttpStatusCode.BadRequest && (await Call(Request("/settings", login: "guest@example.com"))).Code == HttpStatusCode.Forbidden && Now().OutputStyle == "Terse", "Another site or person cannot read or change settings");
+
+            window.SaveRoutine(new Routine("hr", "smart", "Hidden routine", "x", 60, false, true, ProjectId: "h"));
+            var days = new[] { "Monday", "Friday" };
+            Check(await Status("/routine", new { action = "create", chat = "b", title = "Morning check", prompt = "Look at the site", time = "07:30", days }) == "" && await Status("/routine", new { action = "create", chat = "b", title = "", prompt = "x", time = "07:30" }) != "" && await Status("/routine", new { action = "create", chat = "h", title = "a", prompt = "x", time = "07:30" }) != "", "A routine made on the phone is saved; one with no name or in a hidden chat is refused");
+            JsonElement[] Routines(JsonElement d) => d.GetProperty("routines").EnumerateArray().ToArray();
+            var routine = Routines(await Page("/routines")).Single();
+            var rid = routine.GetProperty("id").GetString();
+            Check(routine.GetProperty("title").GetString() == "Morning check" && routine.GetProperty("days").EnumerateArray().Select(d => d.GetString()).SequenceEqual(days), "The phone lists routines but never a hidden chat's");
+            await Status("/routine", new { id = rid, action = "pause" });
+            Check(!Routines(await Page("/routines")).Single().GetProperty("on").GetBoolean() && await Status("/routine", new { id = "hr", action = "run_now" }) != "", "Pause works from the phone, and a hidden chat's routine cannot be run");
+            Check(await Status("/routine", new { id = rid, action = "edit", title = "Hourly check", prompt = "Look again", time = (string?)null, every_minutes = 60, days = Array.Empty<string>() }) == "" && Routines(await Page("/routines")).Single() is var edited && edited.GetProperty("every").GetInt32() == 60 && edited.GetProperty("time").ValueKind == JsonValueKind.Null && !edited.GetProperty("on").GetBoolean(), "Editing a routine changes its schedule and keeps it paused");
+
+            window.Field<List<AgentProfile>>("agentProfiles").Add(new AgentProfile("nova", "Nova", MainWindow.SmartRouting, Role: "Looks after the site"));
+            Check((await Page("/agents")).EnumerateArray().Any(a => a.GetProperty("name").GetString() == "Nova"), "The phone lists the agents");
+            var chat = (await Call(Request("/agent", new { id = "nova" }))).Json.GetProperty("id").GetString();
+            Check(chat is not null && window.Field<List<Project>>("projects").Single(p => p.Id == chat).Agents is ["nova"], "Tapping an agent opens its own chat");
+            var use = await Page("/usage");
+            Check(use.GetProperty("agents").GetArrayLength() == 3 && use.GetProperty("pc").GetProperty("memoryTotal").GetDouble() > 0, "Usage shows each agent's limits and this PC");
+        }
     }
 
     private static async Task LiveAsync(MainWindow window, DeckStore store)
@@ -129,6 +166,10 @@ internal static class PhoneChecks
         window.SetProjectsForTests(new Project("empty", "New idea", null, ""), new Project("site", "Pricing page speed", null, ""), new Project("trip", "Austin weekend", null, ""), new Project("books", "Receipts", null, ""), new Project("notes", "Meeting notes", null, ""));
         SidebarState.Unread.Add("trip"); SidebarState.Failed.Add("books");
         window.RefreshSidebar();
+        window.Field<List<AgentProfile>>("agentProfiles").AddRange([new("nova", "Nova", MainWindow.SmartRouting, Role: "Keeps the website fast and working"), new("ledger", "Ledger", "Claude \u00B7 Sonnet", Role: "Receipts and invoices")]);
+        window.SaveRoutine(new Routine("r1", "nova", "Morning site check", "Open the pricing page, time it, and tell me if it is slower than two seconds.", 0, false, true, now.AddHours(-5), "site", TimeZoneInfo.Local.Id, "07:30", [DayOfWeek.Monday, DayOfWeek.Friday], now.AddHours(19), "Completed", "Pricing loads in **1.3 s**. Nothing to fix."));
+        window.SaveRoutine(new Routine("r2", "ledger", "Sort receipts", "Sort new receipts by month.", 1440, true, false, ProjectId: "books"));
+        ClaudeClient.Limits["5-hour limit"] = new("5-hour limit", 42, now.AddHours(2)); ClaudeClient.Limits["Weekly limit"] = new("Weekly limit", 93, now.AddDays(3));
         if (Environment.GetEnvironmentVariable("AGENTDECK_PHONE_THEME") is { Length: > 0 } theme) typeof(MainWindow).GetField("settings", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(window, window.Field<Settings>("settings") with { Theme = theme });
         window.RemoteOwner = Owner;
         window.RemotePeerTrusted = (_, _) => true;

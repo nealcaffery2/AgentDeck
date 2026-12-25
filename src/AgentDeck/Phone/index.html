@@ -21,7 +21,7 @@
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;background:var(--canvas);overscroll-behavior:none}
 body{font:16px/1.45 var(--font) -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;transition:transform .12s var(--ease),background-color .15s}
 button:active{transform:scale(.96)}
 button:disabled{opacity:.45}
@@ -44,7 +44,7 @@ h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0;font-weight:70
 #find::placeholder,#text::placeholder{color:var(--muted)}
 #needs{padding:6px 16px 0}
 h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
-#rows{padding:4px 8px calc(var(--bottom) + 20px)}
+#rows{padding:4px 8px 20px}
 .row{display:grid;grid-template-columns:48px 1fr auto;gap:0 12px;width:100%;text-align:left;padding:11px 12px;border-radius:18px;align-items:center}
 .row:active{background:var(--panel);transform:none}
 .row .name,.row .last{overflow:hidden;white-space:nowrap;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
@@ -60,6 +60,45 @@ h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
 .face.s{width:28px;height:28px;font-size:12px}
 #new{position:absolute;right:16px;top:calc(var(--top) + 12px);background:var(--mint);color:var(--ink)}
 .none{color:var(--muted);text-align:center;padding:48px 24px}
+
+/* Tabs */
+#tabs{display:flex;border-top:1px solid var(--line);padding:6px 4px calc(var(--bottom) + 4px);background:var(--canvas)}
+#tabs button{flex:1;min-width:0;min-height:48px;display:grid;justify-items:center;align-content:center;gap:3px;color:var(--muted);font-size:12px;font-weight:500;position:relative}
+#tabs button svg{width:23px;height:23px}
+#tabs [aria-current]{color:var(--text);font-weight:600}
+#tabs .count{position:absolute;top:1px;left:calc(50% + 7px);min-width:18px;height:18px;border-radius:9px;padding:0 5px;font-size:11.5px;line-height:18px;font-weight:600;background:var(--mint);color:var(--ink)}
+.titles{display:flex;align-items:center;gap:10px;min-height:44px;padding-right:52px}
+.titles h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#home.deep h1{font-size:22px}
+
+/* Agents, routines, usage, settings */
+#page{padding:4px 16px 24px}
+.list{background:var(--panel);border-radius:18px;margin:0 0 14px;overflow:hidden}
+.item{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:10px 16px;text-align:left}
+.item+.item,.item+.under,.under+.item{border-top:1px solid var(--line)}
+button.item:active{background:var(--control);transform:none}
+.item .mid{flex:1;min-width:0;overflow-wrap:anywhere}
+.item .sub,.under .sub,.sub{color:var(--muted);font-size:14px}
+.item>svg{width:16px;height:16px;color:var(--muted);flex:none}
+.item .val{color:var(--muted);font-size:15px;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+.stack{display:block;padding:12px 16px}
+.stack label,.form label{display:block;margin-bottom:6px}
+.field{width:100%;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--control);padding:9px 12px}
+textarea.field{min-height:96px;resize:none;display:block}
+select.field{appearance:none;-webkit-appearance:none;padding-right:34px;background:linear-gradient(45deg,transparent 50%,currentColor 50%) calc(100% - 20px) 50%/6px 6px no-repeat,linear-gradient(-45deg,transparent 50%,currentColor 50%) calc(100% - 14px) 50%/6px 6px no-repeat,var(--control);text-overflow:ellipsis}
+select option{background:var(--panel);color:var(--text)}
+.switch{width:50px;height:30px;border-radius:15px;border:1px solid var(--muted);background:var(--control);position:relative;flex:none;transition:background-color .15s}
+.switch::after{content:"";position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;background:var(--muted);transition:transform .18s var(--ease)}
+[aria-checked=true] .switch{background:var(--mint);border-color:var(--mint)}
+[aria-checked=true] .switch::after{background:var(--ink);transform:translateX(20px)}
+.under{padding:12px 16px}
+.acts{display:flex;gap:8px;margin-top:12px}
+.meter{height:6px;border-radius:3px;background:var(--control);margin:8px 0 2px;overflow:hidden}.meter i{display:block;height:100%;background:var(--mint)}
+.meter.high i{background:#F04438}
+.line{display:flex;justify-content:space-between;gap:12px}.line span:last-child{color:var(--muted);text-align:right}
+.form>*{margin-bottom:14px}.stack .sub,.days{margin-top:7px}
+.days{display:flex;gap:6px}.days button{flex:1;height:44px;border-radius:12px;background:var(--control);color:var(--text);font-weight:600}
+.days [aria-pressed=true]{background:var(--mint);color:var(--ink)}
 
 /* One chat */
 #bar{position:absolute;inset:0 0 auto;z-index:2;display:flex;gap:8px;align-items:center;padding:calc(var(--top) + 8px) 12px 18px;background:linear-gradient(var(--canvas) 62%,transparent);pointer-events:none}
@@ -113,11 +152,12 @@ pre{background:var(--canvas);border-radius:12px;padding:10px 12px;overflow-x:aut
 <div id="app">
   <section class="view" id="home">
     <header>
-      <h1>AgentDeck</h1>
+      <div class="titles"><button class="round" id="up" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="title">AgentDeck</h1></div>
       <div id="link" class="off" role="status">Connecting</div>
       <input id="find" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
     </header>
-    <div class="scroll"><div id="needs"></div><div id="rows"></div></div>
+    <div class="scroll" id="list"><div id="needs"></div><div id="rows"></div><div id="page" hidden></div></div>
+    <nav id="tabs" aria-label="AgentDeck"></nav>
     <button class="round" id="new" aria-label="New chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </section>
   <section class="view" id="chat" hidden>
@@ -199,6 +239,156 @@ function markdown(text) {
     }
   }
   return out;
+}
+
+const TABS = {
+  chats: ['Chats', '<path d="M4 5.5h16v11H10l-4 3.5v-3.5H4z"/>'],
+  agents: ['Agents', '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.6-4 3.6-6 7.5-6s6.900 2 7.500 6"/>'],
+  routines: ['Routines', '<circle cx="12" cy="12" r="8.300"/><path d="M12 7.300V12l3.200 2"/>'],
+  usage: ['Usage', '<path d="M5 20v-7M12 20V4M19 20v-11"/>'],
+  settings: ['Settings', '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.600"/><circle cx="8" cy="17" r="2.600"/>'],
+};
+const svg = paths => { const t = document.createElement('template'); t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg>'; return t.content.firstChild; };
+const NEXT = '<path d="M9 5l7 7-7 7"/>';
+let tab = 'chats', sub = '', pageDrawn = '', pages = {}, asks = 0;
+for (const [id, [name, icon]] of Object.entries(TABS)) {
+  const b = el('button', '', svg(icon), el('span', '', name)); b.type = 'button'; b.dataset.tab = id;
+  b.onclick = () => { location.hash = id === 'chats' ? '' : '/' + id; };
+  $('tabs').append(b);
+}
+function drawTabs() {
+  for (const b of $('tabs').children) {
+    b.toggleAttribute('aria-current', b.dataset.tab === tab);
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page');
+    b.querySelector('.count')?.remove();
+    if (b.dataset.tab === 'chats' && asks) { const c = el('span', 'count', String(asks)); c.setAttribute('aria-label', asks + ' waiting for you'); b.append(c); }
+  }
+}
+// Posts a change and says what went wrong under it. Returns the answer, or null when it was refused.
+async function change(path, body, problem) {
+  problem.hidden = true;
+  let r; try { r = await call(path, body); } catch { r = { status: 'Could not reach your PC. Try again.' }; }
+  if (r.status) { problem.textContent = r.status; problem.hidden = false; return null; }
+  return r;
+}
+const trouble = () => { const n = el('div', 'under sub'); n.setAttribute('role', 'status'); n.hidden = true; return n; };
+const pillButton = (label, go, act) => { const b = el('button', 'pill' + (go ? ' go' : ''), label); b.type = 'button'; b.onclick = act; return b; };
+const link = (name, detail, to, value) => { const b = el('button', 'item', el('span', 'mid', el('div', '', name), detail ? el('div', 'sub', detail) : null), value ? el('span', 'val', value) : null, svg(NEXT)); b.type = 'button'; b.onclick = typeof to === 'string' ? () => location.hash = to : to; return b; };
+const list = (...kids) => el('div', 'list', ...kids);
+const redraw = () => { document.activeElement?.blur(); pageDrawn = ''; load(); };
+
+function drawAgents(d) {
+  if (!d.length) return [el('div', 'none', 'No agents yet. Make one on your PC and it shows up here.')];
+  const problem = trouble();
+  return [problem, list(...d.map(a => {
+    const b = link(a.name, a.role || a.model, async () => { b.disabled = true; const r = await change('/agent', { id: a.id }, problem); b.disabled = false; if (r) location.hash = r.id; });
+    b.prepend(face(a.name)); return b;
+  }))];
+}
+
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function routineForm(d, r) {
+  const field = (label, input) => { const l = el('label', '', label); input.id = 'f-' + label.replace(/\W/g, ''); l.htmlFor = input.id; input.classList.add('field'); return el('div', '', l, input); };
+  const title = el('input'), task = el('textarea'), chat = el('select'), kind = el('select'), time = el('input'), every = el('input'), problem = trouble();
+  title.value = r?.title || ''; title.maxLength = 180; task.value = r?.prompt || ''; task.maxLength = 12000; task.rows = 5;
+  chat.append(...d.chats.map(c => new Option(c.name, c.id)));
+  kind.append(new Option('At a time of day', 'time'), new Option('Every so many minutes', 'every')); kind.value = r && !r.time ? 'every' : 'time';
+  time.type = 'time'; time.value = r?.time || '09:00'; every.type = 'number'; every.min = 1; every.inputMode = 'numeric'; every.value = r?.every || 60;
+  const picked = new Set(r?.days || []), days = el('div', 'days', ...DAYS.map(day => {
+    const b = el('button', '', day[0]); b.type = 'button'; b.setAttribute('aria-label', day); b.setAttribute('aria-pressed', picked.has(day));
+    b.onclick = () => { picked.has(day) ? picked.delete(day) : picked.add(day); b.setAttribute('aria-pressed', picked.has(day)); }; return b;
+  }));
+  const timeRow = field('Time', time), everyRow = field('Minutes', every), show = () => { timeRow.hidden = kind.value !== 'time'; everyRow.hidden = !timeRow.hidden; };
+  kind.onchange = show; show();
+  const save = pillButton('Save routine', true, async () => {
+    save.disabled = true;
+    const body = { id: r?.id, action: r ? 'edit' : 'create', chat: r ? undefined : chat.value, title: title.value, prompt: task.value, days: DAYS.filter(x => picked.has(x)), time: kind.value === 'time' ? time.value : null };
+    if (kind.value === 'every') body.every_minutes = Math.round(+every.value) || 0;
+    const ok = await change('/routine', body, problem); save.disabled = false;
+    if (ok) location.hash = r ? '/routines/' + r.id : '/routines';
+  });
+  return [el('div', 'form', field('Name', title), field('What to do', task), r ? null : field('Chat it runs in', chat), field('Repeat', kind), timeRow, everyRow,
+    el('div', '', el('div', 'sub', 'Days. None picked means every day.'), days), problem, el('div', 'acts', save))];
+}
+function drawRoutines(d) {
+  if (sub === 'new') return routineForm(d);
+  const [id, edit] = sub.split('/'), r = d.routines.find(x => x.id === id);
+  if (r && edit) return routineForm(d, r);
+  if (r) {
+    const problem = trouble(), act = action => async e => { e.target.disabled = true; await change('/routine', { id: r.id, action }, problem); e.target.disabled = false; if (problem.hidden) redraw(); };
+    return [list(el('div', 'under', el('div', '', r.schedule), el('div', 'sub', (r.on ? r.next ? 'Next run ' + when(r.next, true) : 'On' : 'Paused') + '. Runs in ' + r.chatName + ' with ' + r.agent + '.'),
+        el('div', 'acts', pillButton(r.on ? 'Pause' : 'Resume', false, act(r.on ? 'pause' : 'resume')), pillButton('Run now', true, act('run_now')))), problem),
+      el('h2', '', 'What it does'), list(el('div', 'under', r.prompt)), list(link('Edit task and schedule', '', '/routines/' + r.id + '/edit')),
+      el('h2', '', 'Last run'), r.result ? markdown(r.result) : null, el('div', 'sub', r.last ? when(r.last, true) + '. ' + (r.status || '') : r.status || 'It has not run yet.')].filter(Boolean);
+  }
+  return [list(link('New routine', '', '/routines/new')), d.routines.length ? list(...d.routines.map(x => link(x.title, x.schedule + (x.status ? '. ' + x.status : ''), '/routines/' + x.id, x.on ? '' : 'Paused'))) : el('div', 'none', 'Routines run a task on a schedule while AgentDeck is open on your PC.')];
+}
+
+function drawUsage(d) {
+  const line = (a, b) => el('div', 'line', el('span', '', a), el('span', '', b));
+  const meter = used => { const i = el('i'); i.style.width = Math.min(100, Math.max(0, used)) + '%'; return el('div', 'meter' + (used >= 90 ? ' high' : ''), i); };
+  return [...d.agents.flatMap(a => [el('h2', '', a.name + (a.state ? ', ' + a.state.toLowerCase() : '')), list(
+      ...a.windows.map(w => el('div', 'under', line(w.label, w.used != null ? Math.round(w.used) + '% used' : w.status || ''), w.used != null ? meter(w.used) : null, w.reset ? el('div', 'sub', 'Resets ' + when(w.reset, true)) : null)),
+      el('div', 'under', line('Last 7 days', a.requests + (a.requests === 1 ? ' request' : ' requests')), a.requests ? el('div', 'sub', a.input + ' tokens in, ' + a.output + ' out') : null))]),
+    el('h2', '', 'Your PC'), list(
+      el('div', 'under', line('Processor', d.pc.cpu + '%'), meter(d.pc.cpu)),
+      el('div', 'under', line('Memory', d.pc.memory + ' of ' + d.pc.memoryTotal + ' GB'), meter(100 * d.pc.memory / d.pc.memoryTotal)),
+      el('div', 'under', line('Disk free', d.pc.disk + ' of ' + d.pc.diskTotal + ' GB'), meter(100 - 100 * d.pc.disk / d.pc.diskTotal)),
+      el('div', 'under', line('On for', d.pc.up)))];
+}
+
+function settingRow(s) {
+  const problem = trouble(), box = el('div');
+  const save = async (value, confirmed) => {
+    const r = await change('/setting', { name: s.name, value, confirmed }, problem);
+    if (r?.warning) {
+      problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, redraw), pillButton('Change it', true, () => save(value, true)))); problem.hidden = false;
+    } else if (r) s.name === 'Theme' ? location.reload() : redraw();
+  };
+  const help = s.help ? el('div', 'sub', s.help) : null;
+  if (s.kind === 'switch') {
+    const b = el('button', 'item', el('span', 'mid', el('div', '', s.label), help), el('span', 'switch')); b.type = 'button';
+    b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', s.value); b.onclick = () => save(s.value === 'true' ? 'false' : 'true');
+    box.append(b);
+  } else {
+    const input = el(s.kind === 'choice' ? 'select' : s.kind === 'list' ? 'textarea' : 'input', 'field'), l = el('label', '', s.label);
+    input.id = 's-' + s.name; l.htmlFor = input.id;
+    if (s.kind === 'choice') { input.append(...s.options.map(o => new Option(o.label, o.value))); input.onchange = () => save(input.value); }
+    input.value = s.value;
+    const row = el('div', 'stack', l, input, help);
+    if (s.kind !== 'choice') {
+      input.autocapitalize = 'off'; input.spellcheck = false; input.autocomplete = 'off';
+      const go = el('div', 'acts', pillButton('Save', true, () => save(input.value))); go.hidden = true; row.append(go);
+      input.oninput = () => { go.hidden = input.value === s.value; };
+      if (s.kind === 'text') input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(input.value); } };
+    }
+    box.append(row);
+  }
+  box.append(problem);
+  return box;
+}
+function drawSettings(d) {
+  const group = d.groups[+sub];
+  if (sub === 'connections') return [d.connections.length ? list(...d.connections.map(c => el('div', 'item', el('span', 'mid', c.name), el('span', 'val', c.on ? 'On' : 'Off')))) : null, el('div', 'sub', 'Sign in to apps and add keys on your PC.')].filter(Boolean);
+  if (sub && group) return [list(...group.items.map((s, i) => { const n = settingRow(s); if (i) n.style.borderTop = '1px solid var(--line)'; return n; }))];
+  return [list(...d.groups.map((g, i) => link(g.title, '', '/settings/' + i)), link('Connections', '', '/settings/connections')),
+    el('div', 'sub', 'Changes apply on your PC right away. Passwords, API keys, app sign-ins, folders, Going Dark and running without approvals stay on the PC.'), el('div', 'sub', 'AgentDeck ' + d.version)];
+}
+const DRAW = { agents: drawAgents, routines: drawRoutines, usage: drawUsage, settings: drawSettings };
+function pageTitle(d) {
+  if (!sub) return TABS[tab][0];
+  if (tab === 'settings') return sub === 'connections' ? 'Connections' : d?.groups[+sub]?.title || 'Settings';
+  if (sub === 'new') return 'New routine';
+  return d?.routines?.find(r => r.id === sub.split('/')[0])?.title || 'Routine';
+}
+function drawPage(d) {
+  $('title').textContent = pageTitle(d);
+  // A form or a field someone is in is left alone; so is one waiting for a yes.
+  const editing = tab === 'routines' && /^new$|\/edit$/.test(sub), key = tab + '/' + sub + (editing ? '' : JSON.stringify(d));
+  const held = pageDrawn.startsWith(tab + '/' + sub) && ($('page').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || $('page').querySelector('.under[role=status]:not([hidden]) .acts'));
+  if (key === pageDrawn || held) return;
+  pageDrawn = key;
+  $('page').replaceChildren(...DRAW[tab](d));
 }
 
 async function call(path, body) {
@@ -292,12 +482,15 @@ function say(chat, note) { notes[chat] = note; if (chat === open) { $('note').te
 
 let turn = 0;
 async function load() {
-  const mine = ++turn, chat = open;
+  const mine = ++turn, chat = open, at = tab;
   try {
-    const d = await call(chat ? '/thread?chat=' + encodeURIComponent(chat) : '/chats');
-    if (mine !== turn || chat !== open) return;
+    const d = await call(chat ? '/thread?chat=' + encodeURIComponent(chat) : '/' + at);
+    if (mine !== turn || chat !== open || at !== tab) return;
     $('link').className = ''; $('link').textContent = 'Connected' + (d.pc ? ' to ' + d.pc : '');
-    if (!chat) { state = d; drawHome(); }
+    if (!chat) asks = at === 'chats' ? d.asks.length : d.asks;
+    if (!chat) drawTabs();
+    if (!chat && at !== 'chats') drawPage(pages[at] = d.data);
+    else if (!chat) { state = d; drawHome(); }
     else if (d.missing) location.hash = '';
     else { drawChat(d); if (notes.offline) { notes.offline = false; say(chat, ''); } }
   } catch (e) {
@@ -309,8 +502,17 @@ async function load() {
 }
 function route() {
   if (open) drafts[open] = $('text').value;
-  open = decodeURIComponent(location.hash.slice(1)) || null;
-  drawn = homeDrawn = ''; $('home').hidden = !!open; $('chat').hidden = !open;
+  const at = decodeURIComponent(location.hash.slice(1)), page = /^\/(agents|routines|usage|settings)(?:\/(.*))?$/.exec(at);
+  open = page || at.startsWith('/') ? null : at || null;
+  drawn = homeDrawn = pageDrawn = ''; $('home').hidden = !!open; $('chat').hidden = !open;
+  if (!open) {
+    [tab, sub] = page ? [page[1], page[2] || ''] : ['chats', ''];
+    const chats = tab === 'chats';
+    $('find').hidden = $('needs').hidden = $('rows').hidden = $('new').hidden = !chats; $('page').hidden = chats; $('up').hidden = !sub; $('home').classList.toggle('deep', !!sub);
+    $('title').textContent = chats ? 'AgentDeck' : pageTitle(pages[tab]); $('page').replaceChildren(); $('list').scrollTop = 0;
+    if (!chats && pages[tab]) drawPage(pages[tab]); // what was there last time, until the PC answers
+    drawTabs();
+  }
   if (open) {
     const c = state.chats.find(x => x.id === open);
     $('who').replaceChildren(...(c ? [face(c.name, true), el('b', '', c.name)] : [])); $('thread').replaceChildren(); $('live').hidden = true;
@@ -341,6 +543,7 @@ $('new').onclick = async () => {
   catch { $('link').className = 'off'; $('link').textContent = 'Could not reach your PC'; }
   $('new').disabled = false;
 };
+$('up').onclick = () => location.hash = '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
 $('back').onclick = () => location.hash = '';
 $('find').oninput = drawHome;
 addEventListener('hashchange', route);

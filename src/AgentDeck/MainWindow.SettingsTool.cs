@@ -19,6 +19,7 @@ public partial class MainWindow
         ["ComputerUse"] = ["risky", "ask", "always", "never"],
         ["PermissionMode"] = RunModes,
         ["Mode"] = Coordinator.Modes,
+        ["Effort"] = Smart.Efforts,
         ["OutputStyle"] = Smart.OutputStyles,
         ["Theme"] = Appearance.Themes,
         ["JarvisVoice"] = JarvisVoices,
@@ -101,6 +102,9 @@ public partial class MainWindow
             else if (SettingChoices().TryGetValue(property.Name, out var allowed)) { next = allowed.FirstOrDefault(a => a.Equals(text, StringComparison.OrdinalIgnoreCase)); valid = next is not null; }
             else if (property.Name == nameof(Settings.LibraryPath)) { next = text.Length == 0 ? null : text; valid = text.Length == 0 || Directory.Exists(text); }
             else if (property.Name == nameof(Settings.LocalModel)) next = text.Length == 0 || text.Equals("automatic", StringComparison.OrdinalIgnoreCase) ? null : text;
+            // The same checks the Settings window makes on save.
+            else if (property.Name is nameof(Settings.UserBubble) or nameof(Settings.AgentBubble)) { next = text; valid = text.Length == 0 || Appearance.Parse(text) is not null; }
+            else if (property.Name == nameof(Settings.SearxngUrl)) { next = WebSearch.Instance(text)?.AbsoluteUri; valid = text.Length == 0 || next is not null; }
             else next = text;
             if (!valid) return (null, "", null, $"{text} is not a valid value for {property.Name}." + (SettingChoices().TryGetValue(property.Name, out var options) ? " Use one of: " + string.Join(", ", options) + "." : ""));
             words = $"{property.Name} from {Shown(old)} to {Shown(next)}";
@@ -124,7 +128,15 @@ public partial class MainWindow
         var (next, done, _, again) = ChangeSetting(settings, Arg("name"), Arg("value"), Arg("change"));
         if (again is not null) return "Error: " + again;
         if (done.Length == 0) return "No change: that setting already has that value.";
-        settings = next!;
+        ApplySettings(next!, done);
+        Log("An agent changed a setting with approval");
+        return "Changed " + done + "." + (done.StartsWith("Browser", StringComparison.Ordinal) ? " Restart AgentDeck for browser connections to pick it up." : "");
+    }
+
+    /// <summary>Saves one change made outside the Settings window and puts it to work. done is ChangeSetting's words for it.</summary>
+    private void ApplySettings(Settings next, string done)
+    {
+        settings = next with { JevPrivacy = next.JevPrivacy && next.JevRouting };
         store.Save("settings", settings);
         if (done.StartsWith(nameof(Settings.PermissionMode), StringComparison.Ordinal)) RunMode.SelectedItem = settings.PermissionMode; // the composer's chip is what normal chats read
         LocalServers.Urls = settings.LocalServers ?? [];
@@ -136,7 +148,5 @@ public partial class MainWindow
         CliAgent.GrokTools = settings.GrokTools;
         ApplyAppearance();
         UpdateHealth();
-        Log("An agent changed a setting with approval");
-        return "Changed " + done + "." + (done.StartsWith("Browser", StringComparison.Ordinal) ? " Restart AgentDeck for browser connections to pick it up." : "");
     }
 }
