@@ -107,6 +107,7 @@ public partial class MainWindow : Window
             chatDrafts[previousChat.Id] = (Prompt.Text, [.. draft], [.. selectedSkills]);
         if (changing) routeTrace = null;
         project = selected;
+        if (changing) Dispatcher.BeginInvoke(DropBlankChats); // after this switch: the list cannot change while it is telling us about one
         if (SidebarState.Seen(selected.Id)) ProjectsList.Items.Refresh();
         RefreshTeamHeader();
         // A direct conversation restores its owner. Team projects keep their orchestrator.

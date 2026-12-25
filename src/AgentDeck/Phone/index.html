@@ -19,14 +19,15 @@
 --top:env(safe-area-inset-top,0px);--bottom:env(safe-area-inset-bottom,0px);--ease:cubic-bezier(.22,1,.36,1)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html,body{margin:0;height:100%;background:var(--canvas);overscroll-behavior:none}
+html,body{margin:0;height:100%;background:var(--canvas);overscroll-behavior:none;overflow:hidden}
+.typing{--bottom:0px}
 body{font:16px/1.45 var(--font) -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);-webkit-text-size-adjust:100%}
 button,input,textarea,select{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;transition:transform .12s var(--ease),background-color .15s}
 button:active{transform:scale(.96)}
 button:disabled{opacity:.45}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
-#app{position:fixed;inset:0 0 auto;height:var(--h,100dvh);max-width:720px;margin:0 auto;overflow:hidden}
+#app{position:fixed;inset:0 0 auto;height:var(--h,100dvh);transform:translateY(var(--y,0));max-width:720px;margin:0 auto;overflow:hidden}
 .view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--canvas)}
 .scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 #chat{animation:in .28s var(--ease)}
@@ -180,6 +181,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids.filter(k => k != null)); return n; };
 const UP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
 const SQUARE = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg>';
+const HINT = 'Say what you need. It runs on your PC and the answer shows up here.';
 const TONES = ['#91e6bc', '#f2c57c', '#8fc7f3', '#f29e8e', '#c9b6f2', '#d5dfa0'];
 let state = { chats: [], asks: [] }, open = null, drawn = '', homeDrawn = '', notes = {}, drafts = {}, sending = false, loadedFor = null;
 
@@ -279,11 +281,7 @@ const redraw = () => { document.activeElement?.blur(); pageDrawn = ''; load(); }
 
 function drawAgents(d) {
   if (!d.length) return [el('div', 'none', 'No agents yet. Make one on your PC and it shows up here.')];
-  const problem = trouble();
-  return [problem, list(...d.map(a => {
-    const b = link(a.name, a.role || a.model, async () => { b.disabled = true; const r = await change('/agent', { id: a.id }, problem); b.disabled = false; if (r) location.hash = r.id; });
-    b.prepend(face(a.name)); return b;
-  }))];
+  return [list(...d.map(a => { const b = link(a.name, a.role || a.model, a.chat || '+' + a.id); b.prepend(face(a.name)); return b; }))];
 }
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -465,7 +463,7 @@ function drawChat(t) {
       if (e.text.trim()) nodes.push(me ? el('div', 'msg me', e.text) : markdown(e.text));
       if (e.files.length) nodes.push(el('div', 'files' + (me ? ' me' : ''), ...e.files.map(f => el('span', '', f))));
     }
-    if (!t.entries.length && !t.asks.length) nodes.push(el('div', 'none', 'Say what you need. It runs on your PC and the answer shows up here.'));
+    if (!t.entries.length && !t.asks.length) nodes.push(el('div', 'none', HINT));
     $('thread').replaceChildren(...nodes, ...t.asks.map(a => askCard(a)));
     if (stick) requestAnimationFrame(() => s.scrollTop = s.scrollHeight);
   }
@@ -484,13 +482,14 @@ let turn = 0;
 async function load() {
   const mine = ++turn, chat = open, at = tab;
   try {
-    const d = await call(chat ? '/thread?chat=' + encodeURIComponent(chat) : '/' + at);
+    const d = await call(chat && chat[0] !== '+' ? '/thread?chat=' + encodeURIComponent(chat) : '/' + (chat ? 'chats' : at));
     if (mine !== turn || chat !== open || at !== tab) return;
     $('link').className = ''; $('link').textContent = 'Connected' + (d.pc ? ' to ' + d.pc : '');
     if (!chat) asks = at === 'chats' ? d.asks.length : d.asks;
     if (!chat) drawTabs();
     if (!chat && at !== 'chats') drawPage(pages[at] = d.data);
     else if (!chat) { state = d; drawHome(); }
+    else if (chat[0] === '+') state = d; // not a chat yet: the first message makes it
     else if (d.missing) location.hash = '';
     else { drawChat(d); if (notes.offline) { notes.offline = false; say(chat, ''); } }
   } catch (e) {
@@ -514,8 +513,9 @@ function route() {
     drawTabs();
   }
   if (open) {
-    const c = state.chats.find(x => x.id === open);
+    const c = open[0] === '+' ? { name: pages.agents?.find(a => '+' + a.id === open)?.name || 'New chat' } : state.chats.find(x => x.id === open);
     $('who').replaceChildren(...(c ? [face(c.name, true), el('b', '', c.name)] : [])); $('thread').replaceChildren(); $('live').hidden = true;
+    if (open[0] === '+') { $('thread').append(el('div', 'none', HINT)); $('text').placeholder = 'Ask ' + (open === '+' ? 'AgentDeck' : c.name); }
     $('text').value = drafts[open] || ''; size(); busy(false); say(open, notes[open] || '');
   }
   load();
@@ -533,23 +533,31 @@ $('say').onsubmit = async e => {
   try {
     const r = await call(stop ? '/stop' : '/send', stop ? { chat } : { chat, prompt });
     if (r.status) say(chat, r.status);
-    else if (!stop) { drafts[chat] = ''; if (chat === open) { $('text').value = ''; size(); loadedFor = null; } }
+    else if (!stop) {
+      drafts[chat] = '';
+      if (chat === open) { $('text').value = ''; size(); loadedFor = null; if (r.id && r.id !== chat) location.replace('#' + r.id); }
+    }
   } catch { say(chat, 'Could not reach your PC. Your message is still here.'); }
   sending = false; busy(stop); load();
 };
-$('new').onclick = async () => {
-  $('new').disabled = true;
-  try { const r = await call('/new', {}); if (r.id) location.hash = r.id; else { $('link').textContent = r.status; } }
-  catch { $('link').className = 'off'; $('link').textContent = 'Could not reach your PC'; }
-  $('new').disabled = false;
-};
+$('new').onclick = () => location.hash = '+';
 $('up').onclick = () => location.hash = '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
 $('back').onclick = () => location.hash = '';
 $('find').oninput = drawHome;
 addEventListener('hashchange', route);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
-// iOS does not shrink the page for its keyboard; follow the part that is visible.
-if (window.visualViewport) { const fit = () => { document.documentElement.style.setProperty('--h', visualViewport.height + 'px'); scrollTo(0, 0); }; visualViewport.addEventListener('resize', fit); fit(); }
+// iOS does not shrink the page for its keyboard. It slides the page up under it, often after the resize, so follow both the size and the place of what is visible.
+if (window.visualViewport) {
+  const fit = () => {
+    const v = visualViewport, root = document.documentElement;
+    if (v.scale > 1.01) return; // zoomed in by hand
+    if (scrollY) scrollTo(0, 0);
+    root.style.setProperty('--h', v.height + 'px'); root.style.setProperty('--y', v.offsetTop + 'px');
+    root.classList.toggle('typing', innerHeight - v.height > 120);
+  };
+  for (const e of ['resize', 'scroll']) visualViewport.addEventListener(e, fit);
+  addEventListener('scroll', fit); fit();
+}
 route();
 setInterval(() => { if (!document.hidden) load(); }, 2000);
 </script>

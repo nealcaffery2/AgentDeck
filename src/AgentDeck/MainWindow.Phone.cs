@@ -74,7 +74,7 @@ public partial class MainWindow
     {
         pc = Environment.MachineName,
         asks = PhoneAsks(),
-        chats = projects.Where(p => PhoneChat(p.Id) is not null).Select(p =>
+        chats = projects.Where(p => PhoneChat(p.Id) is not null && !Blank(p)).Select(p =>
         {
             var run = live.GetValueOrDefault(p.Id);
             var preview = SidebarState.Preview.GetValueOrDefault(p.Id, "");
@@ -119,12 +119,18 @@ public partial class MainWindow
         return project?.Id == chat.Id ? "" : "Could not open that chat on your PC.";
     }
 
-    internal async Task<string> PhoneSendAsync(string? chat, string text)
+    /// <summary>Sends a phone message. A new chat exists only from its first message: chat is "+" for one, or "+" and an agent's id for that agent's.</summary>
+    internal async Task<(string? Id, string Status)> PhoneSendAsync(string? chat, string text)
     {
-        if (text.Trim().Length == 0) return "Type a message first.";
-        if (chat is not null && live.ContainsKey(chat)) return "This chat is still working. Stop it or wait for it to finish.";
-        if (PhoneOpen(chat) is { Length: > 0 } why) return why;
-        return (await RemoteSendAsync(text)).Status;
+        if (text.Trim().Length == 0) return (null, "Type a message first.");
+        if (chat is ['+', .. var agent])
+        {
+            (chat, var status) = agent.Length > 0 ? PhoneAgentChat(agent) : PhoneNewChat();
+            if (chat is null) return (null, status);
+        }
+        if (chat is not null && live.ContainsKey(chat)) return (chat, "This chat is still working. Stop it or wait for it to finish.");
+        if (PhoneOpen(chat) is { Length: > 0 } why) return (chat, why);
+        return (chat, (await RemoteSendAsync(text)).Status);
     }
 
     private (string? Id, string Status) PhoneNewChat()
@@ -166,11 +172,9 @@ public partial class MainWindow
         string? Text(string key) => body.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
         object result = path switch
         {
-            "/send" => new { status = await await Dispatcher.InvokeAsync(() => PhoneSendAsync(Text("chat"), Text("prompt") ?? "")) },
+            "/send" => await await Dispatcher.InvokeAsync(async () => { var (id, status) = await PhoneSendAsync(Text("chat"), Text("prompt") ?? ""); return new { id, status }; }),
             "/stop" => new { status = await Dispatcher.InvokeAsync(() => PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat.") },
             "/answer" => new { status = await Dispatcher.InvokeAsync(() => PhoneAnswer(Text("id") ?? "", Text("choice") ?? "", Text("text"))) },
-            "/new" => await Dispatcher.InvokeAsync(() => { var (id, status) = PhoneNewChat(); return new { id, status }; }),
-            "/agent" => await Dispatcher.InvokeAsync(() => { var (id, status) = PhoneAgentChat(Text("id")); return new { id, status }; }),
             "/routine" => new { status = await Dispatcher.InvokeAsync(() => PhoneRoutineAction(Text("id"), Text("action"), JsonNode.Parse(body.RootElement.GetRawText())!.AsObject())) },
             "/setting" => await Dispatcher.InvokeAsync(() => { var (status, warning) = PhoneChangeSetting(Text("name"), Text("value"), body.RootElement.TryGetProperty("confirmed", out var yes) && yes.ValueKind == JsonValueKind.True); return new { status, warning }; }),
             _ => throw new InvalidOperationException("Unknown action."),

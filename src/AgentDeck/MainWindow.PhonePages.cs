@@ -103,7 +103,7 @@ public partial class MainWindow
         return ("", null);
     }
 
-    internal string PhoneAgentsPage() => PhoneData(agentProfiles.Where(a => !a.Archived).Select(a => new { id = a.Id, name = a.Name, role = Cap(a.Role, 200), model = Stack(a) }));
+    internal string PhoneAgentsPage() => PhoneData(agentProfiles.Where(a => !a.Archived).Select(a => new { id = a.Id, name = a.Name, role = Cap(a.Role, 200), model = Stack(a), chat = AgentConversation(a)?.Id }));
 
     /// <summary>Opens the agent's own chat, as a click on it in the PC's sidebar does.</summary>
     private (string? Id, string Status) PhoneAgentChat(string? id)
@@ -120,7 +120,7 @@ public partial class MainWindow
 
     internal string PhoneRoutinesPage() => PhoneData(new
     {
-        chats = projects.Where(p => PhoneChat(p.Id) is not null).Select(p => new { id = p.Id, name = PhoneName(p) }),
+        chats = projects.Where(p => PhoneChat(p.Id) is not null && !Blank(p)).Select(p => new { id = p.Id, name = PhoneName(p) }),
         routines = routines.Where(r => PhoneRoutine(r.Id) is not null).OrderByDescending(r => r.On).ThenBy(r => r.NextRun ?? DateTimeOffset.MaxValue).Select(r => new
         {
             id = r.Id, title = r.Title, prompt = r.Prompt, on = r.On, schedule = r.Schedule, next = r.On || r.RunOnce ? r.NextRun : null, status = r.LastStatus, result = r.LastResult, last = r.LastRun,

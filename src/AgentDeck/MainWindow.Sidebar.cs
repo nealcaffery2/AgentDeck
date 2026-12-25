@@ -229,6 +229,35 @@ public partial class MainWindow
     // set AgentPick and must never move the user into a different chat.
     private readonly Dictionary<string, (string Text, Attachment[] Files, Capability[] Skills)> chatDrafts = new();
 
+    /// <summary>The agent's own chat: the last one opened with it, or null when it has none.</summary>
+    private Project? AgentConversation(AgentProfile contact)
+    {
+        bool Owns(Project p) => !TeamScoped(p.Id) && !p.Archived && !p.Hidden && string.IsNullOrEmpty(p.Team)
+            && p.Agents is [var id] && id == contact.Id;
+        var last = store.Load("agent-chat:" + contact.Id, "");
+        return projects.FirstOrDefault(p => p.Id == last && Owns(p))
+            ?? projects.FirstOrDefault(p => p.Id == project?.Id && Owns(p))
+            ?? projects.FirstOrDefault(Owns);
+    }
+
+    /// <summary>A new chat nobody has said anything in: no message, draft, goal or routine, and nothing under it.</summary>
+    private bool Blank(Project p) => p is { Archived: false, Hidden: false, ProjectName: null } && p.IsDated && string.IsNullOrEmpty(p.Team)
+        && !live.ContainsKey(p.Id) && !chatDrafts.ContainsKey(p.Id) && !queuedMessages.Any(q => q.Chat == p.Id) && !routines.Any(r => r.ProjectId == p.Id) && !projects.Any(c => c.Parent == p.Id)
+        && (p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", [])).Count == 0 && !store.Unreadable($"entries:{p.Id}")
+        && store.Load<ChatGoal?>($"goal:{p.Id}", null) is null;
+
+    /// <summary>Drops new chats that were left without a word. The open one stays.</summary>
+    private void DropBlankChats()
+    {
+        if (closed || preparing || routineRunning || ChatListLocked) return; // a later switch does it
+        var blank = projects.Where(p => p.Id != project?.Id && Blank(p)).ToArray();
+        if (blank.Length == 0) return;
+        foreach (var p in blank) projects.Remove(p);
+        store.Save("projects", projects);
+        foreach (var p in blank) store.DeleteFor(p.Id);
+        RefreshSidebar();
+    }
+
     private bool OpenAgentConversation(AgentProfile contact)
     {
         if (preparing || ChatListLocked || routineRunning || answerPrompt != null)
@@ -236,12 +265,7 @@ public partial class MainWindow
             ComposerStatus.Text = "Wait for the current step to finish before switching chats.";
             return false;
         }
-        bool Owns(Project p) => !TeamScoped(p.Id) && !p.Archived && !p.Hidden && string.IsNullOrEmpty(p.Team)
-            && p.Agents is [var id] && id == contact.Id;
-        var last = store.Load("agent-chat:" + contact.Id, "");
-        var target = projects.FirstOrDefault(p => p.Id == last && Owns(p))
-            ?? projects.FirstOrDefault(p => p.Id == project?.Id && Owns(p))
-            ?? projects.FirstOrDefault(Owns);
+        var target = AgentConversation(contact);
         if (target == null)
         {
             target = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: [contact.Id]);

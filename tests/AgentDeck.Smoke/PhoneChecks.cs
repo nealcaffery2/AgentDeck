@@ -107,8 +107,24 @@ internal static class PhoneChecks
                 "A phone message goes to the chat it was written in, or the phone is told why it was not sent");
             Check(await Status("/send", new { chat = "h", prompt = "hi" }) != "", "A phone message cannot reach a hidden chat");
             for (var i = 0; i < 100 && !window.PhoneThread("b").Contains("\"busy\":false"); i++) await Task.Delay(100);
-            var made = (await Call(Request("/new", new { }))).Json.GetProperty("id").GetString();
-            Check(made is not null && window.Field<List<Project>>("projects").Any(p => p.Id == made), "New chat on the phone makes one on the PC");
+            List<Project> All() => window.Field<List<Project>>("projects");
+            var had = All().Count;
+            Check(await Status("/send", new { chat = "+", prompt = " " }) != "" && All().Count == had, "A new chat with nothing said in it is never made");
+            var first = (await Call(Request("/send", new { chat = "+", prompt = "8 times 7" }))).Json;
+            var made = first.GetProperty("id").GetString();
+            Check(made is not null && All().Any(p => p.Id == made), "The first message of a new chat on the phone makes it on the PC");
+            for (var i = 0; i < 100 && window.PhoneThread(made).Contains("\"busy\":true"); i++) await Task.Delay(100);
+            window.NewChat();
+            var blank = window.Field<Project>("project").Id;
+            Check(!window.PhoneChats().Contains(blank), "A chat nobody has written in is not listed on the phone");
+            window.NewChat();
+            var kept = window.Field<Project>("project").Id;
+            await Task.Delay(300);
+            Check(kept != blank && All().All(p => p.Id != blank) && All().Any(p => p.Id == kept), "Leaving a new chat without a word drops it, and the open one stays");
+            window.Prompt.Text = "half a thought";
+            window.ProjectsList.SelectedItem = window.ProjectsList.Items.OfType<Project>().Single(p => p.Id == "b");
+            await Task.Delay(300);
+            Check(All().Any(p => p.Id == kept), "A new chat with a draft in it is kept");
             await PagesAsync();
         }
         finally { window.StopRemote(); }
@@ -143,8 +159,8 @@ internal static class PhoneChecks
 
             window.Field<List<AgentProfile>>("agentProfiles").Add(new AgentProfile("nova", "Nova", MainWindow.SmartRouting, Role: "Looks after the site"));
             Check((await Page("/agents")).EnumerateArray().Any(a => a.GetProperty("name").GetString() == "Nova"), "The phone lists the agents");
-            var chat = (await Call(Request("/agent", new { id = "nova" }))).Json.GetProperty("id").GetString();
-            Check(chat is not null && window.Field<List<Project>>("projects").Single(p => p.Id == chat).Agents is ["nova"], "Tapping an agent opens its own chat");
+            var chat = (await Call(Request("/send", new { chat = "+nova", prompt = "8 times 7" }))).Json.GetProperty("id").GetString();
+            Check(chat is not null && window.Field<List<Project>>("projects").Single(p => p.Id == chat).Agents is ["nova"], "The first message to an agent opens its own chat");
             var use = await Page("/usage");
             Check(use.GetProperty("agents").GetArrayLength() == 3 && use.GetProperty("pc").GetProperty("memoryTotal").GetDouble() > 0, "Usage shows each agent's limits and this PC");
         }
