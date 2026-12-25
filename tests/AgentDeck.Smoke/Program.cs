@@ -35,6 +35,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--phone")) { PhoneChecks.Run(); return 0; }
         if (args.Contains("--contrast")) { ContrastChecks.Run(); return 0; }
         if (args.Contains("--phone-live")) { PhoneChecks.Run(live: true); return 0; }
+        if (args.Contains("--factory")) { FactoryChecks.Run(); return 0; }
+        if (args.Contains("--factory-live")) { FactoryChecks.Run(live: true); return 0; }
         if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }

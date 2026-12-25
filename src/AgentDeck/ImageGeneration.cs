@@ -55,11 +55,12 @@ internal static class ImageGeneration
 
     /// <summary>ComfyUI on this PC (its default port 8188), so images are free and local. The model (see ComfyPick) picks the graph.
     /// Local chat models leave the GPU first and ComfyUI frees it after, since a 12 GB card holds one of them at a time.</summary>
-    internal static async Task<string> ComfyAsync(Uri server, string model, ImagePrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null)
+    internal static async Task<string> ComfyAsync(Uri server, string model, ImagePrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null, string? start = null, double closeness = 1)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
+        if (start is not null) start = await ComfyUi.UploadAsync(client, start, ct);
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
-        var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts), "image", 1800, handler is null ? 1000 : 1, ct);
+        var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts, start, closeness), "image", 1800, handler is null ? 1000 : 1, ct);
         return await SaveAsync(png, folder, ct);
     }
 
@@ -208,18 +209,20 @@ internal static class ImageGeneration
 
     // Node graphs follow each model's own ComfyUI workflow and recommended sampler settings.
     // The few-step models ignore a negative prompt at guidance 1. A little guidance lets it count; more burns the picture (measured: Klein 2, Z-Image 1.5).
-    internal static Dictionary<string, object> ComfyGraph(string model, ImagePrompts prompts)
+    // start is a picture already in ComfyUI's input folder at the render's size; closeness is how far the render may move from it (1 is all the way).
+    internal static Dictionary<string, object> ComfyGraph(string model, ImagePrompts prompts, string? start = null, double closeness = 1)
     {
         var (prompt, negative, _, seed, _) = prompts; var (width, height) = prompts.Size;
         static object[] At(string node, int slot = 0) => [node, slot];
         string File(string usual) => model.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) ? model : usual;
         var family = ComfyFamily(model);
+        if (start is not null && family != "sdxl") throw new InvalidOperationException($"{ComfyLabel(model)} cannot start from a picture here. Pick an SDXL model, such as Animagine or Illustrious.");
         var graph = new Dictionary<string, object>
         {
             ["5"] = new { class_type = family switch { "sdxl" => "EmptyLatentImage", "flux-schnell" or "z-image" => "EmptySD3LatentImage", _ => "EmptyFlux2LatentImage" }, inputs = new { width, height, batch_size = 1 } },
             ["9"] = new { class_type = "SaveImage", inputs = new { filename_prefix = "agentdeck", images = At("8") } },
         };
-        object Sampler(int steps, double cfg, string sampler, string scheduler, object model) => new { class_type = "KSampler", inputs = new { seed, steps, cfg, sampler_name = sampler, scheduler, denoise = 1.0,
+        object Sampler(int steps, double cfg, string sampler, string scheduler, object model) => new { class_type = "KSampler", inputs = new { seed, steps, cfg, sampler_name = sampler, scheduler, denoise = start is null ? 1.0 : closeness,
             model, positive = At("6"), negative = At("7"), latent_image = At("5") } };
         if (family == "sdxl")
         {
@@ -228,6 +231,9 @@ internal static class ImageGeneration
             graph["7"] = new { class_type = "CLIPTextEncode", inputs = new { text = negative.Length > 0 ? negative : "blurry, low quality, watermark, text, deformed", clip = At("1", 1) } };
             graph["10"] = Sampler(28, 6.0, "dpmpp_2m", "karras", At("1"));
             graph["8"] = new { class_type = "VAEDecode", inputs = new { samples = At("10"), vae = At("1", 2) } };
+            if (start is null) return graph;
+            graph["20"] = new { class_type = "LoadImage", inputs = new { image = start } };
+            graph["5"] = new { class_type = "VAEEncode", inputs = new { pixels = At("20"), vae = At("1", 2) } };
             return graph;
         }
         graph["6"] = new { class_type = "CLIPTextEncode", inputs = new { text = prompt, clip = At("2") } };

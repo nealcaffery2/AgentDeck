@@ -26,6 +26,7 @@ button,input,textarea,select{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;transition:transform .12s var(--ease),background-color .15s}
 button:active{transform:scale(.96)}
 button:disabled{opacity:.45}
+.pill:disabled,.pill.go:disabled{opacity:1;background:var(--control);color:var(--muted)}
 :focus-visible{outline:2px solid var(--mint);outline-offset:2px}
 #app{position:fixed;inset:0 0 auto;height:var(--h,100dvh);transform:translateY(var(--y,0));max-width:720px;margin:0 auto;overflow:hidden}
 .view{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--canvas)}
@@ -42,7 +43,7 @@ h1{font-size:30px;line-height:1.15;letter-spacing:-.02em;margin:0;font-weight:70
 #link::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--mint)}
 #link.off::before{background:var(--line)}
 #find{width:100%;height:44px;border-radius:22px;border:0;background:var(--panel);padding:0 18px}
-#find::placeholder,#text::placeholder{color:var(--muted)}
+::placeholder{color:var(--muted);opacity:1}
 #needs{padding:6px 16px 0}
 h2{font-size:14px;font-weight:600;color:var(--muted);margin:10px 4px 8px}
 #rows{padding:4px 8px 20px}
@@ -100,6 +101,36 @@ select option{background:var(--panel);color:var(--text)}
 .form>*{margin-bottom:14px}.stack .sub,.days{margin-top:7px}
 .days{display:flex;gap:6px}.days button{flex:1;height:44px;border-radius:12px;background:var(--control);color:var(--text);font-weight:600}
 .days [aria-pressed=true]{background:var(--mint);color:var(--ink)}
+
+/* Content Factory */
+.pair{display:flex;gap:4px;background:var(--panel);border-radius:16px;padding:4px;margin:0 0 14px}
+.pair button{flex:1 1 auto;min-height:44px;border-radius:12px;color:var(--muted);font-weight:600;font-size:15px;padding:0 8px}
+.pair [aria-pressed=true],.pair [aria-current]{background:var(--control);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.cols>*{min-width:0}.cols .wide{grid-column:1/-1}
+.form .cols>*{margin-bottom:14px}.form>.cols{margin-bottom:0}.form .sub{margin-top:6px}
+.make .form>div>div,.form>div:not(.acts){margin-bottom:14px}.make .form .cols{margin-bottom:0}
+.form #f-prompt{min-height:120px}.bulk #f-prompt{min-height:240px}
+.chip{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;border-radius:12px;background:var(--control);padding:6px 12px;text-align:left}
+.chip span{flex:1;min-width:0;overflow-wrap:anywhere}.chip img,.item .pic{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none}
+.wide-go{width:100%;flex:none}
+.tiles{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;--high:170px}.tiles::after{content:"";flex:9999 1 0;height:0}
+.tile{position:relative;border-radius:14px;overflow:hidden;background:var(--panel);flex:calc(var(--r)*100) 1 calc(var(--r)*var(--high));aspect-ratio:var(--r);max-width:100%;text-align:left}
+.tile img,.tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.tile .on{position:absolute;right:6px;top:6px;display:flex;gap:4px}.tile .on span{background:rgba(0,0,0,.74);color:#fff;border-radius:8px;min-height:24px;padding:0 8px;font-size:12.5px;font-weight:600;display:flex;align-items:center}
+.tile .on svg{width:14px;height:14px}
+.tile .why{position:absolute;inset:0;padding:12px;font-size:14px;overflow:hidden;color:var(--muted)}.tile .why b{display:block;color:var(--text);font-weight:600;margin-bottom:4px}
+.shot{border-radius:18px;overflow:hidden;background:var(--panel);margin:0 auto 14px;width:fit-content;max-width:100%}.shot img,.shot video{display:block;max-width:100%;max-height:68dvh}
+.shot .under{max-width:60ch}
+.words{overflow-wrap:anywhere;white-space:pre-wrap;max-width:70ch}
+a.item{color:inherit;text-decoration:none}
+.solo #app{max-width:none}.solo #tabs,.solo #link{display:none}.solo #home header,.solo #page{width:100%;max-width:1240px;margin:0 auto;padding-left:24px;padding-right:24px}.solo .titles{padding-right:0}
+@media (min-width:900px){
+.solo #home header{display:flex;align-items:center;gap:24px;padding-bottom:16px}
+.solo .make{display:grid;grid-template-columns:360px minmax(0,1fr);gap:0 28px;align-items:start}
+.solo .tiles{--high:230px}.solo .narrow{max-width:560px}
+.solo .item-view{display:grid;grid-template-columns:fit-content(780px) 380px;gap:0 28px;align-items:start}.solo .shot{margin-left:0}
+}
+@media (hover:hover){.pair button:hover,.item:is(button,a):hover{color:var(--text)}button.item:hover,a.item:hover{background:var(--control)}.tile:hover{outline:2px solid var(--line);outline-offset:1px}}
 
 /* One chat */
 #bar{position:absolute;inset:0 0 auto;z-index:2;display:flex;gap:8px;align-items:center;padding:calc(var(--top) + 8px) 12px 18px;background:linear-gradient(var(--canvas) 62%,transparent);pointer-events:none}
@@ -281,14 +312,15 @@ const TABS = {
   chats: ['Chats', '<path d="M4 5.5h16v11H10l-4 3.5v-3.5H4z"/>'],
   agents: ['Agents', '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.6-4 3.6-6 7.5-6s6.900 2 7.500 6"/>'],
   routines: ['Routines', '<circle cx="12" cy="12" r="8.300"/><path d="M12 7.300V12l3.200 2"/>'],
+  factory: ['Factory', '<rect x="3.500" y="5" width="17" height="14" rx="2.500"/><path d="M10.200 9.300v5.400l4.600-2.700z"/>', 'Content Factory'],
   usage: ['Usage', '<path d="M5 20v-7M12 20V4M19 20v-11"/>'],
   settings: ['Settings', '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.600"/><circle cx="8" cy="17" r="2.600"/>'],
 };
 const svg = paths => { const t = document.createElement('template'); t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg>'; return t.content.firstChild; };
 const NEXT = '<path d="M9 5l7 7-7 7"/>';
 let tab = 'chats', sub = '', pageDrawn = '', pages = {}, asks = 0;
-for (const [id, [name, icon]] of Object.entries(TABS)) {
-  const b = el('button', '', svg(icon), el('span', '', name)); b.type = 'button'; b.dataset.tab = id;
+for (const [id, [name, icon, whole]] of Object.entries(TABS)) {
+  const b = el('button', '', svg(icon), el('span', '', name)); b.type = 'button'; b.dataset.tab = id; if (whole) b.setAttribute('aria-label', whole);
   b.onclick = () => { location.hash = id === 'chats' ? '' : '/' + id; };
   $('tabs').append(b);
 }
@@ -406,8 +438,194 @@ function drawSettings(d) {
   return [list(...d.groups.map((g, i) => link(g.title, '', '/settings/' + i)), link('Connections', '', '/settings/connections')),
     el('div', 'sub', 'Changes apply on your PC right away. Passwords, API keys, app sign-ins, folders, Going Dark and running without approvals stay on the PC.'), el('div', 'sub', 'AgentDeck ' + d.version)];
 }
+// Content Factory. The form is built once and keeps what was typed; only the line and the pictures change as your PC works.
+const SOLO = document.documentElement.classList.contains('solo');
+const PARTS = [['', 'Create'], ['bulk', 'Bulk'], ['characters', 'Characters'], ['gallery', 'Gallery']];
+const RATIO = { image: { tall: 832 / 1216, wide: 1216 / 832, square: 1 }, video: { tall: 9 / 16, wide: 16 / 9, square: 1 } };
+const want = { kind: 'image', prompt: '', bulk: '', character: '', shape: 'tall', seconds: '5', engine: 'auto', count: '1', when: 'now', closeness: '0.6', from: null };
+let factoryView = null, keptOnly = false;
+const factoryFile = (i, more) => '/factory/file?id=' + i.id + (more || '');
+const act = (body, problem) => change('/factory', body, problem);
+const long = s => s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+const shots = s => (/\n\s*\n/.test(s.trim()) ? s.trim().split(/\n\s*\n/) : s.trim().split('\n')).map(x => x.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+const named = (label, input, help) => { const l = el('label', '', label); l.htmlFor = input.id; return el('div', '', l, input, help || null); };
+const chooser = (id, options, key, done) => { const s = el('select', 'field'); s.id = id; s.append(...options.map(o => new Option(o[1], o[0]))); s.value = want[key]; s.onchange = () => { want[key] = s.value; done(); }; return s; };
+// Buttons where one is on. The first word of each option is its value.
+const pair = (label, options, now, pick) => { const p = el('div', 'pair', ...options.map(([value, name]) => { const b = el('button', '', name); b.type = 'button'; b.setAttribute('aria-pressed', value === now); b.onclick = () => { for (const x of p.children) x.setAttribute('aria-pressed', x === b); pick(value); }; return b; })); p.setAttribute('role', 'group'); p.setAttribute('aria-label', label); return p; };
+// Reads one picture off this device, made smaller first. Null when nothing was picked.
+const pickPicture = problem => new Promise(done => {
+  const f = el('input'); f.type = 'file'; f.accept = 'image/png,image/jpeg,image/webp'; f.oncancel = () => done(null);
+  f.onchange = async () => {
+    if (!f.files[0]) return done(null);
+    const small = await shrink(f.files[0]), r = new FileReader();
+    r.onload = () => done({ name: small.name, data: r.result.split(',')[1] || '' }); r.onerror = () => { problem.textContent = 'Could not read that picture.'; problem.hidden = false; done(null); };
+    r.readAsDataURL(small);
+  };
+  f.click();
+});
+function partsNav() {
+  const n = el('nav', 'pair', ...PARTS.map(([to, name]) => { const b = el('button', '', name); b.type = 'button'; if (to === sub) b.setAttribute('aria-current', 'page'); b.onclick = () => location.hash = '/factory' + (to ? '/' + to : ''); return b; }));
+  n.setAttribute('aria-label', 'Content Factory'); return n;
+}
+function tile(i) {
+  const b = el('button', 'tile'); b.type = 'button'; b.style.setProperty('--r', i.file ? RATIO[i.kind][i.shape] : 1.15); b.onclick = () => location.hash = '/factory/item/' + i.id;
+  b.setAttribute('aria-label', (i.kind === 'video' ? 'Video: ' : 'Picture: ') + i.prompt.slice(0, 140) + (i.keep ? '. Kept' : ''));
+  if (!i.file) { b.append(el('div', 'why', el('b', '', i.state === 'stopped' ? 'Stopped' : 'Could not make this'), i.note || i.prompt)); return b; }
+  let m;
+  if (i.kind === 'video') { m = el('video'); m.muted = true; m.playsInline = true; m.preload = 'metadata'; m.src = factoryFile(i) + '#t=0.1'; m.tabIndex = -1; }
+  else { m = el('img'); m.alt = ''; m.loading = 'lazy'; m.src = factoryFile(i, '&small=1'); }
+  const on = el('div', 'on', i.keep ? el('span', '', 'Kept') : null, i.kind === 'video' ? el('span', '', i.seconds + ' s') : null);
+  b.append(m, on); return b;
+}
+// The finished shots, newest first. A tile is kept as long as nothing about it changes, so clips do not load again every two seconds.
+function wall(limit, only) {
+  const box = el('div'), made = new Map(); let shown = '';
+  return [box, d => {
+    const all = d.items.filter(i => i.state !== 'waiting' && i.state !== 'working' && (!only || only(i))), some = all.slice(0, limit), key = some.map(i => i.id + i.state + i.keep).join();
+    if (key === shown && box.firstChild) return;
+    shown = key;
+    if (!all.length) return box.replaceChildren(el('div', 'none', only && keptOnly ? 'Nothing kept yet. Open a shot and tap Keep.' : 'Finished pictures and clips show up here. Say what you want to see and your PC makes it.'));
+    const tiles = some.map(i => { const k = i.id + i.state + i.keep, t = made.get(k) || tile(i); made.set(k, t); return t; });
+    box.replaceChildren(el('div', 'tiles', ...tiles), ...(all.length > some.length ? [list(link('See all ' + all.length, '', '/factory/gallery'))] : []));
+  }];
+}
+function lineUp() {
+  const box = el('div'); let shown = '';
+  return [box, d => {
+    const now = d.items.find(i => i.state === 'working'), next = d.items.filter(i => i.state === 'waiting').reverse(), key = JSON.stringify([now?.id, d.step, d.paused, next.map(i => i.id), now && Math.floor((Date.now() - new Date(now.started)) / 15000)]);
+    if (key === shown) return;
+    shown = key; box.replaceChildren(); if (!now && !next.length) return;
+    const problem = trouble(), go = body => async () => { if (await act(body, problem)) load(); }, later = next[0]?.after;
+    const step = /step (\d+) of (\d+)/.exec(d.step), bar = step && el('i'); if (bar) bar.style.width = 100 * step[1] / step[2] + '%';
+    const stop = now && pillButton('Stop', false, go({ action: 'stop', id: now.id })); if (stop) stop.style.flex = 'none';
+    box.append(list(...[
+      now && el('div', 'under', el('div', 'line', el('div', '', el('div', 'words', now.prompt.length > 110 ? now.prompt.slice(0, 110) + '…' : now.prompt), el('div', 'sub', (d.step || 'Starting') + '. ' + long(Math.max(1, Math.round((Date.now() - new Date(now.started)) / 1000))) + ' so far')), stop), bar && el('div', 'meter', bar)),
+      next.length ? el('div', 'under', el('div', '', next.length + (next.length === 1 ? ' shot' : ' shots') + (now ? ' after this' : ' waiting') + (d.paused ? '. Paused' : !now && later ? '. Starts ' + when(later, true) : '')),
+        el('div', 'acts', pillButton('Clear list', false, () => { if (confirm('Take ' + (next.length === 1 ? 'the waiting shot' : 'all ' + next.length + ' waiting shots') + ' off the list?')) go({ action: 'clear' })(); }), pillButton(d.paused ? 'Resume' : 'Pause', d.paused, go({ action: d.paused ? 'resume' : 'pause' })))) : null,
+      problem].filter(Boolean)));
+  }];
+}
+function makeForm(bulk) {
+  let d = null, had = '', price = null;
+  const words = el('textarea', 'field'), problem = trouble(), go = pillButton('', true, () => send()), rest = el('div'), key = bulk ? 'bulk' : 'prompt', tally = el('div', 'sub');
+  words.id = 'f-prompt'; words.value = want[key]; words.maxLength = bulk ? 100000 : 4000; words.placeholder = bulk ? 'A fox runs through snow at dawn\nThe fox stops and looks up\nWide shot of the valley, first light' : 'A fox running through snow at dawn, low angle, soft light';
+  const kind = pair('What to make', [['image', 'Picture'], ['video', 'Video']], want.kind, v => { want.kind = v; fill(); });
+  go.classList.add('wide-go');
+  const prompts = () => bulk ? shots(words.value) : words.value.trim() ? [words.value.trim()] : [];
+  const label = () => {
+    const n = prompts().length * (bulk ? 1 : +want.count), thing = want.kind === 'video' ? 'video' : 'picture';
+    go.textContent = n > 1 ? 'Make ' + n + ' ' + thing + 's' : 'Make ' + thing; go.disabled = !n || !!d && !d.engines.some(e => e.id === want.engine && !e.off);
+    if (bulk) tally.textContent = n ? n + (n === 1 ? ' shot found.' : ' shots found.') : 'One shot on each line. For longer shots, leave an empty line between them.';
+  };
+  words.oninput = () => { want[key] = words.value; label(); };
+  const options = () => {
+    const can = d.engines.filter(e => e.kinds.includes(want.kind)), video = want.kind === 'video', who = d.characters.find(c => c.id === want.character);
+    if (!who) want.character = '';
+    if (!can.some(e => e.id === want.engine)) want.engine = can.find(e => !e.off)?.id || '';
+    const engine = can.find(e => e.id === want.engine), nodes = [];
+    if (d.characters.length) nodes.push(named('Character', chooser('f-who', [['', 'None'], ...d.characters.map(c => [c.id, c.name])], 'character', fill), !want.from && who?.picture ? el('div', 'sub', video ? 'The clip starts from ' + who.name + '\u2019s picture.' : 'Their picture guides the drawing.') : null));
+    const start = el('button', 'chip'); start.type = 'button';
+    if (want.from) {
+      if (want.from.id) { const i = el('img'); i.alt = ''; i.src = factoryFile(want.from, '&small=1'); start.append(i); }
+      start.append(el('span', '', want.from.name || 'From the gallery'), svg('<path d="M6 6l12 12M18 6L6 18"/>')); start.setAttribute('aria-label', 'Remove the start picture'); start.onclick = () => { want.from = null; fill(); };
+    } else { start.append(el('span', '', 'Add a picture'), svg('<path d="M12 5v14M5 12h14"/>')); start.onclick = async () => { const p = await pickPicture(problem); if (p) { want.from = p; fill(); } }; }
+    start.id = 'f-start'; nodes.push(named(video ? 'First frame (optional)' : 'Start from a picture (optional)', start));
+    const two = el('div', 'cols');
+    if (!video && (want.from || who?.picture)) two.append(Object.assign(named('How close to that picture', chooser('f-close', [['0.45', 'Close: same pose'], ['0.6', 'Balanced: new expression'], ['0.75', 'Loose: new pose']], 'closeness', label)), { className: 'wide' }));
+    two.append(named('Shape', chooser('f-shape', [['tall', 'Tall'], ['wide', 'Wide'], ['square', 'Square']], 'shape', label)));
+    two.append(video ? named('Length', chooser('f-long', ['2', '3', '5', '8', '10'].map(s => [s, s + ' seconds']), 'seconds', label))
+      : bulk ? named('Start', chooser('f-when', [['now', 'Now'], ['tonight', 'Tonight at 11 PM']], 'when', label)) : named('How many', chooser('f-count', ['1', '2', '3', '4'].map(n => [n, n]), 'count', label)));
+    if (video) two.append(Object.assign(bulk ? named('Start', chooser('f-when', [['now', 'Now'], ['tonight', 'Tonight at 11 PM']], 'when', label)) : named('How many', chooser('f-count', ['1', '2', '3', '4'].map(n => [n, n]), 'count', label)), { className: 'wide' }));
+    nodes.push(two);
+    nodes.push(can.length ? named('Model', chooser('f-model', can.map(e => [e.id, e.name + (e.off ? ' (off)' : '')]), 'engine', fill), el('div', 'sub', engine?.off || engine?.note || '')) : el('div', 'sub', 'This PC cannot make ' + (video ? 'videos' : 'pictures') + ' yet. Install ComfyUI with a model on it and it shows up here.'));
+    return nodes;
+  };
+  const fill = () => { problem.hidden = true; price = null; if (d) rest.replaceChildren(...options()); label(); };
+  const send = async () => {
+    go.disabled = true;
+    const body = { action: 'add', kind: want.kind, prompts: prompts(), character: want.character, shape: want.shape, seconds: +want.seconds, engine: want.engine, count: bulk ? 1 : +want.count, when: bulk ? want.when : 'now', closeness: +want.closeness, price, from: want.from?.id, files: want.from?.data ? [want.from] : [] };
+    const r = await act(body, problem); label();
+    if (r?.warning) {
+      problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, fill), pillButton('Pay ' + r.price, true, () => { price = r.price; send(); }))); problem.hidden = false;
+    } else if (r) { fill(); if (bulk) { want.bulk = words.value = ''; location.hash = '/factory'; } load(); }
+  };
+  const box = el('div', 'form' + (bulk ? ' bulk' : ''), kind, named(bulk ? 'Your list or script' : 'What it shows', words, bulk ? tally : null), rest, go, problem);
+  return [box, next => { const k = JSON.stringify([next.engines, next.characters]); d = next; if (k !== had && !rest.contains(document.activeElement)) { had = k; fill(); } }];
+}
+function characterForm(id) {
+  const name = el('input', 'field'), look = el('textarea', 'field'), pic = el('button', 'chip'), problem = trouble(); let picture = want.newFrom || null, filled = false, who = null; want.newFrom = null;
+  name.id = 'c-name'; name.maxLength = 60; name.autocomplete = 'off'; look.id = 'c-look'; look.maxLength = 1500; look.rows = 5; look.placeholder = 'Woman, 28, short curly black hair, green eyes, denim jacket'; pic.id = 'c-pic'; pic.type = 'button';
+  const show = () => {
+    const src = picture?.id ? factoryFile(picture, '&small=1') : !picture && who?.picture ? '/factory/file?who=' + who.picture + '&small=1' : null, i = src && el('img'); if (i) { i.alt = ''; i.src = src; }
+    pic.replaceChildren(...[i, el('span', '', picture?.name || (src ? 'Change picture' : 'Add a picture'))].filter(Boolean));
+  };
+  pic.onclick = async () => { const p = await pickPicture(problem); if (p) { picture = p; show(); } };
+  const save = pillButton('Save character', true, async () => {
+    save.disabled = true; const r = await act({ action: 'character', id, name: name.value, look: look.value, from: picture?.id, files: picture?.data ? [picture] : [] }, problem); save.disabled = false;
+    if (r) location.hash = '/factory/characters';
+  });
+  const remove = pillButton('Delete', false, async () => { if (confirm('Delete this character? Pictures already made stay.') && await act({ action: 'forget', id }, problem)) location.hash = '/factory/characters'; });
+  show();
+  return [[el('div', 'form narrow', named('Name', name), named('How they look', look, el('div', 'sub', 'These words go in front of every shot they are in.')), named('Picture', pic, el('div', 'sub', 'New shots start from it, which keeps the same face.')), problem, el('div', 'acts', id ? remove : null, save))],
+    d => { if (filled) return; filled = true; who = d.characters.find(c => c.id === id); if (who) { name.value = who.name; look.value = who.look; } show(); }];
+}
+function characterList() {
+  const box = el('div', 'narrow'); let shown = null;
+  return [[partsNav(), box], d => {
+    const key = JSON.stringify(d.characters); if (key === shown) return; shown = key;
+    box.replaceChildren(list(link('New character', '', '/factory/characters/new')), d.characters.length ? list(...d.characters.map(c => { const b = link(c.name, c.look.length > 90 ? c.look.slice(0, 90) + '…' : c.look, '/factory/characters/' + c.id); if (c.picture) { const i = el('img', 'pic'); i.alt = ''; i.src = '/factory/file?who=' + c.picture + '&small=1'; b.prepend(i); } else b.prepend(face(c.name)); return b; }))
+      : el('div', 'none', 'Save someone once and put them in any picture or clip.'));
+  }];
+}
+function gallery() {
+  const [box, draw] = wall(400, i => !keptOnly || i.keep), cut = el('div', 'form narrow'), ask = el('textarea', 'field'), problem = trouble(); let last = null;
+  ask.id = 'f-edit'; ask.maxLength = 2000; ask.placeholder = '20 second vertical ad. Hard cuts on the beat, big captions, end on the logo.'; if (want.ask) ask.value = want.ask; ask.oninput = () => want.ask = ask.value;
+  const kept = () => last.items.filter(i => i.keep && i.file).reverse(), go = pillButton('', true, async () => {
+    go.disabled = true; const r = await act({ action: 'edit', ids: kept().map(i => i.id), ask: ask.value }, problem); go.disabled = false;
+    if (r) { want.ask = ask.value = ''; if (SOLO) { problem.textContent = 'Started in a new chat in AgentDeck.'; problem.hidden = false; } else if (r.chat) location.hash = r.chat; }
+  });
+  cut.append(named('Turn these into a video', ask, el('div', 'sub', 'An agent edits them in a new chat, oldest shot first.')), problem, el('div', 'acts', go));
+  const update = d => { last = d; const n = kept().length; cut.hidden = !keptOnly || !n; go.textContent = 'Edit ' + n + (n === 1 ? ' shot' : ' shots'); draw(d); };
+  return [[partsNav(), el('div', 'narrow', pair('Show', [['all', 'All'], ['kept', 'Kept']], keptOnly ? 'kept' : 'all', v => { keptOnly = v === 'kept'; update(last); })), cut, box], update];
+}
+function oneShot(id) {
+  const media = el('div', 'shot'), side = el('div'), box = el('div', 'item-view', media, side); let file = null, shown = '';
+  return [[box], d => {
+    const i = d.items.find(x => x.id === id); if (!i) { location.hash = '/factory/gallery'; return; }
+    const key = JSON.stringify(i); if (key === shown) return; shown = key;
+    if (file !== i.state) {
+      file = i.state;
+      if (i.file) { const m = el(i.kind === 'video' ? 'video' : 'img'); if (i.kind === 'video') { m.controls = true; m.loop = true; m.playsInline = true; } else m.alt = i.prompt; m.src = factoryFile(i); media.replaceChildren(m); }
+      else media.replaceChildren(el('div', 'under', el('div', '', { stopped: 'This one was stopped.', failed: 'This could not be made.', working: 'Being made now.', waiting: 'Waiting its turn.' }[i.state]), i.note ? el('div', 'sub', i.note) : null));
+    }
+    const problem = trouble(), row = (name, detail, go) => link(name, detail, go), doIt = (body, after) => async () => { if (await act(body, problem)) after ? after() : load(); };
+    const remake = (price) => async () => { const r = await act({ action: 'again', id, price }, problem); if (r?.warning) { problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, () => problem.hidden = true), pillButton('Pay ' + r.price, true, remake(r.price)))); problem.hidden = false; } else if (r) location.hash = '/factory'; };
+    const who = d.characters.find(c => c.id === i.character), done = i.state !== 'waiting' && i.state !== 'working';
+    const save = i.file && !SOLO ? el('a', 'item', el('span', 'mid', 'Save to this phone'), svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>')) : null; if (save) { save.href = factoryFile(i, '&save=1'); save.download = ''; }
+    const copyIt = pillButton('Copy words', false, () => copy(i.prompt, copyIt));
+    side.replaceChildren(...[list(el('div', 'under', el('div', 'words', i.prompt), el('div', 'sub', [i.maker, who?.name, i.kind === 'video' ? i.seconds + ' seconds' : null, i.took ? 'took ' + long(i.took) : null, i.cost ? 'cost ' + i.cost : null, i.seed ? 'seed ' + i.seed : null].filter(Boolean).join(', ')),
+        el('div', 'acts', i.file ? pillButton(i.keep ? 'Kept' : 'Keep', !i.keep, doIt({ action: 'keep', id })) : null, copyIt)), problem),
+      done ? list(...[row('Make another', 'Same words, new try', remake()), row('Change the words', '', () => { Object.assign(want, { kind: i.kind, prompt: i.prompt, character: who ? i.character : '', shape: i.shape, seconds: String(i.seconds), engine: i.engine, closeness: String(i.closeness), count: '1', from: null }); location.hash = '/factory'; }),
+        i.file && i.kind === 'image' ? row('Turn into a video', 'This picture is the first frame', () => { Object.assign(want, { kind: 'video', prompt: '', from: { id: i.id }, character: '', shape: i.shape, engine: 'auto', count: '1' }); location.hash = '/factory'; }) : null,
+        i.file && i.kind === 'image' ? row('Save as a character', '', () => { want.newFrom = { id: i.id }; location.hash = '/factory/characters/new'; }) : null,
+        save, i.file && d.onPc ? row('Show in folder', '', doIt({ action: 'show', id })) : null].filter(Boolean)) : null,
+      list(row(done ? 'Delete' : 'Take off the list', '', () => { if (!done || confirm('Delete this ' + (i.kind === 'video' ? 'clip' : 'picture') + ' from your PC?')) doIt({ action: 'remove', id }, () => location.hash = '/factory/gallery')(); }))].filter(Boolean));
+  }];
+}
+function drawFactory(d) {
+  if (pageDrawn !== 'factory/' + sub || !factoryView) {
+    pageDrawn = 'factory/' + sub; let nodes, update; const [part, id] = sub.split('/');
+    if (part === 'item') [nodes, update] = oneShot(id);
+    else if (part === 'characters') [nodes, update] = id ? characterForm(id === 'new' ? undefined : id) : characterList();
+    else if (part === 'gallery') [nodes, update] = gallery();
+    else { const bulk = part === 'bulk', form = makeForm(bulk), line = lineUp(), made = wall(24); nodes = [partsNav(), el('div', 'make', form[0], el('div', '', line[0], made[0]))]; update = x => { form[1](x); line[1](x); made[1](x); }; }
+    $('page').replaceChildren(...nodes); factoryView = update;
+  }
+  factoryView(d);
+}
 const DRAW = { agents: drawAgents, routines: drawRoutines, usage: drawUsage, settings: drawSettings };
 function pageTitle(d) {
+  if (tab === 'factory') { const [part, id] = sub.split('/'); return part === 'item' ? 'Shot' : part === 'characters' && id ? d?.characters.find(c => c.id === id)?.name || 'New character' : 'Content Factory'; }
   if (!sub) return TABS[tab][0];
   if (tab === 'settings') return sub === 'connections' ? 'Connections' : d?.groups[+sub]?.title || 'Settings';
   if (sub === 'new') return 'New routine';
@@ -415,6 +633,7 @@ function pageTitle(d) {
 }
 function drawPage(d) {
   $('title').textContent = pageTitle(d);
+  if (tab === 'factory') return drawFactory(d);
   // A form or a field someone is in is left alone; so is one waiting for a yes.
   const editing = tab === 'routines' && /^new$|\/edit$/.test(sub), key = tab + '/' + sub + (editing ? '' : JSON.stringify(d));
   const held = pageDrawn.startsWith(tab + '/' + sub) && ($('page').contains(document.activeElement) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || $('page').querySelector('.under[role=status]:not([hidden]) .acts'));
@@ -636,14 +855,15 @@ async function load() {
   }
 }
 function route() {
+  if (SOLO && !location.hash.startsWith('#/factory')) return location.replace('#/factory');
   if (open) drafts[open] = $('text').value;
-  const at = decodeURIComponent(location.hash.slice(1)), page = /^\/(agents|routines|usage|settings)(?:\/(.*))?$/.exec(at);
+  const at = decodeURIComponent(location.hash.slice(1)), page = /^\/(agents|routines|factory|usage|settings)(?:\/(.*))?$/.exec(at);
   open = page || at.startsWith('/') ? null : at || null;
   drawn = homeDrawn = pageDrawn = ''; $('home').hidden = !!open; $('chat').hidden = !open;
   if (!open) {
     [tab, sub] = page ? [page[1], page[2] || ''] : ['chats', ''];
-    const chats = tab === 'chats';
-    $('find').hidden = $('needs').hidden = $('rows').hidden = $('new').hidden = !chats; $('page').hidden = chats; $('up').hidden = !sub; $('home').classList.toggle('deep', !!sub);
+    const chats = tab === 'chats', deep = tab === 'factory' ? sub.includes('/') : !!sub;
+    $('find').hidden = $('needs').hidden = $('rows').hidden = $('new').hidden = !chats; $('page').hidden = chats; $('up').hidden = !deep; $('home').classList.toggle('deep', deep);
     $('title').textContent = chats ? 'AgentDeck' : pageTitle(pages[tab]); $('page').replaceChildren(); $('list').scrollTop = 0;
     if (!chats && pages[tab]) drawPage(pages[tab]); // what was there last time, until the PC answers
     drawTabs();
@@ -716,7 +936,7 @@ $('pick').onchange = async () => {
   if (chat === open) { drawTray(); busy($('go').dataset.mode === 'stop'); }
 };
 $('new').onclick = () => location.hash = '+';
-$('up').onclick = () => location.hash = '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
+$('up').onclick = () => location.hash = sub.startsWith('item/') ? '/factory/gallery' : '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
 $('back').onclick = () => location.hash = '';
 $('find').oninput = drawHome;
 addEventListener('hashchange', route);

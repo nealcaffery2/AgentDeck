@@ -1,0 +1,360 @@
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Controls;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Wpf;
+
+namespace AgentDeck;
+
+// Content Factory: makes pictures and clips on this PC from a page the phone and the PC share (Phone\index.html, its #/factory tab).
+// ContentFactory.cs has the queue; ComfyUI (ImageGeneration, VideoGeneration), LightEngine and, only when picked and confirmed, Higgsfield make the shots.
+public partial class MainWindow
+{
+    private ContentFactory? factory;
+    /// <summary>Tests put their own maker here before the factory is first used.</summary>
+    internal FactoryMaker? FactoryMakerForTests;
+    /// <summary>Tests stand in for Higgsfield's price here, so no key and no network is needed.</summary>
+    internal Func<VideoPrompts, Task<decimal>>? FactoryPriceForTests;
+    internal ContentFactory Factory
+    {
+        get
+        {
+            if (factory is not null) return factory;
+            factory = new(store, Path.Combine(data, "factory"), FactoryMakerForTests ?? MakeShotAsync);
+            var clock = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(30) }; // for shots set for tonight
+            clock.Tick += (_, _) => _ = factory.RunAsync();
+            clock.Start();
+            Closed += (_, _) => { clock.Stop(); factory.Close(); };
+            return factory;
+        }
+    }
+
+    /// <summary>Picks up a list left unfinished when AgentDeck closed.</summary>
+    private void ResumeFactory() { if (store.Load("factory-items", new List<FactoryItem>()).Any(i => i.State is "waiting" or "working")) _ = Factory.RunAsync(); }
+
+    // ---------- making one shot ----------
+
+    /// <summary>What ComfyUI on this PC had last time it ran, so its models can be picked before it is started.</summary>
+    private sealed record FactoryModels(string[] Image, string[] Video);
+
+    private async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
+    {
+        var words = FactoryWords(item, who);
+        var picture = item.From ?? who?.Picture;
+        var video = item.Kind == "video";
+        var clip = new VideoPrompts(words, "", item.Seconds, item.Shape switch { "tall" => "9:16", "square" => "1:1", _ => "16:9" }, item.Seed);
+        var still = new ImagePrompts(words, "", item.Shape switch { "tall" => "portrait", "wide" => "landscape", _ => "square" }, item.Seed);
+        if (item.Paid)
+        {
+            if (settings.GoingDark) throw new InvalidOperationException("Going Dark is on, so nothing was sent to Kling.");
+            if (Vault.Key(Higgsfield.KeyIdName) is not { } id || Vault.Key(Higgsfield.SecretName) is not { } secret) throw new InvalidOperationException(FactoryKeysMissing);
+            return (await Higgsfield.GenerateAsync(id, secret, clip, Factory.Folder, say, ct), "Kling 4.5");
+        }
+        string? start = null;
+        async Task Start(int width, int height) { if (picture is not null) start = await Task.Run(() => ContentFactory.Fit(picture, width, height, Factory.Folder), ct); }
+        try
+        {
+            var comfy = item.Engine.StartsWith("comfy", StringComparison.Ordinal) || item.Engine == "auto" && (ComfyFolder is not null || await ComfyUi.UpAsync(ComfyUi.Local));
+            if (comfy)
+            {
+                try { await ComfyUi.EnsureAsync(ComfyUi.Local, ComfyFolder, say, ct); }
+                catch (InvalidOperationException) when (item.Engine == "auto" && LightEngine.Ready(item.Kind)) { comfy = false; } // ComfyUI will not start here, and there is another way
+            }
+            if (!comfy)
+            {
+                if (!LightEngine.Ready(item.Kind)) throw new InvalidOperationException($"Nothing on this PC can make a {(video ? "video" : "picture")} yet. Install ComfyUI and a model, then make it again.");
+                var (w, h) = video ? LightEngine.VideoSize(clip.Aspect) : still.Size;
+                await Start(w, h);
+                return video ? await LightEngine.VideoAsync(clip, start, Factory.Folder, say, ct) : await LightEngine.ImageAsync(still, start, item.Closeness, Factory.Folder, say, ct);
+            }
+            var wanted = item.Engine.Split('|', 2) is [_, var named] ? named : null;
+            var have = await ComfyUi.ModelsAsync(ComfyUi.Local, ct);
+            var unets = await VideoGeneration.UnetsAsync(ComfyUi.Local, ct);
+            var ltx = VideoGeneration.Ltx(unets, await VideoGeneration.ChoicesAsync(ComfyUi.Local, "CLIPLoader", "clip_name", ct), await VideoGeneration.ChoicesAsync(ComfyUi.Local, "VAELoader", "vae_name", ct));
+            var wan = VideoGeneration.Pick(unets, words);
+            var sound = ltx is { Unet: not null, Encoder: not null, VideoVae: not null, AudioVae: not null };
+            store.Save("factory-comfy", new FactoryModels([.. have.Checkpoints.Concat(have.Diffusion.Where(d => ImageGeneration.ComfyFamily(d) is "flux2-klein" or "z-image" or "ideogram" or "flux-schnell")).Select(ImageGeneration.ComfyLabel).Distinct()],
+                [.. wan is null ? [] : new[] { "Wan 2.2" }, .. sound ? ["LTX 2.5, with sound"] : Array.Empty<string>()]));
+            if (!video)
+            {
+                await Start(still.Size.Width, still.Size.Height);
+                // Only SDXL models can start from a picture here, so a character's shot goes to one.
+                var file = ImageGeneration.ComfyPick(wanted ?? (start is null ? null : "sdxl"), ImageGeneration.ContentFamily(words), have);
+                say("Drawing with " + ImageGeneration.ComfyLabel(file));
+                return (await ImageGeneration.ComfyAsync(ComfyUi.Local, file, still, Factory.Folder, ct, start: start, closeness: item.Closeness), ImageGeneration.ComfyLabel(file));
+            }
+            if (sound && picture is null && (wanted?.StartsWith("LTX", StringComparison.Ordinal) == true || wanted is null && (wan is null || VideoGeneration.PrefersLtx("auto", words))))
+            {
+                say("Filming with LTX 2.5");
+                return (await VideoGeneration.ComfyAsync(ComfyUi.Local, VideoGeneration.LtxGraph(ltx.Unet!, ltx.Encoder!, ltx.VideoVae!, ltx.AudioVae!, clip), Factory.Folder, ct), "LTX 2.5");
+            }
+            if (wanted?.StartsWith("LTX", StringComparison.Ordinal) == true) throw new InvalidOperationException(sound ? "LTX 2.5 cannot start from a picture here. Pick Wan 2.2 for this one." : "LTX 2.5 is not complete in ComfyUI on this PC.");
+            if (wan is null) throw new InvalidOperationException("ComfyUI on this PC has no video model yet. Add Wan2.2-TI2V-5B as a GGUF file, then make it again.");
+            await Start(clip.Size.Width, clip.Size.Height);
+            say("Filming with Wan 2.2");
+            string? uploaded = null;
+            if (start is not null)
+            {
+                using var client = new System.Net.Http.HttpClient(new System.Net.Http.SocketsHttpHandler { UseProxy = false }) { BaseAddress = ComfyUi.Local, Timeout = TimeSpan.FromSeconds(30) };
+                uploaded = await ComfyUi.UploadAsync(client, start, ct);
+            }
+            return (await VideoGeneration.ComfyAsync(ComfyUi.Local, VideoGeneration.Graph(wan, clip, uploaded), Factory.Folder, ct), "Wan 2.2");
+        }
+        finally { if (start is not null) try { File.Delete(start); } catch (IOException) { } }
+    }
+
+    private const string FactoryKeysMissing = "Kling needs a Higgsfield API key. Add HF_API_KEY_ID and HF_API_KEY_SECRET on your PC, under Settings, Keys and logins.";
+    private static string FactoryWords(FactoryItem item, FactoryCharacter? who) => who is { Look.Length: > 0 } ? who.Look.TrimEnd(' ', '.', ',') + ", " + item.Prompt : item.Prompt;
+
+    // ---------- the page ----------
+
+    internal string FactoryPage(bool onPc = false)
+    {
+        var comfy = ComfyFolder is not null;
+        bool lightImage = LightEngine.Ready("image"), lightVideo = LightEngine.Ready("video");
+        var had = store.Load("factory-comfy", new FactoryModels([], []));
+        var engines = new List<object>();
+        void Engine(string id, string name, string[] kinds, string note = "", bool paid = false, string? off = null) { if (kinds.Length > 0) engines.Add(new { id, name, kinds, note, paid, off }); }
+        string[] both = ["image", "video"];
+        string[] light = [.. lightImage ? ["image"] : Array.Empty<string>(), .. lightVideo ? ["video"] : Array.Empty<string>()];
+        Engine("auto", "Automatic, free on this PC", comfy ? both : light, "Uses the best model this PC has.");
+        if (comfy)
+        {
+            foreach (var m in had.Image) Engine("comfy|" + m, m, ["image"], "Free, in ComfyUI on this PC.");
+            foreach (var m in had.Video) Engine("comfy|" + m, m, ["video"], "Free, in ComfyUI on this PC.");
+            if (had.Image.Length + had.Video.Length == 0) Engine("comfy", "ComfyUI", both, "Free. Its models show here after the first one is made.");
+        }
+        Engine("light", "Light engine", light, "Free, for small graphics cards. Clips are slow and rough, so use it for tests.");
+        Engine("kling", "Kling 4.5, paid", ["video"], "Paid by the second through Higgsfield. You see the price before anything is sent.", true,
+            settings.GoingDark ? "Going Dark is on, so paid cloud models are off." : Higgsfield.Ready ? null : FactoryKeysMissing);
+        return PhoneData(new
+        {
+            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, engines,
+            characters = Factory.Characters.Select(c => new { id = c.Id, name = c.Name, look = c.Look, picture = c.Picture is null ? null : Path.GetFileNameWithoutExtension(c.Picture) }),
+            items = Factory.Items.Reverse().Take(400).Select(i => new
+            {
+                id = i.Id, kind = i.Kind, prompt = i.Prompt, shape = i.Shape, seconds = i.Seconds, engine = i.Engine, state = i.State, note = i.Note, keep = i.Keep, took = i.Took, maker = i.Maker, cost = i.Cost, seed = i.Seed,
+                at = i.At, after = i.After > DateTimeOffset.Now ? i.After : null, started = i.Started, character = i.Character, closeness = i.Closeness, from = i.From is not null, file = i.File is not null,
+            }),
+        });
+    }
+
+    /// <summary>One change from the page. status is "" when it was made, or why it was not. warning asks for a yes first, with the price.</summary>
+    internal async Task<object> FactoryActionAsync(JsonElement body)
+    {
+        static object Said(string status) => new { status };
+        string? Text(string key) => body.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()!.Trim() : null;
+        double Number(string key, double usual) => body.TryGetProperty(key, out var v) && v.TryGetDouble(out var n) ? n : usual;
+        string? Upload() => PhoneUploads(body) is [{ IsImage: true } picture, ..] ? picture.Path : null;
+        try
+        {
+            var item = Factory.Find(Text("id"));
+            switch (Text("action"))
+            {
+                case "add":
+                {
+                    var prompts = body.TryGetProperty("prompts", out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().Select(p => p.GetString()?.Trim() ?? "").Where(p => p.Length > 0).ToArray() : [];
+                    var count = (int)Math.Clamp(Number("count", 1), 1, 4);
+                    if (prompts.Length == 0) return Said("Say what it should show first.");
+                    if (prompts.Length * count > ContentFactory.MaxShots) return Said($"That is more than {ContentFactory.MaxShots} at once. Send it in parts.");
+                    if (prompts.Any(p => p.Length > 4000)) return Said("Keep each one under 4,000 characters.");
+                    var kind = Text("kind") == "video" ? "video" : "image";
+                    var engine = Text("engine") ?? "auto";
+                    if (engine is not ("auto" or "light" or "comfy" or "kling") && !engine.StartsWith("comfy|", StringComparison.Ordinal) || engine == "kling" && kind != "video") return Said("Pick another model for this.");
+                    var who = Factory.Who(Text("character"));
+                    var from = Upload() ?? (Factory.Find(Text("from")) is { Kind: "image", File: { } made } ? made : null);
+                    DateTimeOffset? after = Text("when") == "tonight" ? Tonight(DateTimeOffset.Now) : null;
+                    var added = prompts.SelectMany(p => Enumerable.Range(0, count).Select(_ => new FactoryItem(Guid.NewGuid().ToString("N"), kind, p, Text("shape") is "wide" or "square" ? Text("shape")! : "tall",
+                        (int)Math.Clamp(Number("seconds", 5), 2, 10), engine, DateTimeOffset.Now, Character: who?.Id, From: from, Closeness: Math.Clamp(Number("closeness", 0.6), 0.2, 0.9), After: after))).ToArray();
+                    return await FactoryAddAsync(added, body);
+                }
+                case "again" when item is not null:
+                    return await FactoryAddAsync([item with { Id = Guid.NewGuid().ToString("N"), At = DateTimeOffset.Now, State = "waiting", Note = null, File = null, Keep = false, Seed = 0, After = null, Started = null, Took = 0, Maker = null, Cost = null }], body);
+                case "stop" when item is not null: Factory.Stop(item.Id); return Said("");
+                case "keep" when item is not null: Factory.Keep(item.Id); return Said("");
+                case "remove" when item is not null: Factory.Remove(item.Id); return Said("");
+                case "pause": Factory.Pause(true); return Said("");
+                case "resume": Factory.Pause(false); return Said("");
+                case "clear": foreach (var i in Factory.Items.Where(i => i.State == "waiting").ToArray()) Factory.Stop(i.Id); return Said("");
+                case "character":
+                {
+                    var saved = Factory.Who(Text("id"));
+                    var picture = Upload() ?? (Factory.Find(Text("from")) is { Kind: "image", File: { } made } ? made : null);
+                    if (Text("name") is not { Length: > 0 and <= 60 } name) return Said("Give this character a name, up to 60 characters.");
+                    var look = Text("look") ?? "";
+                    if (look.Length > 1500) return Said("Keep the description under 1,500 characters.");
+                    if (look.Length == 0 && picture is null && saved?.Picture is null) return Said("Add a description or a picture.");
+                    Factory.SaveCharacter(new(saved?.Id ?? Guid.NewGuid().ToString("N"), name, look, saved?.Picture), picture);
+                    return Said("");
+                }
+                case "forget": Factory.RemoveCharacter(Text("id") ?? ""); return Said("");
+                case "edit":
+                {
+                    var files = body.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(i => Factory.Find(i.GetString())?.File).OfType<string>().ToArray() : [];
+                    if (files.Length == 0) return Said("Keep at least one finished shot first.");
+                    if (Text("ask") is not { Length: > 0 } ask) return Said("Say what the finished video should be.");
+                    var (id, status) = await PhoneSendAsync("+", $"Use the content-factory skill. {ask}\n\nUse these shots, in this order:\n" + string.Join("\n", files));
+                    return new { status, chat = id };
+                }
+                default: return Said("That one is no longer in the gallery.");
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or System.Net.Http.HttpRequestException or TaskCanceledException) { return Said(ShortError(ex)); }
+    }
+
+    /// <summary>Puts shots in the line. Paid ones go only after a yes to the price Higgsfield gives right now.</summary>
+    private async Task<object> FactoryAddAsync(FactoryItem[] added, JsonElement body)
+    {
+        foreach (var item in added)
+        {
+            var words = FactoryWords(item, Factory.Who(item.Character));
+            if (ModelCatalog.Explicit().IsMatch(words) && (item.Paid || ModelCatalog.Minor().IsMatch(words)))
+                return new { status = item.Paid ? "Kling does not take explicit prompts. Nothing was sent." : "AgentDeck does not make sexual content involving minors." };
+        }
+        if (added.Any(i => i.Paid))
+        {
+            if (settings.GoingDark) return new { status = "Going Dark is on, so nothing was sent to Kling." };
+            string? id = Vault.Key(Higgsfield.KeyIdName), secret = Vault.Key(Higgsfield.SecretName);
+            if (FactoryPriceForTests is null && (id is null || secret is null)) return new { status = FactoryKeysMissing };
+            if (added.Any(i => i.From is not null || Factory.Who(i.Character)?.Picture is not null)) return new { status = "Kling works from words only here. Take the start picture off, or pick a free model." };
+            var clip = new VideoPrompts(added[0].Prompt, Seconds: added[0].Seconds, Aspect: added[0].Shape switch { "tall" => "9:16", "square" => "1:1", _ => "16:9" });
+            var each = FactoryPriceForTests is { } price0 ? await price0(clip) : await Higgsfield.EstimateAsync(id!, secret!, clip, default);
+            var price = "$" + (each * added.Length).ToString("0.00", CultureInfo.InvariantCulture);
+            if (!body.TryGetProperty("price", out var agreed) || agreed.GetString() != price)
+                return new { status = "", price, warning = $"This sends {(added.Length == 1 ? "1 clip" : added.Length + " clips")} to Kling 4.5 through Higgsfield and costs about {price}." };
+            added = [.. added.Select(i => i with { Cost = "$" + each.ToString("0.00", CultureInfo.InvariantCulture) })];
+        }
+        Factory.Add(added);
+        return new { status = "", added = added.Length };
+    }
+
+    /// <summary>11 PM today, or now when it is already night.</summary>
+    internal static DateTimeOffset? Tonight(DateTimeOffset now) => now.Hour is >= 23 or < 5 ? null : new DateTimeOffset(now.Date.AddHours(23));
+
+    // ---------- pictures and clips ----------
+
+    /// <summary>A shot by its id, or a character's picture by its file name.</summary>
+    private (string Path, string Type) FactoryFile(string? id, string? who)
+    {
+        var path = id is not null ? Factory.Find(id)?.File : Factory.Characters.FirstOrDefault(c => c.Picture is not null && Path.GetFileNameWithoutExtension(c.Picture) == who)?.Picture;
+        if (path is null || !File.Exists(path)) throw new InvalidOperationException("Not available.");
+        if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) return (path, "video/mp4");
+        return (path, PhoneImage(path) ?? throw new InvalidOperationException("Not available."));
+    }
+
+    /// <summary>The bytes a player asked for ("bytes=0-1"). iPhones will not play a video from a server that cannot answer that. Null when it asked for all of it.</summary>
+    internal static (long From, long To)? Range(string? header, long length)
+    {
+        if (Regex.Match(header ?? "", @"^bytes=(\d*)-(\d*)$") is not { Success: true } m || m.Groups[1].Length + m.Groups[2].Length is 0 or > 30) return null;
+        var first = m.Groups[1].Length > 0 ? long.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : Math.Max(0, length - long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture));
+        var last = m.Groups[1].Length > 0 && m.Groups[2].Length > 0 ? Math.Min(length - 1, long.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)) : length - 1;
+        return first <= last ? (first, last) : null;
+    }
+
+    private (byte[] Body, string Type, int Status, Dictionary<string, string> Headers) FactoryFileReply(System.Collections.Specialized.NameValueCollection query, string? range)
+    {
+        var (path, type) = Dispatcher.Invoke(() => FactoryFile(query["id"], query["who"]));
+        if (query["small"] == "1" && type.StartsWith("image/", StringComparison.Ordinal)) (path, type) = (ContentFactory.Small(path), "image/jpeg"); // the grid's light copy
+        var headers = new Dictionary<string, string> { ["Accept-Ranges"] = "bytes", ["Cache-Control"] = "private, max-age=604800" };
+        if (query["save"] == "1") headers["Content-Disposition"] = $"attachment; filename=\"content-factory-{Path.GetFileName(path)[..8]}{Path.GetExtension(path)}\"";
+        using var file = File.OpenRead(path);
+        var part = Range(range, file.Length);
+        if (part is { } p) headers["Content-Range"] = $"bytes {p.From}-{p.To}/{file.Length}";
+        var (from, to) = part ?? (0, file.Length - 1);
+        var bytes = new byte[to - from + 1];
+        file.Position = from;
+        file.ReadExactly(bytes);
+        return (bytes, type, part is null ? 200 : 206, headers);
+    }
+
+    private (byte[] Body, string Type) FactoryFileForPhone(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        var (bytes, type, status, headers) = FactoryFileReply(request.QueryString, request.Headers["Range"]);
+        response.StatusCode = status;
+        foreach (var (name, value) in headers) response.Headers[name] = value;
+        return (bytes, type);
+    }
+
+    // ---------- on the PC ----------
+
+    private const string FactoryHost = "https://agentdeck.factory/";
+    private Window? factoryWindow;
+
+    private void ShowFactory(object sender, RoutedEventArgs e) => _ = OpenFactoryAsync();
+
+    /// <summary>The same page in its own window. Its requests are answered here, inside AgentDeck: no port is opened and phone access can be off.</summary>
+    internal async Task<WebView2?> OpenFactoryAsync()
+    {
+        if (factoryWindow is not null) { factoryWindow.Activate(); return factoryWindow.Content as WebView2; }
+        var canvas = (System.Windows.Media.SolidColorBrush)Appearance.Brush("Canvas");
+        var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(255, canvas.Color.R, canvas.Color.G, canvas.Color.B) };
+        var window = factoryWindow = new Window { Owner = LiveOwner(this), Title = "Content Factory", Width = 1180, Height = 820, MinWidth = 420, MinHeight = 520, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = canvas, Icon = Icon, Content = web };
+        window.Closed += (_, _) => { factoryWindow = null; web.Dispose(); };
+        window.Show();
+        try
+        {
+            var environment = await (previewEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "preview")));
+            await web.EnsureCoreWebView2Async(environment);
+            var core = web.CoreWebView2;
+            core.Settings.AreHostObjectsAllowed = false; core.Settings.IsWebMessageEnabled = false; core.Settings.AreDevToolsEnabled = false; core.Settings.IsStatusBarEnabled = false;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith(FactoryHost, StringComparison.OrdinalIgnoreCase)) e.Cancel = true; };
+            core.AddWebResourceRequestedFilter(FactoryHost + "*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += async (_, e) =>
+            {
+                using var wait = e.GetDeferral();
+                var headers = new Dictionary<string, string> { ["Content-Security-Policy"] = PhonePolicy, ["X-Content-Type-Options"] = "nosniff", ["Cache-Control"] = "no-store" };
+                byte[] body = []; var (type, status) = ("text/plain", 200);
+                try
+                {
+                    var range = e.Request.Headers.Contains("Range") ? e.Request.Headers.GetHeader("Range") : null;
+                    (body, type, status, var more) = await FactoryAnswerAsync(e.Request.Method, new Uri(e.Request.Uri), e.Request.Content, range);
+                    foreach (var (name, value) in more) headers[name] = value;
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or JsonException or IOException or UnauthorizedAccessException or NotSupportedException) { status = 400; }
+                headers["Content-Type"] = type;
+                if (factoryWindow == window) e.Response = environment.CreateWebResourceResponse(new MemoryStream(body), status, status < 400 ? "OK" : "Refused", string.Join("\r\n", headers.Select(h => h.Key + ": " + h.Value)));
+            };
+            core.Navigate(FactoryHost);
+            return web;
+        }
+        catch (Exception ex) when (ex is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException)
+        {
+            if (factoryWindow == window) window.Content = new TextBlock { Text = "Content Factory needs the WebView2 runtime: " + ex.Message, Foreground = Appearance.Brush("Text"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(24) };
+            return null;
+        }
+    }
+
+    private async Task<(byte[] Body, string Type, int Status, Dictionary<string, string> Headers)> FactoryAnswerAsync(string method, Uri uri, Stream? content, string? range)
+    {
+        const string json = "application/json";
+        if (method == "GET")
+            switch (uri.AbsolutePath)
+            {
+                case "/": return (Encoding.UTF8.GetBytes(PhonePage(ShownTheme).Replace("<html lang=\"en\">", "<html lang=\"en\" class=\"solo\">")), "text/html; charset=utf-8", 200, []);
+                case "/factory": return (Encoding.UTF8.GetBytes(FactoryPage(onPc: true)), json, 200, []);
+                case "/factory/file": var query = System.Web.HttpUtility.ParseQueryString(uri.Query); return await Task.Run(() => FactoryFileReply(query, range));
+                case "/inter-400.ttf": return (PhoneFont("Regular"), "font/ttf", 200, []);
+                case "/inter-600.ttf": return (PhoneFont("SemiBold"), "font/ttf", 200, []);
+                case "/icon.png": return (PhoneIcon.Value, "image/png", 200, []);
+            }
+        if (method != "POST" || uri.AbsolutePath != "/factory" || content is null) throw new InvalidOperationException("Unknown page.");
+        using var copy = new MemoryStream();
+        await content.CopyToAsync(copy);
+        if (copy.Length > PhoneUploadMax) throw new InvalidOperationException("Too large.");
+        using var body = JsonDocument.Parse(copy.ToArray());
+        if (body.RootElement.TryGetProperty("action", out var action) && action.GetString() == "show") // only the PC has a folder to show
+        {
+            if (Factory.Find(body.RootElement.Str("id"))?.File is not { } file || !File.Exists(file)) return (Encoding.UTF8.GetBytes("""{"status":"That file is gone."}"""), json, 200, []);
+            var explorer = new System.Diagnostics.ProcessStartInfo("explorer.exe") { UseShellExecute = false, Arguments = $"/select,\"{file}\"" };
+            System.Diagnostics.Process.Start(explorer)?.Dispose();
+            return (Encoding.UTF8.GetBytes("""{"status":""}"""), json, 200, []);
+        }
+        return (JsonSerializer.SerializeToUtf8Bytes(await FactoryActionAsync(body.RootElement)), json, 200, []);
+    }
+}

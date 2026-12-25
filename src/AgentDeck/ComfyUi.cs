@@ -194,6 +194,16 @@ internal static partial class ComfyUi
         server?.Dispose(); server = null;
     }
 
+    /// <summary>Puts a picture in ComfyUI's input folder and returns the name its LoadImage node takes.</summary>
+    internal static async Task<string> UploadAsync(HttpClient client, string picture, CancellationToken ct)
+    {
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(await File.ReadAllBytesAsync(picture, ct)), "image", Path.GetFileName(picture) } };
+        using var reply = await client.PostAsync("upload/image", form, ct);
+        if (!reply.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI did not take the start picture ({(int)reply.StatusCode}).");
+        using var json = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+        return json.RootElement.Str("name") ?? throw new InvalidOperationException("ComfyUI did not take the start picture.");
+    }
+
     internal static async Task<ComfyModels> ModelsAsync(Uri url, CancellationToken ct)
     {
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = url, Timeout = TimeSpan.FromSeconds(30) };

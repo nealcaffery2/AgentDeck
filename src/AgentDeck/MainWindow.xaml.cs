@@ -84,6 +84,7 @@ public partial class MainWindow : Window
         UpdateHealth();
         StartModelUpdates();
         StartSync();
+        ResumeFactory();
         // First run: the setup window. Older installs that finished the tour but never setup see it once too.
         Dispatcher.BeginInvoke(() =>
         {
