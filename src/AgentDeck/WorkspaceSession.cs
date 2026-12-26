@@ -15,6 +15,12 @@ internal sealed class WorkspaceSession : IDisposable
     public string? AgentId { get; init; }
     /// <summary>This one run stays on this PC even if its chat is not local-only. Tool calls that come in on the pipe read it here.</summary>
     public bool LocalOnly { get; init; }
+    /// <summary>Nobody watches this run (a routine or a webhook). Every change asks, whatever Bypass permissions says, no answer in time means No, and it never gets
+    /// the tools that share the person's own tab, mouse, keyboard or shell.</summary>
+    public bool Unattended { get; init; }
+    /// <summary>This background run keeps the only Watts worker or local Hermes model while a card waits, so its cards wait only briefly.</summary>
+    public bool HoldsOnlyModel { get; init; }
+    internal static bool NeedsPerson(string tool) => tool is "terminal_read" or "release_download" || tool.StartsWith("browser_", StringComparison.Ordinal) || tool.StartsWith("computer_", StringComparison.Ordinal);
     public string[]? ConnectionIds { get; init; }
     public GitHubLink? Repository { get; init; }
     public HermesOptions? Hermes { get; init; }
@@ -24,8 +30,6 @@ internal sealed class WorkspaceSession : IDisposable
     public string? HermesHome { get; init; }
     public UltronOptions? Ultron { get; init; }
     public string? UltronHome { get; init; }
-    /// <summary>The name Ultron's engine answers under: Jarvis when it works for him.</summary>
-    public string UltronSpeaker { get; init; } = "Ultron";
     /// <summary>For Ultron on the user's subscriptions: which provider and model to think with for this task, in order.</summary>
     public UltronPick[]? UltronPicks { get; init; }
     /// <summary>The tools this task may use when they differ from what its words asked for (Ultron's everyday kit); null means Needs decides.</summary>
@@ -34,8 +38,8 @@ internal sealed class WorkspaceSession : IDisposable
     public bool Offers => (ToolNeeds ?? Needs).Tools;
     /// <summary>The person's own message said to save this task's downloads without review. Set only from what they typed or said, never from a model.</summary>
     public bool DownloadsUnreviewed { get; init; }
-    /// <summary>Asks the user (title, detail, whether this action needs asking) the way every AgentDeck action does.</summary>
-    public Func<string, string, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
+    /// <summary>Asks the user (title, detail, whether this action needs asking, whether the phone may answer) the way every AgentDeck action does.</summary>
+    public Func<string, string, bool, bool, Task<(bool Ok, string Why)>>? Approve { get; init; }
     /// <summary>Hands a text task to a stronger agent; null when none may be used for this task.</summary>
     public Func<string, CancellationToken, Task<string>>? Delegate { get; init; }
     public Dictionary<string, CommunicationAccount> Communications { get; init; } = [];
@@ -43,6 +47,16 @@ internal sealed class WorkspaceSession : IDisposable
     public string[]? RestrictTools { get; init; }
     internal ReaVideo? ReferenceVideo { get; init; }
     public bool ScreenControl { get; init; }
+    /// <summary>"Disengage safety protocols" in the person's own message: this command's approvals pass as with Bypass permissions, except
+    /// changes that would outlast it (settings, skills, connectors). Taken from the command when the session is made, so the team tasks
+    /// and research sessions that command starts carry it too; never set from a model, a routine or page text.</summary>
+    public bool SafetyOff { get; init; } = SafetyOffCommand.Value;
+    /// <summary>Set by the person's message for the one command it starts; an async local, so it ends with that command.</summary>
+    public static readonly AsyncLocal<bool> SafetyOffCommand = new();
+    /// <summary>Whether the person's own words turn safety off: never a routine's stored prompt or a question card's answer, which a model may have written, never in a shared chat, where a teammate's request reaches the composer, and never from the phone, only at this PC.</summary>
+    public static bool SafetyTrigger(string text, bool routine = false, bool cardAnswer = false, bool shared = false, bool phone = false) => !routine && !cardAnswer && !shared && !phone && System.Text.RegularExpressions.Regex.IsMatch(text, @"\bdisengage\s+(?:the\s+|all\s+)?safety\s+protocols?\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    /// <summary>Whether an approval passes because safety is off for this command. A change that would outlast the command still asks.</summary>
+    public static bool SafetyDisengaged(WorkspaceSession? session, bool persistent) => !persistent && session?.SafetyOff == true;
     public Attachment[] Attachments { get; init; } = [];
     internal string? InferenceDevice { get; set; }
     internal bool ImageAttached { get; set; }
@@ -85,7 +99,13 @@ internal sealed class WorkspaceSession : IDisposable
     public required TaskNeeds Needs { get; set; }
     public string Permission { get; init; } = "Ask";
     public required Func<string, JsonObject, CancellationToken, Task<string>> Invoke { get; init; }
-    public CancellationToken Stop { get; init; }
+    public CancellationToken Stop { get => stop; init { stop = value; over = CancellationTokenSource.CreateLinkedTokenSource(value); } }
+    private readonly CancellationToken stop;
+    private readonly CancellationTokenSource over = new();
+    /// <summary>Stopped, or ended for any other reason. Whatever waits for the person waits on this too, so nothing stays open, or still counts, for a run that is over.</summary>
+    internal CancellationToken Over => over.Token;
+    /// <summary>ct, and the end of the run that is asking.</summary>
+    internal static CancellationTokenSource UntilOver(CancellationToken ct) => CancellationTokenSource.CreateLinkedTokenSource(ct, Current.Value?.Over ?? default);
     private readonly HashSet<(string Server, string Session)> gmailReads = [];
     internal bool CanReadGmail(GmailRead read) => Active && !Stop.IsCancellationRequested && gmailReads.Contains((read.Server, read.Session));
     internal void AllowGmailReads(GmailRead read) => gmailReads.Add((read.Server, read.Session));
@@ -99,9 +119,40 @@ internal sealed class WorkspaceSession : IDisposable
     /// <summary>Tool activity Claude or Codex reported in its own event stream. Only a count: no names, arguments or results.</summary>
     public int NativeCalls { get; private set; }
     internal void NativeCall() => NativeCalls++;
+    /// <summary>Cards that were refused or are still unanswered. An agent this one starts shares the count.</summary>
+    internal System.Runtime.CompilerServices.StrongBox<int> NotAllowed { get; init; } = new();
     /// <summary>An action was asked for, no tool ran and the answer is not a question back. Only Claude and Codex report their own tools, so no other agent is judged.</summary>
     internal bool NoToolRan(TaskNeeds needs, Agent agent, string answer) => agent is Agent.Codex or Agent.Claude && needs is { Tools: true, ExecutionRequired: true } &&
         SuccessfulCalls == 0 && NativeCalls == 0 && !answer.Contains("```question", StringComparison.Ordinal) && !answer.TrimEnd().EndsWith('?');
+    /// <summary>An action was refused: by the person, or because the agent is read only.</summary>
+    public bool Declined { get; private set; }
+    public bool LastCommandFailed { get; private set; }
+    /// <summary>The work was already sent back once, by a nudge or a proof check.</summary>
+    public bool SentBack { get; set; }
+    /// <summary>Claude's or Codex's own tool calls, not counting AgentDeck's tools, and whether one did more than read.</summary>
+    public int OwnCalls { get; private set; }
+    public bool OwnChanged { get; private set; }
+    /// <summary>Something ran or was refused that is not known to be a read or a file write inside the project, so the work must never be sent back.</summary>
+    public bool Unrepeatable { get; private set; }
+    /// <summary>The copy of the project the agent writes in, when it is not <see cref="Root"/>.</summary>
+    internal string? WriteRoot { get; set; }
+    internal void Unsafe() => Unrepeatable = true;
+    internal void Refused() => Declined = Unrepeatable = true;
+    /// <summary>writes: the files an own tool writes, null when it is not a file write. Anything that is neither that nor a read is unknown.</summary>
+    internal void OwnCall(bool read, string?[]? writes = null)
+    {
+        OwnCalls++;
+        if (read) return;
+        OwnChanged = true;
+        if (writes is not { Length: > 0 } || (WriteRoot ?? Root) is not { } root || !writes.All(p => p is not null && NativeAgent.Inside(root, p))) Unsafe();
+    }
+    private readonly List<ToolUse> actions = [];
+    /// <summary>The calls of <see cref="Ran"/> that change something. Looking, opening a page, mail reads and key or login cards do not.</summary>
+    public ToolUse[] Actions { get { lock (actions) return actions.ToArray(); } }
+    private static bool IsAction(string name, JsonObject arguments) => DeckTools.CountsAsWork(name) && !DeckTools.IsReadOnly(name)
+        && name is not ("browser_open" or "browser_ask_login" or "browser_hand_off" or "browser_sign_in" or "key_request")
+        && !(name == "communications" && arguments["action"]?.ToString() is not ("send" or "call"))
+        && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list");
     private readonly List<string> steps = [];
     // What a step did, without addresses (a link can carry a sign-in token), arguments or page text.
     private static string Step(string name, string result) =>
@@ -158,6 +209,30 @@ internal sealed class WorkspaceSession : IDisposable
 
     /// <summary>Successful calls to tools that are not read-only. Reading a file or a page does not prove that something was changed.</summary>
     public int SuccessfulActions { get; private set; }
+    /// <summary>Mouse and keyboard input sent for this task, and how much of it was followed by a change AgentDeck could see. Input alone is not a result.</summary>
+    public int DesktopInputs { get; private set; }
+    public int DesktopChanges { get; private set; }
+    public bool LastInputUnchanged { get; private set; }
+    /// <summary>The run this session belongs to, for Watts and the run recorder.</summary>
+    internal string RunId { get; init; } = "";
+    /// <summary>Hears of every tool call as it starts. Names only.</summary>
+    internal static Action<WorkspaceSession, string>? Calling { get; set; }
+    /// <summary>Takes each finished call for the run's timeline. Names, outcome and time only.</summary>
+    internal Action<FlightEvent>? Trace { get; init; }
+    private readonly List<ToolUse> ran = [];
+    /// <summary>The tools that really ran for this task, in the order first used.</summary>
+    public ToolUse[] Ran { get { lock (ran) return ran.ToArray(); } }
+    private void Note(string tool, bool allowed, bool ok, long ms)
+    {
+        ToolAudit.Record(tool, allowed, ok, ms);
+        lock (ran) ToolUse.Add(ran, new(tool, ok ? 1 : 0, ok ? 0 : 1));
+        Trace?.Invoke(FlightEvent.ToolCall(tool, allowed, ok, ms));
+    }
+    /// <summary>The action tools that were refused or failed when not one of them worked, for a task that had to change something. Whatever the answer says, it did not happen.
+    /// Null when something worked, nothing was tried, or the agent also used tools of its own that AgentDeck does not see.</summary>
+    public string? NotDone(TaskNeeds needs) => SuccessfulActions == 0 && NativeCalls == 0 && ChangesState(needs)
+        && Ran.Where(u => u.Failed > 0 && u.Ok == 0 && DeckTools.CountsAsWork(u.Tool) && !DeckTools.IsReadOnly(u.Tool)).Select(u => u.Tool).ToArray() is { Length: > 0 } tried ? string.Join(", ", tried) : null;
+    private (string Surface, int Count) misses;
     /// <summary>True while this task's agent is in read-only approval mode. Checked on every call, so a mode change applies at once.</summary>
     public Func<bool>? IsReadOnly { get; init; }
     public string? CapturedImage { get; set; }
@@ -180,19 +255,25 @@ internal sealed class WorkspaceSession : IDisposable
     internal OwnBrowserClient? OwnBrowserLink { get; set; }
     /// <summary>These work in AgentDeck's own tab only, so a task in the person's browser is not offered them.</summary>
     private static readonly string[] BuiltInTabOnly = ["browser_run_js", "browser_download", "browser_hand_off"];
+    /// <summary>A fixed set of tools that replaces everything below: only the session of an added agent's copy of the project has one, and only there does file_write exist.</summary>
+    internal string[]? OwnTools { get; init; }
+    /// <summary>True once an added agent works on this task. AgentDeck cannot see what such a program is, so it gets the read-only tools and nothing else.</summary>
+    internal bool ReadOnlyRun { get; set; }
     public string[] Allowed
     {
         get
         {
+            if (OwnTools is not null) return OwnTools;
             // The terminal works in the real checkout. An edit gets it only in Ask, where each command needs approval; Plan, Build, Full and Swarm do not.
             var noShell = (ToolNeeds ?? Needs).Edits && Permission != "Ask";
-            var names = Names(ToolNeeds ?? Needs, Root).Where(n => (RestrictTools is null || RestrictTools.Contains(n)) && !(noShell && n is "terminal_run" or "terminal_read") && !(DrivesOwnBrowser && BuiltInTabOnly.Contains(n))).ToArray();
+            var names = Names(ToolNeeds ?? Needs, Root).Where(n => (RestrictTools is null || RestrictTools.Contains(n)) && !(noShell && n is "terminal_run" or "terminal_read") && !(DrivesOwnBrowser && BuiltInTabOnly.Contains(n)) && !(Unattended && NeedsPerson(n))).ToArray();
             if (ReferenceVideo != null && (RestrictTools is null || RestrictTools.Contains("video_analyze")))
                 names = [.. names, "video_analyze"];
             if (CompactMail && Needs.Connector && Needs.RequiredApps.Contains("Gmail", StringComparer.OrdinalIgnoreCase)
                 && (ConnectionIds is null || ConnectionIds.Contains("composio")) && (RestrictTools is null || RestrictTools.Contains("gmail_lookup")))
                 names = [.. names, "gmail_lookup"];
-            if (CodeMode && names.Length >= 2) names = [.. names, CodeRunner.Tool];
+            if (ReadOnlyRun) names = names.Where(DeckTools.AllowedWhenReadOnly).ToArray();
+            if (CodeMode && !ReadOnlyRun && names.Length >= 2) names = [.. names, CodeRunner.Tool];
             // Asking the person goes with any other tool. Added last, so it is not one of the two tools worth chaining.
             return names.Length > 0 && (RestrictTools is null || RestrictTools.Contains("ask_user")) ? [.. names, "ask_user"] : names;
         }
@@ -226,6 +307,7 @@ internal sealed class WorkspaceSession : IDisposable
         if (needs.Download && needs.Browser && needs.Target == ToolTarget.Embedded) names.Add("release_download");
         if (needs.SkillInstall) names.AddRange(["skill_find", "skill_install", "connector_install"]);
         if (needs.Desktop) names.AddRange(["computer_windows", "computer_screenshot", "computer_elements", "computer_action"]);
+        if (needs.Desktop && DesktopControl.Engine) names.AddRange(["computer_wait", "computer_workflow"]);
         if (needs.Settings) names.AddRange(["settings_list", "settings_update"]);
         if (needs.Team) names.AddRange(["agent_list", "agent_read", "agent_send", "agent_start"]);
         return names.ToArray();
@@ -235,7 +317,16 @@ internal sealed class WorkspaceSession : IDisposable
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)
     {
         if (!Active || Stop.IsCancellationRequested) throw new InvalidOperationException("This task's tool session has ended. Start a new task.");
-        if (!Allowed.Contains(name)) throw new UnauthorizedAccessException($"Tool {name} is outside this task's allowed capabilities.");
+        if (Unattended && NeedsPerson(name))
+        {
+            Note(name, false, false, 0);
+            return "Error: this run works in the background, so it cannot use the Browser tab, the mouse, the keyboard or the person's terminal window. Read pages with web_search or web_read, get a file with download_file, or say what is left for the person.";
+        }
+        if (!Allowed.Contains(name))
+        {
+            Refused();
+            throw new UnauthorizedAccessException($"Tool {name} is outside this task's allowed capabilities.");
+        }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(Stop, ct);
         if (name == CodeRunner.Tool)
         {
@@ -255,13 +346,15 @@ internal sealed class WorkspaceSession : IDisposable
         }
         if (DeckTools.CountsAsWork(name)) Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
-        if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
+        if ((ReadOnlyRun || IsReadOnly?.Invoke() == true) && !DeckTools.AllowedWhenReadOnly(name) && !(name == "computer_workflow" && arguments["do"]?.ToString() == "list"))
         {
-            ToolAudit.Record(name, false, false, 0);
+            Note(name, false, false, 0);
+            Refused();
             return $"Error: this agent is read only, so it cannot use {name}. Tell the user what you would do instead.";
         }
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var ok = false;
+        Calling?.Invoke(this, name);
         try
         {
             var drafts = Drafts;
@@ -269,21 +362,45 @@ internal sealed class WorkspaceSession : IDisposable
             if (name == "image_generate" && drafts?.BeforeRender(scene) is { } missing) return missing;
             var result = await Invoke(name, arguments, linked.Token);
             ok = !result.StartsWith("Error:", StringComparison.Ordinal);
+            Declined |= !ok && System.Text.RegularExpressions.Regex.IsMatch(result, @"\b(declined|read only)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (name == "terminal_run") LastCommandFailed = !ok;
+            if (ok) DesktopWorkflows.Record(this, name, arguments, result); // for computer_workflow save_last
             if (ok && drafts != null)
             {
                 drafts.Record(name, result, scene);
                 if (name == "image_generate") result += drafts.Summary();
             }
             if (ok) lock (steps) steps.Add(Step(name, result));
-            if (ok && DeckTools.CountsAsWork(name)) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name)) SuccessfulActions++; }
+            var unseen = false;
+            if (name == "computer_action" && result.Contains("\nChanged: ", StringComparison.Ordinal))
+            {
+                unseen = result.Contains("\nChanged: nothing seen", StringComparison.Ordinal);
+                DesktopInputs++;
+                if (!unseen) DesktopChanges++;
+                LastInputUnchanged = unseen;
+            }
+            else if (name == "computer_action") unseen = true; // no receipt: a pointer move
+            if (ok && DeckTools.CountsAsWork(name)) { SuccessfulCalls++; if (!DeckTools.IsReadOnly(name) && !unseen) SuccessfulActions++; }
+            if (name.StartsWith("browser_", StringComparison.Ordinal) || name.StartsWith("computer_", StringComparison.Ordinal))
+            {
+                var surface = name[..name.IndexOf('_')];
+                misses = ok && !result.Contains("in the picture: not found", StringComparison.Ordinal) ? default : (surface, misses.Surface == surface ? misses.Count + 1 : 1);
+                if (misses.Count == 3) result += Surfaces.Reconsider(name, Allowed);
+            }
             return result;
         }
-        finally { ToolAudit.Record(name, true, ok, clock.ElapsedMilliseconds); }
+        catch (UnauthorizedAccessException) { Refused(); throw; }
+        finally
+        {
+            Note(name, true, ok, clock.ElapsedMilliseconds);
+            Unrepeatable |= !ok || !DeckTools.IsReadOnly(name);
+            if (IsAction(name, arguments)) lock (actions) ToolUse.Add(actions, new(name, ok ? 1 : 0, ok ? 0 : 1));
+        }
     }
     /// <summary>Whether this kind of task is meant to change something, so only a successful non-read-only call can show it happened.</summary>
     public static bool ChangesState(TaskNeeds needs) => needs.Edits || needs.Terminal || needs.Desktop || needs.Routines || needs.ImageGeneration || needs.SkillInstall || needs.AgentManagement;
     /// <summary>An engine's own tool, outside <see cref="CallAsync"/>: counted before it acts, so a crash half way is never retried as if nothing ran.</summary>
-    public void Began() => Calls++;
+    public void Began() { Calls++; Unsafe(); }
     public void Succeeded() { SuccessfulCalls++; SuccessfulActions++; }
     /// <summary>Counts what an agent started by this task really did, so its actions and files are this task's too.</summary>
     internal void Absorb(WorkspaceSession helper)
@@ -292,12 +409,32 @@ internal sealed class WorkspaceSession : IDisposable
         string[] done;
         lock (helper.steps) done = helper.steps.ToArray();
         lock (steps) steps.AddRange(done);
+        (DesktopInputs, DesktopChanges, LastInputUnchanged) = (DesktopInputs + helper.DesktopInputs, DesktopChanges + helper.DesktopChanges, helper.DesktopInputs > 0 ? helper.LastInputUnchanged : LastInputUnchanged);
+        lock (ran) foreach (var use in helper.Ran) ToolUse.Add(ran, use);
         foreach (var file in helper.Downloads) RecordDownload(file);
         ImageAttached |= helper.ImageAttached; VideoAttached |= helper.VideoAttached;
+        OwnCalls += helper.OwnCalls; OwnChanged |= helper.OwnChanged; Unrepeatable |= helper.Unrepeatable;
+        lock (actions) foreach (var use in helper.Actions) ToolUse.Add(actions, use);
+        Declined |= helper.Declined; LastCommandFailed |= helper.LastCommandFailed; SentBack |= helper.SentBack;
     }
     /// <summary>Raised when the session ends, so the agents it started end with it.</summary>
     internal event Action? Ended;
-    public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; Ended?.Invoke(); }
+    public void Dispose() { Active = false; if (Current.Value == this) Current.Value = null; over.Cancel(); Ended?.Invoke(); }
+}
+
+/// <summary>One tool a task used: how often it worked and how often it did not.</summary>
+internal sealed record ToolUse(string Tool, int Ok, int Failed)
+{
+    internal static void Add(List<ToolUse> list, ToolUse use)
+    {
+        var at = list.FindIndex(u => u.Tool == use.Tool);
+        if (at < 0) list.Add(use);
+        else list[at] = list[at] with { Ok = list[at].Ok + use.Ok, Failed = list[at].Failed + use.Failed };
+    }
+
+    /// <summary>"browser_read x3, file_read (1 failed)", or "none".</summary>
+    internal static string Text(IReadOnlyCollection<ToolUse>? used) => used is not { Count: > 0 } ? "none"
+        : string.Join(", ", used.Take(12).Select(u => u.Tool + (u.Ok > 1 ? $" x{u.Ok}" : "") + (u.Failed > 0 ? $" ({u.Failed} failed)" : ""))) + (used.Count > 12 ? $" and {used.Count - 12} more" : "");
 }
 
 /// <summary>One tool invocation seen at the broker. Never holds arguments or results, which can contain secrets or file contents.</summary>
@@ -461,7 +598,7 @@ internal static class LocalWorkspace
                 {
                     if (step == 0 && tools.Length > 0 && session.Needs is { Tools: true, ExecutionRequired: true })
                     {
-                        corrected = true;
+                        corrected = session.SentBack = true;
                         messages.Add(new { role = "user", content = MissingCall });
                         continue;
                     }
@@ -479,7 +616,7 @@ internal static class LocalWorkspace
                 {
                     if (corrected || refused || session.Calls > 0 || !session.Needs.ExecutionRequired)
                         throw new UnexecutedToolTaskException(WorkspaceSession.DisplayReply(answer));
-                    corrected = true;
+                    corrected = session.SentBack = true;
                     messages.Add(new { role = "user", content = MissingCall });
                     continue;
                 }
@@ -487,7 +624,7 @@ internal static class LocalWorkspace
                 if (session.DocumentMissing && !refused && !corrected && session.IsReadOnly?.Invoke() != true && session.Allowed.Contains("document_create")
                     && !answer.EndsWith('?') && !answer.Contains("```question", StringComparison.Ordinal))
                 {
-                    corrected = true;
+                    corrected = session.SentBack = true;
                     messages.Add(new { role = "assistant", content = answer });
                     messages.Add(new { role = "user", content = "The requested document has not been saved. Use document_create with the requested format and full content now. Do not repeat earlier actions. If blocked, explain what is missing." });
                     continue;
@@ -495,7 +632,7 @@ internal static class LocalWorkspace
                 if (!session.DocumentMissing && session.Needs is { Tools: true, ExecutionRequired: true } && session.SuccessfulCalls == 0 && !unanswered && !answer.Contains("```question", StringComparison.Ordinal) && !(answer.EndsWith('?') && answer.Length < 1800))
                 {
                     if (corrected) throw new UnexecutedToolTaskException("The model returned an action claim without executing a workspace tool. No success has been recorded; switching to a compatible adapter is required.");
-                    corrected = true;
+                    corrected = session.SentBack = true;
                     messages.Add(new { role = "assistant", content = answer });
                     messages.Add(new { role = "user", content = MissingCall });
                     continue;
@@ -503,7 +640,7 @@ internal static class LocalWorkspace
                 // Another tool working does not make a download done. Say so once; the second answer stands, and the run is reported without a verified file.
                 if (session.DownloadMissing && !owed && !answer.EndsWith('?') && !answer.Contains("```question", StringComparison.Ordinal))
                 {
-                    owed = true;
+                    owed = session.SentBack = true;
                     messages.Add(new { role = "assistant", content = answer });
                     messages.Add(new { role = "user", content = "No file has been saved and verified in this task yet. Finish the download with browser_download, download_file or nexus_download. If it cannot be done, say plainly that nothing was downloaded and what blocked it." });
                     continue;

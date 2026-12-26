@@ -107,3 +107,42 @@ patterns). UFO (MIT, Python) was used only as a design reference for control-fir
   through UIA while another app is in front, with no mouse or keyboard input. It is not isolation: the window is still on the person's
   desktop, and the target app may react by coming to the front (the WPF fixture does when its checkbox is toggled), so the single desktop
   lease stays and agents should still not run desktop work while the person is typing.
+
+## 6. Finding unnamed things: LocateAnything-3B (optional, not shipped)
+
+`computer_elements` takes `find` (one thing, described by how it looks) when the finder is on this PC. `ScreenFinder` sends the window's
+picture to NVIDIA LocateAnything-3B and adds the point to the list as text, so a model that gets no pictures (Ultron, small local models)
+can press an icon that has no name.
+
+- Licence: the weights are for research and evaluation only (NVIDIA License). AgentDeck does not bundle, download or offer them. The
+  feature is on only when `llama-server.exe`, `model.gguf` and `mmproj.gguf` are in `%LOCALAPPDATA%\AgentDeck\runtimes\locate-anything`.
+  Remove the folder to turn it off.
+- Runtime: llama.cpp has no release with this model yet. It is the official b9691 Windows Vulkan build with `mtmd.dll` rebuilt from b9691
+  plus the C++ part of ggml-org/llama.cpp pull request 24749 (Zig 0.17.1, `x86_64-windows-gnu`). The server needs `--special`
+  (coordinates are control tokens) and `--fit off` (its one C++ call into that DLL cannot cross compilers). Drop the rebuild once the
+  pull request is in a release. Weights: `sabafallah/LocateAnything-3B-GGUF`, Q4_K_M and the bf16 projector.
+- Measured on an RX 9070 XT, 1280x800: 16 of 16 targets, about 0.3 s each once loaded, 3 GB. On the processor one look took 49 to
+  85 s, so it always uses the graphics card. Left loaded next to a 12 GB model it pushed about 3 GB of that model out of video memory,
+  so it is loaded for one look and stopped again (about 4 s).
+- It can be sure and wrong: of 5 things that were not on the page, 3 got a point ("the printer icon" gave the trash can). So a press at
+  a guess needs one yes from the person, for that press only. Saved approvals and automatic reviewers do not count. The card shows the app,
+  the target, the action, the coordinates and a cropped picture with a ring. Only the "always allowed" desktop setting skips it.
+- Where a point came from is kept for the whole task, through new screenshots, marks and element lists, and for nearby coordinates. A real
+  control at that place clears the question only when its name matches what was looked for and is not risky (delete, pay, send).
+- The Browser tab has it too, as a backup. `browser_elements` takes `find` (`find_controls` for local models). When the page's own list has a control
+  whose name fits, its ref is given and the picture is not looked at; the same `find` a second time does look. The visible part of the page is
+  captured, and the file is deleted right after the look. The place is kept with the tab (`PageGuess`, in page coordinates, so scrolling does not
+  lose it), and `browser_click` or `browser_download` there asks the person by the same rules as on the desktop, by x and y or by ref. The card
+  shows the site and a picture of the place. Only the approval switches that skip every card skip this one. If the page changed while the card
+  waited, nothing is pressed. Not covered: a click made by a page script (`browser_run_js`), and the person's own browser, which has no `find`.
+  `--browser-find` checks this with a stand-in, `--browser-find-live` with the finder on this PC (4 of 4 right on its test page, 3 to 4 s a look).
+- The server belongs to AgentDeck: one per look, checked to be the listener on its port, and stopped on cancel, the stop key and exit. A
+  missing or wrong `mtmd.dll` is reported and the ordinary element list still comes back.
+
+## 7. Screen or browser, and what counts as done
+
+- `Surfaces` settles "on my screen", "in this open application", "on this page" and an open app's name, using what is open now. A web address
+  keeps the task in the browser. It picks among tools and never adds permission. After three failed looks in a row the agent is told to check
+  the other surface if it has it, or to ask.
+- Mouse and keyboard input is not a result. Each one reports whether AgentDeck saw a change; input with no change does not count as work,
+  and a task that ends that way is marked "Needs review". Something that always moves, like a game, looks changed whatever you press.

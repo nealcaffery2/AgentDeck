@@ -36,9 +36,9 @@ public partial class MainWindow
 
     /// <summary>Models the user can name right now, from what is installed, signed in and switched on. Choice is the provider
     /// name a project run uses, so a policy maps onto a run without translation. Status comes from the same checks as /delegate.</summary>
-    internal ModelCandidate[] LeadershipCatalog() => WithoutProjectRules(() => PlainCatalog()); // a stopped or cloud model stays nameable, so it can be allowed again
+    internal ModelCandidate[] LeadershipCatalog(Project? owner = null) => WithoutProjectRules(() => PlainCatalog(owner ?? project)); // a stopped or cloud model stays nameable, so it can be allowed again
 
-    private ModelCandidate[] PlainCatalog()
+    private ModelCandidate[] PlainCatalog(Project? owner)
     {
         var s = Effective();
         var r = EffectiveRoster();
@@ -57,10 +57,18 @@ public partial class MainWindow
             var name = m.Source == "local" ? m.Name : $"{m.Name} on {m.Device}";
             list.Add(With(new(name, Agent.Ollama, m.Name, name, false, Parameters: m.Parameters), s.LocalPaused ? "Local models are paused in Settings." : null));
         }
-        if (UltronSettings.On) list.Add(With(new("Ultron", Agent.Ultron, null, "Ultron", false), RoutingBlocker("Ultron")));
+        if (UltronSettings.On) list.Add(With(new("Ultron", Agent.Ultron, null, Watts.Name, false), RoutingBlocker("Ultron")));
         if (ToolPath.Find("gemini") is not null) list.Add(With(new("Gemini CLI", Agent.Gemini, null, "Gemini CLI", true), RoutingBlocker("Gemini CLI")));
         if (ToolPath.Find("grok") is not null) list.Add(With(new("Grok Build", Agent.Grok, null, "Grok Build", true), RoutingBlocker("Grok Build")));
-        return list.DistinctBy(c => c.Choice).ToArray();
+        // The project's own agents can lead, advise or review as themselves, not only the bare model behind them.
+        foreach (var a in owner is null ? [] : ProjectRoster(owner).Select(id => agentProfiles.FirstOrDefault(p => p.Id == id)).OfType<AgentProfile>().Where(a => !a.Archived))
+        {
+            if (Thinker.Parse(a.Thinker) is { Auto: true }) { list.Add(new(a.Name, Agent.Ollama, null, a.Name, false)); continue; } // its model is picked when the run starts
+            var ready = TryAgentProvider(a, false, out var p, out var why);
+            var harness = p?.Agent ?? Thinker.Parse(a.Thinker)?.Agent ?? Agent.Ollama;
+            list.Add(With(new(a.Name, harness, null, a.Name, p?.Cloud ?? harness is Agent.Claude or Agent.Codex, Parameters: p?.Model?.Parameters ?? 0), ready ? null : why));
+        }
+        return list.DistinctBy(c => c.Choice, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     /// <summary>Handles a message about who leads, advises, reviews or works. Stop: nothing more to send. Otherwise Prompt is
@@ -92,7 +100,7 @@ public partial class MainWindow
             return (true, "", false);
         }
         var change = ChangeLeadership(chat, directive, catalog);
-        if (change is null) { Prompt.Clear(); return (true, "", false); }
+        if (change is null) { if (!FromPhone.Value) Prompt.Clear(); return (true, "", false); } // the phone gets its message back, with why
         if (task.Length > 0)
             return (false, task, change.Next.Mode != LeadershipMode.Automatic || directive.Decompose);
         Prompt.Clear();
@@ -116,6 +124,7 @@ public partial class MainWindow
         catalog ??= LeadershipCatalog();
         var before = LeadershipFor(owner.Id);
         var change = Leadership.Apply(before, directive, catalog, DateTimeOffset.Now);
+        if (FromPhone.Value && Looser(before, change.Next)) { ComposerStatus.Text = OnlyStricter; return null; }
         if (change.NeedsConfirmation && DeckBox.Show(this, change.Summary + "\n\nSave this for all your projects from now on?", "Standing preference",
                 MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK)
         {
@@ -165,6 +174,7 @@ public partial class MainWindow
         foreach (var id in runs)
         {
             var engine = liveObjectives[id];
+            if (FromPhone.Value && live.GetValueOrDefault(id) is { } run) run.Phone = true;
             var names = liveProviderNames.TryGetValue(id, out var known) ? known : [];
             void Send(string kind, string? value)
             {

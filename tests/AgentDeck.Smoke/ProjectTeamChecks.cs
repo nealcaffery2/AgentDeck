@@ -169,7 +169,7 @@ internal static class ProjectTeamChecks
                 w.SelectChoice(venice.Label);
                 Check(w.ActiveAgent?.Thinker == venice.Label && !w.EffectiveRoster().Models.Any(),
                     "Dark picker preserves Venice without granting off-PC access");
-                Check(w.Invoke("ConfirmDarkTurn", turn, chat, venice.Label, false) is false &&
+                Check(w.Invoke("ConfirmDarkTurn", turn, chat, venice.Label, false, null!) is false &&
                     !GoingDark.Turn.Cloud(chat.Id) && GoingDark.Turn.Device(chat.Id) is null &&
                     !w.EffectiveRoster().Models.Any() && !UsagePreference.ForAuto(w.Effective(),w.EffectiveRoster()).Models.Any(),
                     "Going Dark rejects a hosted model through the actual approval path");
@@ -197,11 +197,11 @@ internal static class ProjectTeamChecks
             w.Prompt.Text = "half a thought";
             tray.Add(new Attachment("notes.txt", typedFile, 5, 0, 0));
             w.Field("preparing", true);
-            var refused = await w.RemoteSendAsync("8 times 7");
+            var refused = await w.RemoteSendAsync(lone.Id, "8 times 7");
             w.Field("preparing", false);
             Check(!refused.Started && refused.Status.Contains("busy") && w.Prompt.Text == "half a thought" && tray.Count == 1,
                 "A phone message sent while AgentDeck is busy is refused with the reason, and the desktop draft stays");
-            var phoned = await w.RemoteSendAsync("8 times 7");
+            var phoned = await w.RemoteSendAsync(lone.Id, "8 times 7");
             var phoneChat = store.Load<List<Entry>>($"entries:{lone.Id}", []);
             Check(phoned.Started && w.Prompt.Text == "half a thought" && tray.Count == 1 && tray[0].Name == "notes.txt" &&
                 phoneChat.Any(e => e.Author == "You" && e.Text == "8 times 7" && e.Attachments.Length == 0) && phoneChat.Any(e => e.Author != "You" && e.Text == "56"),

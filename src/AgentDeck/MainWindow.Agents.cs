@@ -63,7 +63,8 @@ public partial class MainWindow
         ComposerStatus.Text = ActiveAgent is { } agent ? agent.Thinker == AgentKit.Auto ? $"Smart routing for {agent.Name}: models are chosen for each task." : agent.Id == "model" ? $"Manual routing: {agent.Name} answers on its own." : $"Manual routing: {agent.Name} answers with {Stack(agent)}." : "";
     }
 
-    private static string Stack(AgentProfile agent) => agent.Worker is null ? agent.Thinker.Replace("Ollama · ", "") : $"{agent.Thinker.Replace("Ollama · ", "")} → {agent.Worker}";
+    // An engine that runs on the agent's own model is named by that model.
+    private static string Stack(AgentProfile agent) => agent is { Thinker: "Ultron", Worker: { } own } && own != AgentKit.Auto ? own : agent.Worker is null ? Watts.Shown(agent.Thinker).Replace("Ollama · ", "") : $"{Watts.Shown(agent.Thinker).Replace("Ollama · ", "")} → {agent.Worker}";
 
     private static BitmapImage? LoadImage(string folder)
     {
@@ -256,7 +257,7 @@ public partial class MainWindow
         Section(more, "Models", Label("Thinking model"), thinker, Hint("Plans, decides and talks to you. Its mark shows on the avatar."),
             Label("Worker model"), worker, Hint(local.Length == 0
                 ? "Start Ollama and refresh health to pick a local worker."
-                : "Optional. A local model that writes the code or does the routine work the thinker hands it."));
+                : "Optional. A local model that writes the code or does the routine work the thinker hands it. With Watts as the thinking model, Watts runs on this model instead of the one in Settings."));
         var approvals = Pick(Approvals.Modes.Select(m => m.Label).ToArray(), Approvals.Modes.First(m => m.Key == Approvals.Of(draftAgent)).Label);
         System.Windows.Automation.AutomationProperties.SetName(approvals, "Agent approval mode");
         var approvalHint = Hint(Approvals.Modes.First(m => m.Key == Approvals.Of(draftAgent)).Hint);
@@ -271,7 +272,7 @@ public partial class MainWindow
         Section(more, "Approvals", approvals, approvalHint,
             Label("Always allow"), allowRules, Hint("One rule per line, up to 20. \"Always allow\" on an approval card adds one here. Auto review also reads these."),
             Label("Never allow"), blockRules, Hint("One rule per line. Auto review refuses anything that matches and asks you instead."),
-            useComputer, Hint("Its chats and project tasks that use tools also get the screen tools, to click what the browser tools cannot. Settings, Computer and browser, still decides what it asks first. Not in Git projects, and not for Hermes or Ultron, which have their own switches."));
+            useComputer, Hint("Its chats and project tasks that use tools also get the screen tools, to click what the browser tools cannot. Settings, Computer and browser, still decides what it asks first. Not in Git projects, and not for Hermes or Watts, which have their own switches."));
         var importedSkills = new List<string>();
         var importStatus = Hint("Drop .md files here, or choose files. SOUL.md and MEMORY.md fill their fields; other documents become agent notes or skills.");
         var import = new Button { Content = "Import Markdown or skills…", Style = (Style)FindResource("QuietButton") };
@@ -419,6 +420,11 @@ public partial class MainWindow
                 : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
+        if (AcpClient.IsPick(agent.Thinker))
+        {
+            delegated = false;
+            return PickAddedAgent(agent.Thinker);
+        }
         if (agent.Thinker == AgentKit.Auto)
         {
             delegated = false;
@@ -441,7 +447,7 @@ public partial class MainWindow
             return (Agent.Ollama, worktree ? worker ?? Local(served) : Local(served));
         }
         // Hermes and Ultron can be pointed at a cloud address in Settings; a local-only chat must not reach it on any path.
-        if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true) is { } remote) throw new InvalidOperationException(remote);
+        if (LocalOnly && (agent.Thinker is "Hermes" or "Ultron") && ThinkerBlocker(agent.Thinker, true, agent) is { } remote) throw new InvalidOperationException(remote);
         if (agent.Thinker is "Factory droid" or "Hermes" || agent.Thinker.StartsWith("Grok · "))
         {
             // The exact xAI model the person picked, or a plain reason; never another engine in its place.
@@ -463,6 +469,8 @@ public partial class MainWindow
         if (senior == Agent.Codex && settings.CodexPaused) throw new InvalidOperationException("Codex is paused in Settings.");
         if (senior == Agent.Claude && (settings.ClaudePaused || !settings.ClaudeCreditsOff))
             throw new InvalidOperationException($"{agent.Name} thinks with Claude, which is paused or over its usage limit. Check Settings, Providers.");
+        // The program itself does code work, with its own tools. A worker model chosen by name keeps the older split: this one plans, the worker edits.
+        if (worktree && agent.Worker is null or AgentKit.Auto) return (senior, null);
         worker ??= delegated || worktree ? roster.Models.FirstOrDefault(m => (m.Id == settings.LocalModel || m.Name == settings.LocalModel)) ?? roster.Models.FirstOrDefault(m => m.Completion) : null;
         if ((delegated || worktree) && worker is null)
             throw new InvalidOperationException($"Give {agent.Name} a worker model, or start Ollama.");
@@ -479,9 +487,10 @@ public partial class MainWindow
         var roster = EffectiveRoster();
         if (agent.Archived) { why = "is archived"; return false; }
         if (Thinker.Parse(agent.Thinker) is { Auto: true }) { why = "uses smart routing, not a fixed model"; return false; }
-        why = ThinkerBlocker(agent.Thinker, localOnly);
+        why = ThinkerBlocker(agent.Thinker, localOnly, agent);
         if (why is not null) return false;
         var t = Thinker.Parse(agent.Thinker)!;
+        if (t.Agent == Agent.Acp) { why = "an added agent works in a chat of its own, not in a team"; return false; }
         if (t.Agent == Agent.Codex && !roster.Codex) { why = "Codex is not signed in"; return false; }
         if (t.Agent == Agent.Claude && !roster.Claude) { why = "Claude Code is not signed in"; return false; }
         LocalModel? model = null;

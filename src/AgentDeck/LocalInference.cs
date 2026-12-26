@@ -12,7 +12,7 @@ namespace AgentDeck;
 
 internal static class LocalInference
 {
-    private static string DataDirectory => Path.Combine(
+    internal static string DataDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck");
 
     public static string ModelDirectory => Path.Combine(DataDirectory, "models");
@@ -127,7 +127,7 @@ internal static class LocalInference
     /// <summary>True when a server that exited before it answered should be started again on a new port.</summary>
     internal static bool ShouldRetryStart(int attempt, bool exitedEarly) => exitedEarly && attempt < MaxStartRetries;
 
-    private sealed class ServerExitedException(string message) : InvalidOperationException(message);
+    internal sealed class ServerExitedException(string message) : InvalidOperationException(message);
 
     /// <summary>A running llama-server and the client that talks to it. Http carries the loopback address and the random bearer key.</summary>
     internal sealed class ManagedServer(Process process, HttpClient http, ServerKey key) : IDisposable
@@ -338,7 +338,7 @@ internal static class LocalInference
         var until = DateTime.UtcNow + LeaseWait;
         while (RuntimeAttestation.InUse(pid))
         {
-            if (DateTime.UtcNow >= until) throw new InvalidOperationException("Ultron is using the local model right now. Try again when it finishes.");
+            if (DateTime.UtcNow >= until) throw new InvalidOperationException("Watts is using the local model right now. Try again when it finishes.");
             await Task.Delay(50, ct);
         }
     }
@@ -424,7 +424,7 @@ internal static class LocalInference
         return OllamaClient.ChatAsync;
     }
 
-    private static int ReservePort()
+    internal static int ReservePort()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -432,7 +432,7 @@ internal static class LocalInference
         finally { listener.Stop(); }
     }
 
-    private static async Task WaitUntilReadyAsync(Process server, HttpClient http, CancellationToken ct)
+    internal static async Task WaitUntilReadyAsync(Process server, HttpClient http, CancellationToken ct)
     {
         using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
         startup.CancelAfter(TimeSpan.FromSeconds(90));

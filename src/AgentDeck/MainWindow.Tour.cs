@@ -25,8 +25,8 @@ public partial class MainWindow
             "Sign in once and every agent can use them. Composio brings 1,000+ apps like Gmail, Slack and GitHub, Orgo gives agents cloud computers, and AgentPhone gives them a phone number.", AppsList),
         new("CONTROL AND PRIVACY", "Decide what agents may touch.",
             "Agents always ask before anything risky. Going Dark keeps work on this PC: local uncensored models, the browser through Tor, and your VPN enforced.", ControlList),
-        new("JARVIS", "A voice for the whole deck.",
-            "Say \u201CJarvis\u201D and ask for anything. He listens with Windows speech recognition and speaks with a voice that runs on this PC.", JarvisList),
+        new("WATTS", "A voice for the whole deck.",
+            "Say \u201CHey Watts\u201D and ask for anything. He listens with Windows speech recognition and speaks with a voice that runs on this PC.", JarvisList),
         new("YOU", "Make it yours.",
             "Your name, your theme and your second brain: an Obsidian vault agents read before they ask and write to when something is worth keeping.", YouList),
     ];
@@ -168,7 +168,7 @@ public partial class MainWindow
         foreach (var ultron in new[] { true, false })
         {
             var button = SetupButton("Set up");
-            var row = SetupRow(ultron ? "Ultron  \u00B7  primary agent" : "Hermes  \u00B7  optional", ultron ? UltronClient.Installed(UltronSettings) : HermesClient.Installed(HermesSettings), button, out var showReady);
+            var row = SetupRow(ultron ? "Watts  \u00B7  primary agent" : "Hermes  \u00B7  optional", ultron ? UltronClient.Installed(UltronSettings) : HermesClient.Installed(HermesSettings), button, out var showReady);
             var progress = SetupNote("");
             button.Click += async (_, _) =>
             {
@@ -177,7 +177,7 @@ public partial class MainWindow
                 try
                 {
                     var model = ultron ? (await SetUpUltronAsync(text => progress.Text = text, UltronSettings, deadline.Token)).Model : (await SetUpHermesAsync(text => progress.Text = text, null, deadline.Token)).Model;
-                    showReady(); progress.Text = (ultron ? "Ultron" : "Hermes") + " is on and uses " + model + ".";
+                    showReady(); progress.Text = (ultron ? "Watts" : "Hermes") + " is on and uses " + model + ".";
                 }
                 catch (Exception ex) { progress.Text = ShortError(ex); button.IsEnabled = ultron || !HermesClient.Installed(HermesSettings); if (!button.IsEnabled) button.Content = "Installed"; }
                 tourGate?.Invoke();
@@ -289,14 +289,14 @@ public partial class MainWindow
     private FrameworkElement JarvisList()
     {
         var list = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
-        var on = new CheckBox { Content = new TextBlock { Text = "Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D, then ask for anything", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap },
+        var on = new CheckBox { Content = new TextBlock { Text = "Turn on Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D, then ask for anything", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap },
             IsChecked = settings.Jarvis, Margin = new Thickness(0, 0, 0, 10) };
         on.Click += (_, _) => { SaveSetting(settings with { Jarvis = on.IsChecked == true }); ApplyJarvis(); };
         var voice = JarvisVoicePick();
         voice.SelectionChanged += (_, _) => SaveSetting(settings with { JarvisVoice = JarvisVoices[Math.Max(0, voice.SelectedIndex)] });
         var hear = HearVoiceButton(voice);
         hear.Foreground = Brushes.White;
-        var more = SetupNote("Bigger voices, cloning and the HUD globe are in Settings, Jarvis.");
+        var more = SetupNote("Bigger voices, cloning and the dashboard globe are in Settings, Watts.");
         more.Margin = new Thickness(0, 4, 0, 0);
         list.Children.Add(on);
         list.Children.Add(new TextBlock { Text = "Voice", FontSize = 13, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 2) });
