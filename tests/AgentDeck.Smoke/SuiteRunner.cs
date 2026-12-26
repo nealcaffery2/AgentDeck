@@ -50,6 +50,7 @@ internal static class SuiteRunner
         new("--seo", "unit", ["SeoHarvestChecks"]),
         new("--dark", "unit", ["GoingDarkChecks"]),
         new("--venice", "unit", ["VeniceChecks", "StatusChecks"]),
+        new("--openrouter", "unit", ["OpenRouterChecks"]),
     ];
 
     /// <summary>Classes that hold no checks of their own.</summary>

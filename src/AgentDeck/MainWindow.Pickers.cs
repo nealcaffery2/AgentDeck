@@ -62,7 +62,8 @@ public partial class MainWindow
                 list.Add(new(provider, "Factory droid", "Factory droid", ["Tools"], 80, ToolPath.Find("droid") is null ? "droid is not installed" : null));
                 break;
             default:
-                foreach (var m in roster.Models.Where(m => m.Completion && ModelCatalog.ProviderOf(m.Name) == provider).OrderByDescending(ModelCatalog.Score))
+                foreach (var m in roster.Models.Where(m => (m.Completion || m.Source == OpenRouter.Source) && ModelCatalog.ProviderOf(m.Name) == provider)
+                    .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0).ThenByDescending(ModelCatalog.Score))
                 {
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
                     list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,

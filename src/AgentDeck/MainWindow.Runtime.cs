@@ -231,6 +231,7 @@ public partial class MainWindow
         LocalModelsSection.Header = models.Length > 0 ? $"Local models ({models.Length})"
             : settings.LocalPaused ? "Local models paused" : "No local models available";
         LocalModelsList.ItemsSource = models.OrderByDescending(model => model.Loaded)
+            .ThenBy(model => model.Source == OpenRouter.Source ? OpenRouter.Rank(model.Server?.Model ?? "") : OpenRouter.Picks.Length)
             .ThenBy(model => model.Label, StringComparer.OrdinalIgnoreCase)
             .Select(model => new LocalModelRow(model.Loaded ? $"{model.Label} · Loaded" : model.Label,
                 LocalModelArtwork.IconFor(model.Name), ModelCatalog.GoodAt(model.Name, model))).ToArray();

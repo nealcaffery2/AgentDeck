@@ -4,10 +4,6 @@ using System.Text.Json;
 
 namespace AgentDeck;
 
-/// <summary>A model served by an OpenAI-compatible server on this PC (LM Studio, Lemonade, llama.cpp's llama-server).</summary>
-// Key is set only for a hosted API (Venice); local servers never carry one.
-internal sealed record OpenAiServer(string Profile, Uri Base, string Model, string? Key = null);
-
 /// <summary>Local OpenAI-compatible servers, off until the user lists one in Settings. Idea and default ports from OpenJarvis
 /// (engine/openai_compat_engines.py at 5d8352a, Apache-2.0); this is a fresh C# implementation. Only loopback addresses are accepted
 /// and redirects are refused, so a listed server can never turn into a cloud call.</summary>
@@ -261,9 +257,10 @@ internal static class LocalServers
         return [.. answered.OfType<string>()];
     }
 
-    public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct, object? schema)
+    public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct, object? schema, Attachment[]? audio = null)
     {
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
+        if (OpenRouter.Hosted(server)) return await OpenRouter.RunAsync(model, prompt, images, delta, ct, schema, audio);
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");
         if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         using var slot = HostedApi(server) ? null : await OllamaClient.AcquireInferenceSlotAsync(ct, "server"); // one GPU: never two local generations or resident models at once

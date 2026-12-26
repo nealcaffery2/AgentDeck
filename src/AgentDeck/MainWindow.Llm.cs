@@ -143,21 +143,34 @@ public partial class MainWindow
         var now = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 8),
             Text = $"Now: Codex {(CodexUsedPercent is double c ? $"{c:0}%" : "not read")} · Claude {(ClaudeUsedPercent is double l ? $"{l:0}%" : "not read")}" };
         var local = new StackPanel();
-        foreach (var model in roster.Models.Where(m => m.Completion))
-            local.Children.Add(new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Label, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Id, IsChecked = settings.OffModels?.Contains(model.Id) != true && settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) });
-        if (local.Children.Count == 0)
+        var modelSearch = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search models", Margin = new Thickness(0, 0, 0, 8) };
+        System.Windows.Automation.AutomationProperties.SetName(modelSearch, "Search models in use");
+        var boxes = new List<CheckBox>();
+        foreach (var model in roster.Models.Where(m => m.Completion || m.Source == OpenRouter.Source).OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0).ThenBy(m => m.Label, StringComparer.OrdinalIgnoreCase))
+        {
+            var box = new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Label, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Id, IsChecked = settings.OffModels?.Contains(model.Id) != true && settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) };
+            boxes.Add(box); local.Children.Add(box);
+        }
+        modelSearch.TextChanged += (_, _) =>
+        {
+            var words = modelSearch.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            foreach (var box in boxes) box.Visibility = words.All(w => ((TextBlock)((StackPanel)box.Content).Children[1]).Text.Contains(w, StringComparison.OrdinalIgnoreCase)) ? Visibility.Visible : Visibility.Collapsed;
+        };
+        if (boxes.Count == 0)
             local.Children.Add(new TextBlock { Text = "Start Ollama and refresh health to list local models.", Foreground = (Brush)FindResource("Muted"), FontSize = 12 });
         apply = s => s with
         {
             SwitchAtPercent = (int)slider.Value,
             OffModels = local.Children.OfType<CheckBox>().Where(c => c.IsChecked != true).Select(c => (string)c.Tag).ToArray(),
         };
-        return [label, slider, now, new TextBlock { Text = "Models in use (this PC, paired computers and cloud keys)", Margin = new Thickness(0, 6, 0, 4) }, local];
+        return [label, slider, now, new TextBlock { Text = "Models in use (this PC, paired computers and cloud keys)", Margin = new Thickness(0, 6, 0, 4) }, modelSearch, local];
     }
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion || m.Source == OpenRouter.Source)
+            .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0)
+            .Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {

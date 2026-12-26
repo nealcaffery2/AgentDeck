@@ -400,7 +400,7 @@ internal static class Coordinator
                         : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalInference.ToolChatAsync)
                         : !localModel.ViaOllama
-                        ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema)
+                        ? await LocalInference.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, schema, AudioAttachments())
                         : schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct)
                         : schema is null && WorkspaceSession.Current.Value is null && images.Length == 0 && LocalBrowser.Applies(localModel)
@@ -420,4 +420,7 @@ internal static class Coordinator
             throw;
         }
     }
+
+    static Attachment[] AudioAttachments() =>
+        WorkspaceSession.Current.Value?.Attachments.Where(a => MainWindow.AudioType(System.IO.Path.GetExtension(a.Name))).ToArray() ?? [];
 }
