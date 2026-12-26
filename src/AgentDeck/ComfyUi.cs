@@ -205,6 +205,14 @@ internal static partial class ComfyUi
         return json.RootElement.Str("name") ?? throw new InvalidOperationException("ComfyUI did not take the start picture.");
     }
 
+    /// <summary>The model files in ComfyUI's own folder, named the way ComfyUI names them. For the menu before ComfyUI has run.</summary>
+    internal static ComfyModels OnDisk(string folder)
+    {
+        string[] List(params string[] kinds) => [.. new[] { folder, Path.Combine(folder, "ComfyUI") }.SelectMany(f => kinds.Select(k => Path.Combine(f, "models", k))).Where(Directory.Exists)
+            .SelectMany(d => Directory.EnumerateFiles(d, "*.safetensors", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(d, f)))];
+        return new(List("diffusion_models", "unet"), List("checkpoints"));
+    }
+
     internal static async Task<ComfyModels> ModelsAsync(Uri url, CancellationToken ct)
     {
         using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = url, Timeout = TimeSpan.FromSeconds(30) };

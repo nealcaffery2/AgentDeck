@@ -79,13 +79,15 @@ public partial class MainWindow
             var ltx = VideoGeneration.Ltx(unets, await VideoGeneration.ChoicesAsync(ComfyUi.Local, "CLIPLoader", "clip_name", ct), await VideoGeneration.ChoicesAsync(ComfyUi.Local, "VAELoader", "vae_name", ct));
             var wan = VideoGeneration.Pick(unets, words);
             var sound = ltx is { Unet: not null, Encoder: not null, VideoVae: not null, AudioVae: not null };
-            store.Save("factory-comfy", new FactoryModels([.. have.Checkpoints.Concat(have.Diffusion.Where(d => ImageGeneration.ComfyFamily(d) is "flux2-klein" or "z-image" or "ideogram" or "flux-schnell")).Select(ImageGeneration.ComfyLabel).Distinct()],
-                [.. wan is null ? [] : new[] { "Wan 2.2" }, .. sound ? ["LTX 2.5, with sound"] : Array.Empty<string>()]));
+            store.Save("factory-comfy", new FactoryModels(ImageGeneration.ComfyNames(have), [.. wan is null ? [] : new[] { "Wan 2.2" }, .. sound ? ["LTX 2.5, with sound"] : Array.Empty<string>()]));
             if (!video)
             {
+                var style = ImageGeneration.ContentFamily(words);
+                var file = (picture is not null && wanted is null ? ImageGeneration.ComfyFromPicture(style, have) : null)
+                    ?? ImageGeneration.ComfyPick(wanted, style, have, (hardware ??= await Task.Run(DetectHardware, ct)).VramGb);
+                // A model that cannot start from a picture still draws a character from their words. A start picture the person chose is never dropped quietly.
+                if (item.From is null && ImageGeneration.ComfyFamily(file) is not ("sdxl" or "flux2-klein")) picture = null;
                 await Start(still.Size.Width, still.Size.Height);
-                // Only SDXL models can start from a picture here, so a character's shot goes to one.
-                var file = ImageGeneration.ComfyPick(wanted ?? (start is null ? null : "sdxl"), ImageGeneration.ContentFamily(words), have);
                 say("Drawing with " + ImageGeneration.ComfyLabel(file));
                 return (await ImageGeneration.ComfyAsync(ComfyUi.Local, file, still, Factory.Folder, ct, start: start, closeness: item.Closeness), ImageGeneration.ComfyLabel(file));
             }
@@ -146,12 +148,31 @@ public partial class MainWindow
         return new { status = why + " Try again, or write them yourself." };
     }
 
+    private DateTimeOffset comfyLooked;
+    private bool comfyUp;
+
+    /// <summary>Lists ComfyUI's picture models for the page without starting it: from ComfyUI when it is running, else from its own models folder.</summary>
+    internal async Task LookAtComfyAsync(Uri url, string? folder)
+    {
+        try
+        {
+            var had = store.Load("factory-comfy", new FactoryModels([], []));
+            ComfyModels? have = null;
+            comfyUp = await ComfyUi.UpAsync(url);
+            if (comfyUp) have = await ComfyUi.ModelsAsync(url, CancellationToken.None);
+            else if (had.Image.Length == 0 && folder is not null) have = await Task.Run(() => ComfyUi.OnDisk(folder));
+            if (have is not null && ImageGeneration.ComfyNames(have) is { Length: > 0 } names && !names.SequenceEqual(had.Image)) store.Save("factory-comfy", had with { Image = names });
+        }
+        catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or JsonException or IOException or UnauthorizedAccessException) { } // the page keeps the names it had
+    }
+
     // ---------- the page ----------
 
     internal string FactoryPage(bool onPc = false)
     {
-        var comfy = ComfyFolder is not null;
+        var comfy = ComfyFolder is not null || comfyUp;
         bool lightImage = LightEngine.Ready("image"), lightVideo = LightEngine.Ready("video");
+        if (DateTimeOffset.Now - comfyLooked > TimeSpan.FromSeconds(30)) { comfyLooked = DateTimeOffset.Now; _ = LookAtComfyAsync(ComfyUi.Local, ComfyFolder); }
         var had = store.Load("factory-comfy", new FactoryModels([], []));
         var engines = new List<object>();
         void Engine(string id, string name, string[] kinds, string note = "", bool paid = false, string? off = null, int least = 2, int most = 10) { if (kinds.Length > 0) engines.Add(new { id, name, kinds, note, paid, off, least, most }); }
@@ -162,7 +183,8 @@ public partial class MainWindow
         {
             foreach (var m in had.Image) Engine("comfy|" + m, m, ["image"], "Free, in ComfyUI on this PC.");
             foreach (var m in had.Video) Engine("comfy|" + m, m, ["video"], "Free, in ComfyUI on this PC.");
-            if (had.Image.Length + had.Video.Length == 0) Engine("comfy", "ComfyUI", both, "Free. Its models show here after the first one is made.");
+            string[] unknown = [.. had.Image.Length == 0 ? ["image"] : Array.Empty<string>(), .. had.Video.Length == 0 ? ["video"] : Array.Empty<string>()];
+            Engine("comfy", "ComfyUI", unknown, "Free. Its models show here once ComfyUI has run.");
         }
         Engine("light", "Light engine", light, "Free, for small graphics cards. Clips are slow and rough, so use it for tests.");
         foreach (var e in VastStudio.Engines)

@@ -165,6 +165,22 @@ internal static class ImageGeneration
         : System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(photos?|photograph(?:s|ic|y)?|photo[ -]?real(?:istic|ism)?|realistic|portrait|headshot|product shot|dslr|cinematic|hyperrealistic|live[ -]action)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "z-image"
         : null;
 
+    /// <summary>The diffusion models our picture graphs can run. ComfyUI also lists video GGUFs, upscalers and weights there is no graph for.</summary>
+    private static string[] Drawable(ComfyModels have) => have.Diffusion.Where(d => d.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
+        && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)
+        && (ComfyFamily(d) is "flux2-klein" or "z-image" or "ideogram" or "flux-schnell" || d.Contains("klein", StringComparison.OrdinalIgnoreCase))).ToArray();
+
+    /// <summary>Every model that can make a picture, by the name a menu shows. Picking a name gives ComfyPick the file.</summary>
+    internal static string[] ComfyNames(ComfyModels have) => Drawable(have)
+        .Concat(have.Checkpoints.Where(c => !c.Contains("flux", StringComparison.OrdinalIgnoreCase) && !c.Contains("wan", StringComparison.OrdinalIgnoreCase) && !c.Contains("ltx", StringComparison.OrdinalIgnoreCase)))
+        .Select(ComfyLabel).Distinct().ToArray();
+
+    /// <summary>The model for a shot that starts from a picture: FLUX.2 Klein keeps a face best, then an SDXL model. Null when none here can.</summary>
+    internal static string? ComfyFromPicture(string? content, ComfyModels have) =>
+        content != "sdxl" && Drawable(have).FirstOrDefault(d => ComfyFamily(d) == "flux2-klein") is { } klein ? klein
+        : ComfyNames(have with { Diffusion = [] }).Length > 0 ? ComfyPick("sdxl", content, have with { Diffusion = [] })
+        : Drawable(have).FirstOrDefault(d => ComfyFamily(d) == "flux2-klein");
+
     /// <summary>The model to render with: the wanted one when it is installed, else the content-type family (anime, text, photo), else the
     /// best one that is. Names are the files ComfyUI lists.</summary>
     internal static string ComfyPick(string? wanted, string? content, ComfyModels have, double localVramGb = 0)
@@ -175,12 +191,7 @@ internal static class ImageGeneration
             content is null or "z-image" && have.Checkpoints.FirstOrDefault(c =>
                 c.Equals("sd_xl_base_1.0.safetensors", StringComparison.OrdinalIgnoreCase)) is { } compact)
             return compact;
-        // ComfyUI can list video GGUFs, upscalers and unsupported diffusion weights alongside pictures.
-        // Only pass known UNET families to our image graphs, even for an exact filename.
-        var diffusion = have.Diffusion.Where(d => d.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)
-            && !d.Contains("9b", StringComparison.OrdinalIgnoreCase)
-            && (ComfyFamily(d) is "flux2-klein" or "z-image" or "ideogram" or "flux-schnell"
-                || d.Contains("klein", StringComparison.OrdinalIgnoreCase))).ToArray();
+        var diffusion = Drawable(have); // even an exact file name only runs when there is a graph for it
         if (have.Checkpoints.Concat(diffusion).FirstOrDefault(f => f.Equals(wanted, StringComparison.OrdinalIgnoreCase) || ComfyLabel(f) == wanted) is { } exact) return exact;
         // A named anime checkpoint ("render with pony") matches the file that carries that name.
         if (wanted is { Length: > 2 } w && AnimeRx.IsMatch(w) && have.Checkpoints.FirstOrDefault(c => c.Contains(w, StringComparison.OrdinalIgnoreCase)) is { } named) return named;
