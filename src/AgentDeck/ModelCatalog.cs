@@ -23,6 +23,7 @@ internal static partial class ModelCatalog
     internal static string ProviderOf(string modelName)
     {
         if (modelName.StartsWith("Venice · ", StringComparison.Ordinal)) return "Venice";
+        if (modelName.StartsWith("OpenRouter · ", StringComparison.Ordinal)) return "OpenRouter";
         var n = modelName.ToLowerInvariant();
         return n.Contains("nemotron") ? "NVIDIA" : n.Contains("qwen") || n.Contains("qwq") ? "Qwen" : n.Contains("deepseek") ? "DeepSeek" : n.Contains("grok") ? "Grok"
             : n.Contains("llama") || n.Contains("dolphin") ? "Llama" : n.Contains("gemma") ? "Gemma" : Regex.IsMatch(n, "mistral|mixtral|devstral|magistral") ? "Mistral"
@@ -79,7 +80,8 @@ internal static partial class ModelCatalog
     internal static string[] LocalTags(LocalModel m) => new[]
     {
         m.Vision ? "Vision" : null, m.Capabilities.Contains("tools") ? "Tools" : null, m.Capabilities.Contains("tools") ? "Browse" : null,
-        m.Capabilities.Contains("thinking") ? "Reasoning" : null, Uncensored(m.Name) ? "Uncensored" : null,
+        m.Capabilities.Contains("thinking") ? "Reasoning" : null, m.Capabilities.Contains("image") ? "Image" : null,
+        m.Capabilities.Contains("speech") ? "Speech" : null, m.Capabilities.Contains("audio") ? "Audio" : null, Uncensored(m.Name) ? "Uncensored" : null,
         m.ContextTokens >= 1000 ? $"{m.ContextTokens / 1000}K" : null, UsagePreference.Price(m),
     }.OfType<string>().ToArray();
 
@@ -101,6 +103,8 @@ internal static partial class ModelCatalog
         if (Has("embed")) return "Search indexing only, not chat";
         if (Has(@"coder|devstral|codestral|starcoder|codellama|codegemma")) good.Add("Coding");
         if (m?.Vision == true || Has(@"[-_.]vl\b|[-_.]vl[-_.]|vision|llava|moondream|minicpm-v")) good.Add("Reading images and screenshots");
+        if (m?.Capabilities.Contains("image") == true) good.Add("Image generation");
+        if (m?.Capabilities.Contains("speech") == true) good.Add("Spoken audio");
         if (Has(@"\br1\b|-r1|qwq|reason|magistral|thinking")) good.Add("Step-by-step reasoning and math");
         if (Has("hermes")) good.Add("Tool calls and agent tasks");
         if (Has("gpt-oss")) good.Add("Reasoning and tool use");

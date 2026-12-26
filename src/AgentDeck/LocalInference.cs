@@ -51,8 +51,8 @@ internal static class LocalInference
     }
 
     public static Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images,
-        Action<string> delta, CancellationToken ct, object? schema = null) =>
-        model.Server is not null ? LocalServers.RunAsync(model, prompt, images, delta, ct, schema)
+        Action<string> delta, CancellationToken ct, object? schema = null, Attachment[]? audio = null) =>
+        model.Server is not null ? LocalServers.RunAsync(model, prompt, images, delta, ct, schema, audio)
         : model.GgufPath is null
             ? OllamaClient.RunAsync(model, prompt, images, delta, ct, schema)
             : RunGgufAsync(model.GgufPath, prompt, images, delta, ct, schema);

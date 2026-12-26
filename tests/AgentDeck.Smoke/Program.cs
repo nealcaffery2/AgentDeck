@@ -180,6 +180,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--seo")) { await SeoHarvestChecks.RunAsync(); return 0; }
         if (args.Contains("--dark")) { await GoingDarkChecks.RunAsync(); return 0; }
         if (args.Contains("--venice")) { await VeniceChecks.RunAsync(); await StatusChecks.RunAsync(); return 0; }
+        if (args.Contains("--openrouter")) { await OpenRouterChecks.RunAsync(); return 0; }
         if (args.Contains("--runtime")) { RuntimePlanChecks.Run(); return 0; }
         if (args.Contains("--skills")) { LocalSkillChecks.Run(); return 0; }
         if (args.Contains("--attest")) { AttestationChecks.Run(); return 0; }

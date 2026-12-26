@@ -417,6 +417,8 @@ public partial class MainWindow
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
             ?? throw new InvalidOperationException(name.StartsWith("Venice · ", StringComparison.Ordinal)
                 ? "This Venice model is unavailable. Check the Venice API key and refresh model discovery."
+                : name.StartsWith("OpenRouter · ", StringComparison.Ordinal)
+                ? "This OpenRouter model is unavailable. Check the OpenRouter API key and refresh model discovery."
                 : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");

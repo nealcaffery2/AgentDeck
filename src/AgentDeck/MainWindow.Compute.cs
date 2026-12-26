@@ -222,23 +222,34 @@ public partial class MainWindow
         var prompt = args["prompt"]?.GetValue<string>() ?? ""; var model = args["model"]?.GetValue<string>(); var folder = System.IO.Path.Combine(data, "generated");
         var localOnly = DelegationChain.LocalOnlyRun.Value || session.ProjectId is { } here && IsLocalOnly(here) || ModelCatalog.Explicit().IsMatch(session.Goal + " " + prompt);
         var previous = args["previous"] is JsonObject last ? last.Deserialize<ImagePrompts>() : null;
+        if (localOnly && OpenRouter.WantsImage(model, session.Goal + " " + prompt))
+            throw new InvalidOperationException("This image requires a local renderer. OpenRouter runs off this PC.");
         if (localOnly && ComfyUi.IsServer(provider) && !ComputeDevices.Endpoint(provider.Url).IsLoopback)
             throw new InvalidOperationException("This image requires a local renderer. The configured ComfyUI server is remote.");
         if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(live.GetValueOrDefault(session.ProjectId)?.Entries ?? entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
             finally { if (!session.Unattended) ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
-        var codex = ImageGeneration.UsesCodex(provider, session.Goal, model);
+        if (!localOnly && OpenRouter.WantsImage(model, session.Goal + " " + prompt) && Vault.Key(OpenRouter.KeyName) is null)
+            throw new InvalidOperationException("Connect OpenRouter in Settings to use its image models.");
+        var openRouter = !localOnly && Vault.Key(OpenRouter.KeyName) is { } && (OpenRouter.WantsImage(model, session.Goal + " " + prompt)
+            || model is null or "auto" && !CodexImages && !provider.On && OpenRouter.DefaultImage() is not null);
+        var codex = !openRouter && ImageGeneration.UsesCodex(provider, session.Goal, model);
         if (localOnly && (codex || ComputeDevices.Endpoint(provider.Url) is not { IsLoopback: true }))
             throw new InvalidOperationException("This image requires a local renderer. The selected provider runs off this PC.");
         string path;
-        if (codex)
+        if (openRouter)
+        {
+            var pick = OpenRouter.FindImage(model) ?? throw new InvalidOperationException("No OpenRouter image model is available. Refresh models after connecting OpenRouter.");
+            path = await OpenRouter.GenerateImageAsync(Vault.Key(OpenRouter.KeyName)!, pick.Server!.Model, prompt, folder, ct);
+        }
+        else if (codex)
         {
             if (!CodexImages) throw new InvalidOperationException("Codex cannot make images right now. Sign in to Codex and turn it on in Settings, or set up an image provider in Settings, Devices and sharing.");
             if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
             path = await ImageGeneration.SaveAsync(await CodexClient.GenerateImageAsync(Workspace, prompt.Trim(), session.Attachments.Where(a => a.Width > 0).ToArray(), ct), folder, ct);
         }
         else path = await ImageGeneration.GenerateAsync(provider, prompt, folder, ct);
-        return AddGenerated(path, codex ? "Generated image · Codex" : "Generated image");
+        return AddGenerated(path, openRouter ? "Generated image · OpenRouter" : codex ? "Generated image · Codex" : "Generated image");
     }
 
     /// <summary>video_generate: a short clip on this PC's ComfyUI (Wan 2.2, or LTX 2.5 with sound). model "higgsfield" renders it on
@@ -313,10 +324,11 @@ public partial class MainWindow
 
     private string AddGenerated(string path, string text)
     {
-        if (Media.VideoType(System.IO.Path.GetExtension(path)))
+        if (Media.VideoType(System.IO.Path.GetExtension(path)) || AudioType(System.IO.Path.GetExtension(path)))
         {
             AddEntry(new Entry("AgentDeck", text, [new Attachment(System.IO.Path.GetFileName(path), path, new System.IO.FileInfo(path).Length, 0, 0)]));
             AgentActivity.Report(ActivityKind.File, path);
+            if (AudioType(System.IO.Path.GetExtension(path))) PlayAudio(path);
             return JsonSerializer.Serialize(new { path, bytes = new System.IO.FileInfo(path).Length }) + "\nSaved: " + path;
         }
         var image = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
