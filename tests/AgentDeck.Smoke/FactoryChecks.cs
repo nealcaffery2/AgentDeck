@@ -172,6 +172,8 @@ internal static class FactoryChecks
             window.FactoryWriterForTests = b => { brief = b; return Task.FromResult("1. Maya opens the wall and stops\n2. Close on the old wire"); };
             var wrote = await Do(new { action = "write", idea = "Maya finds bad wiring", kind = "video", count = 2, seconds = 5, look = "clay" });
             Check(wrote.GetProperty("status").GetString() == "" && wrote.GetProperty("shots").GetArrayLength() == 2 && brief.Contains("Maya finds bad wiring") && brief.Contains("exactly 2 prompts") && brief.Contains("look: Clay") && brief.Contains("One shot is one place"), "Write the shots uses the skill's rules and only fills the box");
+            window.FactoryWriterForTests = _ => throw new IOException("offline");
+            Check((await Do(new { action = "write", idea = "x" })).GetProperty("status").GetString()!.Contains("could not write them"), "A writer that fails says so");
             var lined = window.Factory.Items.Count;
             Check((await Do(new { action = "write", idea = " " })).GetProperty("status").GetString() != "" && window.Factory.Items.Count == lined, "Writing needs an idea and never makes anything by itself");
             await Do(new { action = "add", kind = "image", prompts = new[] { "directed" }, shape = "tall", engine = "auto", count = 1, look = "woodcut", camera = "close", light = "bogus" });
@@ -212,6 +214,7 @@ internal static class FactoryChecks
             store.Save("factory-items", shots);
             store.Save("factory-characters", new List<FactoryCharacter> { new("maya", "Maya", "Woman, 28, short curly black hair, green eyes, denim jacket", Directory.GetFiles(samples, "*.png").FirstOrDefault()), new("rex", "Rex", "Old brown dog with a red collar", null) });
         }
+        if (Environment.GetEnvironmentVariable("AGENTDECK_FACTORY_WRITER") is { } writer) typeof(MainWindow).GetField("roster", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(window, new Roster(writer == "codex", writer == "claude", []));
         window.RemoteOwner = Owner;
         window.RemotePeerTrusted = (_, _) => true;
         window.StartRemote();

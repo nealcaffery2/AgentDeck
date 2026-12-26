@@ -47,7 +47,7 @@ internal static class SuiteRunner
         new("--voicecontrol", "windows", ["VoiceControlChecks"]),
         new("--grok", "unit", ["GrokToolChecks"]),
         new("--video", "unit", ["VideoChecks"]),
-        new("--factory", "windows", ["FactoryChecks"]),
+        new("--factory", "windows", ["FactoryChecks", "FactoryVastChecks"]),
         new("--seo", "unit", ["SeoHarvestChecks"]),
         new("--dark", "unit", ["GoingDarkChecks"]),
         new("--venice", "unit", ["VeniceChecks", "StatusChecks"]),

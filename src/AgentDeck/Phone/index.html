@@ -136,6 +136,7 @@ select option{background:var(--panel);color:var(--text)}
 .menu h2{margin:8px 10px 6px}.menu .way{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;border-radius:13px;padding:6px 10px;text-align:left}.menu .way:disabled{opacity:1;color:var(--muted)}
 .menu .way .art{width:40px;height:40px;border-radius:11px;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--control);color:var(--muted)}.menu .way .art img{width:100%;height:100%;object-fit:cover}
 .menu .way .t{flex:1;min-width:0;font-weight:500}.menu .way .sub{font-weight:400}.menu .way>svg{color:var(--mint);flex:none}
+.under .line>.pill{align-self:center}.rest{margin-top:8px}
 .more{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.more span{flex:1 1 110px}.more .pill{flex:none;padding:0 16px}
 .form #f-edit{min-height:96px}
 .tiles{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px;--high:170px}.tiles::after{content:"";flex:9999 1 0;height:0}
@@ -143,7 +144,6 @@ select option{background:var(--panel);color:var(--text)}
 .tile .see{position:absolute;inset:0;width:100%;height:100%;text-align:left}.tile .see:active{transform:none}.tile .see:focus-visible{outline-offset:-3px}
 .tile img,.tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .tile .on{position:absolute;right:6px;top:6px;display:flex;gap:4px;pointer-events:none}.tile .on span{background:rgba(0,0,0,.74);color:#fff;border-radius:8px;min-height:24px;padding:0 8px;font-size:13px;font-weight:600;display:flex;align-items:center}
-.tile .why{position:absolute;inset:0;padding:12px;font-size:14px;overflow:hidden;color:var(--muted)}.tile .why b{display:block;color:var(--text);font-weight:600;margin-bottom:4px}
 .tile .quick{position:absolute;left:50%;bottom:8px;translate:-50% 6px;display:flex;background:#17191c;color:#fff;border-radius:13px;padding:2px;opacity:0;pointer-events:none;transition:opacity .15s,translate .2s var(--ease)}
 .tile .quick button{width:44px;height:44px;display:grid;place-items:center;border-radius:11px}.tile .quick [aria-pressed=true] svg{fill:currentColor}
 .people{display:grid;align-items:start;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.people button{text-align:left;border-radius:16px;min-width:0}.people .art{display:grid;place-items:center;aspect-ratio:4/5;border-radius:16px;overflow:hidden;background:var(--panel);color:var(--muted);margin-bottom:8px}.people .art img{width:100%;height:100%;object-fit:cover}.people .art svg{width:28px;height:28px}.people b{display:block;font-weight:600;padding:0 4px}.people .sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding:0 4px}
@@ -519,9 +519,8 @@ function partsNav() {
   n.setAttribute('aria-label', 'Content Factory'); return n;
 }
 function tile(i) {
-  const see = el('button', 'see'), b = el('div', 'tile', see); see.type = 'button'; b.style.setProperty('--r', i.file ? RATIO[i.kind][i.shape] : 1.15); see.onclick = () => location.hash = '/factory/item/' + i.id;
+  const see = el('button', 'see'), b = el('div', 'tile', see); see.type = 'button'; b.style.setProperty('--r', RATIO[i.kind][i.shape]); see.onclick = () => location.hash = '/factory/item/' + i.id;
   see.setAttribute('aria-label', (i.kind === 'video' ? 'Video: ' : 'Picture: ') + i.prompt.slice(0, 140) + (i.keep ? '. Kept' : ''));
-  if (!i.file) { see.append(el('div', 'why', el('b', '', i.state === 'stopped' ? 'Stopped' : 'Could not make this'), i.note || i.prompt)); return b; }
   let m;
   if (i.kind === 'video') { m = el('video'); m.muted = true; m.loop = true; m.playsInline = true; m.preload = 'metadata'; m.src = factoryFile(i) + '#t=0.1'; m.tabIndex = -1; b.onmouseenter = () => m.play().catch(() => {}); b.onmouseleave = () => m.pause(); }
   else { m = el('img'); m.alt = ''; m.loading = 'lazy'; m.src = factoryFile(i, '&small=1'); }
@@ -536,13 +535,17 @@ function tile(i) {
 function wall(limit, only, idea) {
   const box = el('div', 'wall'), made = new Map(); let shown = '';
   return [box, d => {
-    const all = d.items.filter(i => i.state !== 'waiting' && i.state !== 'working' && (!only || only(i))), some = all.slice(0, limit), key = some.map(i => i.id + i.state + i.keep).join();
+    const ended = d.items.filter(i => i.state !== 'waiting' && i.state !== 'working' && (!only || only(i))), all = ended.filter(i => i.file), some = all.slice(0, limit), key = ended.map(i => i.id + i.state + i.keep).join();
     if (key === shown && box.firstChild) return;
     shown = key;
-    if (!all.length) return box.replaceChildren(idea ? el('div', 'start', el('h2', '', 'What do you want to make?'), el('p', '', 'Type it below, or start with one of these. Your PC makes it for free.'), el('div', 'ideas', ...['A contractor opens a wall and finds old wiring behind it', 'An empty living room at dawn, dust in the light', 'A dog sits in the front seat of a moving truck'].map(t => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => idea(t); return b; })))
-      : el('div', 'none', only && keptOnly ? 'Nothing kept yet. Open a shot and tap Keep.' : 'Finished pictures and clips show up here.'));
+    // Shots that were not made are lines, not empty pictures. Create shows only a failure that just happened; the gallery lists them all.
+    const lost = ended.filter(i => !i.file), missed = idea ? lost.filter(i => i === ended[0] && i.state === 'failed') : keptOnly ? [] : lost, problem = trouble();
+    const clear = missed.length > 1 ? pillButton('Remove all ' + missed.length, false, async () => { if (!confirm('Remove these ' + missed.length + ' lines? Finished pictures and clips stay.')) return; for (const i of missed) if (!await act({ action: 'remove', id: i.id }, problem)) break; load(); }) : null;
+    const rest = missed.length ? el('div', 'rest', idea ? null : el('h2', '', 'Not made'), list(...missed.map(i => link(i.prompt.length > 90 ? i.prompt.slice(0, 90) + '…' : i.prompt, i.state === 'stopped' ? 'Stopped' : i.note || 'Could not be made', '/factory/item/' + i.id)), problem), clear && el('div', 'acts', clear)) : null;
+    if (!all.length) return box.replaceChildren(...[rest, idea ? el('div', 'start', el('h2', '', 'What do you want to make?'), el('p', '', 'Type it below, or start with one of these. Your PC makes it for free.'), el('div', 'ideas', ...['A contractor opens a wall and finds old wiring behind it', 'An empty living room at dawn, dust in the light', 'A dog sits in the front seat of a moving truck'].map(t => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => idea(t); return b; })))
+      : el('div', 'none', only && keptOnly ? 'Nothing kept yet. Open a shot and tap Keep.' : 'Finished pictures and clips show up here.')].filter(Boolean));
     const tiles = some.map(i => { const k = i.id + i.state + i.keep, t = made.get(k) || tile(i); made.set(k, t); return t; });
-    box.replaceChildren(el('div', 'tiles', ...tiles), ...(all.length > some.length ? [list(link('See all ' + all.length, '', '/factory/gallery'))] : []));
+    box.replaceChildren(...(idea && rest ? [rest] : []), el('div', 'tiles', ...tiles), ...(all.length > some.length ? [list(link('See all ' + all.length, '', '/factory/gallery'))] : []), ...(!idea && rest ? [rest] : []));
   }];
 }
 function lineUp() {

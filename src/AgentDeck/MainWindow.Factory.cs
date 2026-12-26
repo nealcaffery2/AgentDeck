@@ -121,13 +121,29 @@ public partial class MainWindow
         var local = settings.GoingDark || ModelCatalog.Explicit().IsMatch(idea + " " + who?.Look);
         var brief = FactoryDirection.Brief(FactoryDirection.Rules(SkillVault), idea, kind, count, seconds, who, look, camera, light);
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(4));
-        string reply, by;
-        if (FactoryWriterForTests is { } test) (reply, by) = (await test(brief), "a stand-in");
-        else if (!local && roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) (reply, by) = ((await ClaudeClient.RunAsync(Workspace, brief, _ => { }, limit.Token, useTools: false)).Text, "Claude");
-        else if (PromptWriter() is { } writer) (reply, by) = ((await OllamaClient.ChatAsync(writer, [new { role = "user", content = brief }], [], limit.Token)).Message.Str("content") ?? "", writer.Name);
-        else return new { status = "Writing needs Claude signed in, or a chat model in Ollama on this PC." };
-        var shots = FactoryDirection.Shots(TextSafety.Clean(reply), count);
-        return shots.Length == 0 ? new { status = $"{by} did not send usable shots. Try again, or write them yourself." } : (object)new { status = "", shots, by };
+        // A signed-in agent writes better shots than a small local model, so it goes first unless this has to stay on the PC. The next one steps in when one fails.
+        var writers = new List<(string Name, Func<Task<string>> Ask)>();
+        if (FactoryWriterForTests is { } test) writers.Add(("a stand-in", () => test(brief)));
+        if (!local && roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) writers.Add(("Claude", async () => (await ClaudeClient.RunAsync(Workspace, brief, _ => { }, limit.Token, useTools: false)).Text));
+        if (!local && roster.Codex && !settings.CodexPaused) writers.Add(("Codex", async () =>
+        {
+            using var codex = new CodexClient(Workspace, useTools: false);
+            await codex.InitializeAsync(limit.Token);
+            return (await codex.RunAsync(brief, [], null, _ => { }, limit.Token)).Text;
+        }));
+        if (PromptWriter() is { } model) writers.Add((model.Name, async () => (await OllamaClient.ChatAsync(model, [new { role = "user", content = brief }], [], limit.Token)).Message.Str("content") ?? ""));
+        if (writers.Count == 0) return new { status = "Writing needs Claude or Codex signed in, or a chat model in Ollama on this PC." };
+        var why = "";
+        foreach (var (name, ask) in writers)
+            try
+            {
+                var shots = FactoryDirection.Shots(TextSafety.Clean(await ask()), count);
+                if (shots.Length > 0) return new { status = "", shots, by = name };
+                why = name + " did not send usable shots.";
+            }
+            catch (Exception ex) when (!limit.IsCancellationRequested) { why = name + " could not write them: " + ShortError(ex).TrimEnd('.') + "."; }
+            catch (Exception) { return new { status = "Writing took longer than 4 minutes, so it was stopped. Try again, or write them yourself." }; }
+        return new { status = why + " Try again, or write them yourself." };
     }
 
     // ---------- the page ----------
