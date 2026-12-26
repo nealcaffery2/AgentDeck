@@ -418,7 +418,7 @@ public partial class MainWindow
                     catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or InvalidOperationException or System.Net.Sockets.SocketException or TaskCanceledException && !ct.IsCancellationRequested)
                     { return "Error: " + TextSafety.Clean(ex.Message) + " Use browser_open for pages that need scripts."; }
                 case "document_create": return await CreateDocumentAsync(args, ct);
-                case "speech_generate": return await Task.Run(() => SpeakToFile(args["text"]?.GetValue<string>() ?? ""), ct);
+                case "speech_generate": return await SpeakForTask(args, session, ct);
                 case "routine_create" or "routine_list" or "routine_update": return RoutineTool(name, args);
                 case "mesh_list_nodes" or "mesh_find_best_agent": return await MeshTool(name, args);
                 default: return await AgentTool(name, args, ct);
