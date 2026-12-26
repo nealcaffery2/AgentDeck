@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -8,14 +7,11 @@ using System.Windows.Media.Imaging;
 
 namespace AgentDeck;
 
-/// <summary>A card in a chat that the owner can also answer from the phone. Answer returns "" when it was taken, or why it was not.</summary>
-internal sealed record PhoneCard(string Id, string Chat, string Kind, string Title, string Detail, string? Note, string[] Options, Func<string, string?, string> Answer);
-
-// The phone app: chats, messages, approvals and questions over phone access. MainWindow.Remote.cs has the listener and who may use it, MainWindow.PhonePages.cs the other tabs.
+// The phone app: chats, messages, approvals and questions over phone access. MainWindow.Remote.cs has the listener and who may use it,
+// MainWindow.PhonePages.cs the other tabs, MainWindow.PhoneMessages.cs one message, MainWindow.PhoneApprovals.cs pairing, exact-word cards and alerts.
 public partial class MainWindow
 {
     internal const int PhoneDetail = 20000; // an action longer than this cannot be allowed from the phone, which would not show all of it
-    private readonly ConcurrentDictionary<string, PhoneCard> phoneCards = new();
     private readonly Dictionary<string, (string Preview, DateTimeOffset? At)> phoneTimes = [];
     private static readonly Lazy<string> PhoneTemplate = new(() =>
     {
@@ -52,27 +48,28 @@ public partial class MainWindow
         return copy.ToArray();
     });
 
-    /// <summary>Shows a waiting card on the phone too, until settled ends. Whichever place answers first settles both.</summary>
-    private void OfferToPhone(string chat, string kind, string title, string detail, string? note, string[] options, Func<string, string?, string> answer, Task settled)
-    {
-        var card = new PhoneCard(Guid.NewGuid().ToString("N"), chat, kind, title, detail, note, options, answer);
-        phoneCards[card.Id] = card;
-        settled.ContinueWith(_ => phoneCards.TryRemove(card.Id, out var _), TaskScheduler.Default);
-    }
-
-    // Hidden chats never leave this PC's screen, also while they are shown there.
+    /// <summary>A chat the phone may see. A hidden one never is, also while it is shown on this PC: to the phone it is the same as a chat that does not exist.</summary>
     private Project? PhoneChat(string? id) => projects.FirstOrDefault(p => p.Id == id && !p.Hidden && !p.Archived);
     private List<Entry> PhoneEntries(string id) => live.TryGetValue(id, out var run) ? run.Entries : project?.Id == id ? entries : store.Load<List<Entry>>($"entries:{id}", []);
 
-    private object[] PhoneAsks(string? chat = null) => phoneCards.Values.Where(c => chat is null ? PhoneChat(c.Chat) is not null : c.Chat == chat).Select(c => (object)new
+    /// <summary>The cards that wait for the person, in one chat or everywhere. One in a hidden chat does not say which chat it is in.</summary>
+    private object[] PhoneAsks(string? chat = null) => openCards.Where(c => chat is null || c.Ask.ChatId == chat).Select(c =>
     {
-        id = c.Id, chat = c.Chat, chatName = PhoneChat(c.Chat)?.ShownName, kind = c.Kind, title = c.Title, detail = Cap(c.Detail, PhoneDetail), options = c.Options,
-        canAllow = c.Detail.Length <= PhoneDetail, note = c.Detail.Length > PhoneDetail ? "Too long to show in full. Read it on your PC to allow it." : c.Note,
+        var from = projects.FirstOrDefault(p => p.Id == c.Ask.ChatId && !p.Hidden);
+        return (object)new
+        {
+            id = c.Ask.Id, chat = from?.Id, chatId = PhoneChat(from?.Id)?.Id, chatName = from is null ? null : PhoneName(from),
+            title = c.Ask.Title, phone = c.Ask.OnPhone, detail = c.Detail, note = c.Note, options = c.Options ?? [],
+            kind = c.Options is { Length: > 0 } ? "question" : "approval",
+            canAllow = c.Ask.OnPhone && c.Detail.Length <= PhoneDetail,
+        };
     }).ToArray();
 
-    internal string PhoneChats() => JsonSerializer.Serialize(new
+    internal string PhoneChats() => JsonSerializer.Serialize(PhoneChatsData());
+    private object PhoneChatsData() => new
     {
         pc = Environment.MachineName,
+        alerts = phone?.Push is not null,
         asks = PhoneAsks(),
         chats = projects.Where(p => PhoneChat(p.Id) is not null && !Blank(p)).Select(p =>
         {
@@ -82,46 +79,57 @@ public partial class MainWindow
             if (run is not null || project?.Id == p.Id || !phoneTimes.TryGetValue(p.Id, out var seen) || seen.Preview != preview)
             {
                 var last = PhoneEntries(p.Id).LastOrDefault(e => e.Text.Trim().Length > 0);
-                if (last is not null) preview = PreviewOf(last);
-                seen = phoneTimes[p.Id] = (SidebarState.Preview.GetValueOrDefault(p.Id, ""), last?.At);
+                seen = phoneTimes[p.Id] = (preview, last?.At);
             }
+            var words = PhoneEntries(p.Id).LastOrDefault(e => e.Text.Trim().Length > 0);
             return new
             {
-                id = p.Id, name = PhoneName(p), group = projects.FirstOrDefault(x => x.Id == p.Parent)?.SidebarTitle ?? "", last = preview, at = seen.At,
-                busy = run is not null, step = run?.Steps.LastOrDefault()?.Label, asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id), failed = SidebarState.Failed.Contains(p.Id),
+                id = p.Id, name = PhoneName(p), group = projects.FirstOrDefault(x => x.Id == p.Parent && !x.Hidden)?.SidebarTitle ?? "",
+                last = words is null ? "" : PreviewOf(words), at = seen.At,
+                busy = run is not null, step = PhoneStep(run), asking = run is { Held: > 0 }, unread = SidebarState.Unread.Contains(p.Id), failed = SidebarState.Failed.Contains(p.Id),
             };
         }).OrderByDescending(c => c.asking).ThenByDescending(c => c.busy).ThenByDescending(c => c.at ?? DateTimeOffset.MinValue).ToArray(),
-    });
+    };
 
-    internal string PhoneThread(string? id)
+    internal string PhoneThread(string? id) => JsonSerializer.Serialize(PhoneThreadData(id));
+    private object PhoneThreadData(string? id)
     {
-        if (PhoneChat(id) is not { } chat) return """{"missing":true}""";
-        if (SidebarState.Seen(chat.Id)) ProjectsList.Items.Refresh();
+        if (PhoneChat(id) is not { } chat) return new { missing = true };
+        if (SidebarState.Unread.Contains(chat.Id) || SidebarState.Failed.Contains(chat.Id)) SeenChat(chat.Id); // read on the phone is read
         var run = live.GetValueOrDefault(chat.Id);
-        return JsonSerializer.Serialize(new
+        return new
         {
-            pc = Environment.MachineName, id = chat.Id, name = PhoneName(chat), busy = run is not null, held = run is { Held: > 0 }, step = run?.Steps.LastOrDefault()?.Label,
+            pc = Environment.MachineName, id = chat.Id, name = PhoneName(chat), busy = run is not null, held = run is { Held: > 0 }, step = PhoneStep(run),
             agent = chat.Agents is [var only] ? agentProfiles.FirstOrDefault(a => a.Id == only)?.Name : null,
-            choice = PhoneChoice(chat), asks = PhoneAsks(chat.Id), entries = PhoneMessages(chat.Id, run is not null),
-        });
+            choice = PhoneChoice(chat), asks = PhoneAsks(chat.Id), elsewhere = openCards.Count(c => c.Ask.ChatId != chat.Id),
+            entries = PhoneMessages(chat.Id, run is not null),
+        };
     }
+
+    // The last step stays until the next one, so words that say the chat waits are left out once it no longer does.
+    private static string? PhoneStep(LiveChat? run) => run?.Steps.LastOrDefault()?.Label is { } step
+        && (run.Held > 0 || step is not ("Waiting for approval" or "Waiting for your answer" or "Waiting for you in the browser")) ? step : null;
 
     /// <summary>Opens a chat on this PC so a phone message can go through its composer. Returns why it could not, or "".</summary>
     private string PhoneOpen(string? id)
     {
         if (PhoneChat(id) is not { } chat) return "That chat is no longer on your PC.";
+        if (live.ContainsKey(chat.Id)) return "This chat is still working. Stop it or wait for it to finish.";
         if (project?.Id == chat.Id) return "";
-        if (preparing || routineRunning || busyQuick || ChatListLocked) return "AgentDeck is busy with another task. Try again when it finishes.";
+        // What was typed in a hidden chat is not kept when another chat opens, so that chat stays open.
+        var typing = project is { Hidden: true } && (Prompt.Text.Length > 0 || draft.Count > 0 || selectedSkills.Length > 0);
+        if (typing || preparing || routineRunning || busyQuick || ChatListLocked || answerPrompt is not null) return PcBusy;
         SidebarSearch.Clear();
         if (chat.Parent is { } parent && SidebarState.Collapsed.Remove(parent)) RefreshSidebar();
-        ProjectsList.SelectedItem = Current(chat.Id);
-        return project?.Id == chat.Id ? "" : "Could not open that chat on your PC.";
+        return OpenListedChat(chat.Id) ? "" : "Could not open that chat on your PC.";
     }
 
     /// <summary>Sends a phone message. A new chat exists only from its first message: chat is "+" for one, or "+" and an agent's id for that agent's.</summary>
     internal async Task<(string? Id, string Status)> PhoneSendAsync(string? chat, string text, List<Attachment>? files = null, string? choice = null)
     {
         if (text.Trim().Length == 0) return (null, "Type a message first.");
+        if (WorkspaceSession.SafetyTrigger(TextSafety.Clean(text)) || TaskNeeds.Analyze(TextSafety.Clean(text), null, false).SkipDownloadReview)
+            return (chat, "Words that turn approvals off only work on the PC. Take them out and send the rest.");
         if (chat is ['+', .. var agent])
         {
             (chat, var status) = agent.Length > 0 ? PhoneAgentChat(agent) : PhoneNewChat();
@@ -142,8 +150,17 @@ public partial class MainWindow
         return project?.Id is { } id && id != before ? (id, "") : (null, busy);
     }
 
-    internal string PhoneAnswer(string id, string choice, string? text) =>
-        phoneCards.TryGetValue(id, out var card) && PhoneChat(card.Chat) is not null ? card.Answer(choice, text) : "This was already answered.";
+    /// <summary>An answer from the phone. Exact-word cards use seen/allow; older choice/text answers are mapped onto the same gate.</summary>
+    internal (int Status, string Why) PhoneAnswer(string id, string? seen, bool? allow, string? choice, string? text)
+    {
+        if (openCards.Find(c => c.Ask.Id == id) is not { } card) return (410, "This was already answered, or it ended.");
+        var yes = allow ?? choice is "allow" or "option" or "text";
+        if (choice == "always") return (422, "Always allow is not offered to the phone.");
+        if (choice is "deny" or "skip") yes = false;
+        var mark = seen ?? card.Seen;
+        if (choice == "option" || choice == "text") text ??= "";
+        return AnswerAsk(id, mark, yes, text);
+    }
 
     private async Task<(byte[] Body, string Type)> AnswerPhoneAsync(HttpListenerRequest request, HttpListenerResponse response)
     {
@@ -160,11 +177,7 @@ public partial class MainWindow
                 "/routines" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneRoutinesPage)), json),
                 "/usage" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneUsagePage)), json),
                 "/settings" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneSettingsPage)), json),
-                "/inter-400.ttf" => (PhoneFont("Regular"), "font/ttf"),
-                "/inter-600.ttf" => (PhoneFont("SemiBold"), "font/ttf"),
-                "/icon.png" => (PhoneIcon.Value, "image/png"),
-                "/manifest.webmanifest" => (Encoding.UTF8.GetBytes("""{"name":"AgentDeck","short_name":"AgentDeck","start_url":"/","display":"standalone","background_color":"{canvas}","theme_color":"{canvas}","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}""".Replace("{canvas}", Appearance.Palette(ShownTheme)[0])), "application/manifest+json"),
-                "/" => (Encoding.UTF8.GetBytes(PhonePage(ShownTheme)), "text/html; charset=utf-8"),
+                "/alerts" => await Dispatcher.InvokeAsync(() => { using var key = PushKey(); return (JsonSerializer.SerializeToUtf8Bytes(new { key = PhonePush.PublicKey(key) }), json); }),
                 _ => throw new InvalidOperationException("Unknown page."),
             };
         var max = path == "/send" ? PhoneUploadMax : 256 * 1024;
@@ -172,20 +185,38 @@ public partial class MainWindow
         using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
         using var body = JsonDocument.Parse(await reader.ReadToEndAsync());
         string? Text(string key) => body.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+        bool? Flag(string key) => body.RootElement.TryGetProperty(key, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False ? v.GetBoolean() : null;
         object result = path switch
         {
-            "/send" => await await Dispatcher.InvokeAsync(async () => { 
+            "/send" => await await Dispatcher.InvokeAsync(async () =>
+            {
                 List<Attachment> files;
                 try { files = PhoneUploads(body.RootElement); }
-                catch (InvalidOperationException ex) { return new { id = (string?)null, status = ex.Message }; }
+                catch (InvalidOperationException ex) { return new { id = (string?)null, started = false, status = ex.Message }; }
+                if (Text("chat") is null) { response.StatusCode = 400; return new { id = (string?)null, started = false, status = "Name a chat." }; }
                 var (id, status) = await PhoneSendAsync(Text("chat"), Text("prompt") ?? "", files, Text("choice"));
-                return new { id, status };
+                return new { id, started = status.Length == 0, status };
+            }),
+            "/new" => await Dispatcher.InvokeAsync(() =>
+            {
+                if (preparing || ChatListLocked || routineRunning || busyQuick) return new { id = (string?)null, status = PcBusy };
+                return new { id = (string?)AddChat().Id, status = "" };
             }),
             "/reply" => new { status = await await Dispatcher.InvokeAsync(() => PhoneReplyToQuestionAsync(Text("chat"), Text("text") ?? "")) },
             "/mark" => new { status = await Dispatcher.InvokeAsync(() => PhoneMark(Text("chat"), Text("entry"), Text("action"), Text("why"))) },
             "/choice" => new { status = await Dispatcher.InvokeAsync(() => PhoneChoose(Text("chat"), Text("choice"))) },
-            "/stop" => new { status = await Dispatcher.InvokeAsync(() => PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat.") },
-            "/answer" => new { status = await Dispatcher.InvokeAsync(() => PhoneAnswer(Text("id") ?? "", Text("choice") ?? "", Text("text"))) },
+            "/stop" => await Dispatcher.InvokeAsync(() =>
+            {
+                if (Text("chat") is null) { response.StatusCode = 400; return new { status = "Name a chat." }; }
+                return new { status = PhoneChat(Text("chat")) is { } chat && StopRun(chat.Id) ? "" : "Nothing is running in this chat." };
+            }),
+            "/answer" => await Dispatcher.InvokeAsync(() =>
+            {
+                var (code, why) = PhoneAnswer(Text("id") ?? "", Text("seen"), Flag("allow"), Text("choice"), Text("text"));
+                response.StatusCode = code;
+                return new { status = why };
+            }),
+            "/alerts" => await Dispatcher.InvokeAsync(() => { var refused = SetAlerts(Text("address")); response.StatusCode = refused.Length == 0 ? 200 : 422; return new { status = refused }; }),
             "/routine" => new { status = await Dispatcher.InvokeAsync(() => PhoneRoutineAction(Text("id"), Text("action"), JsonNode.Parse(body.RootElement.GetRawText())!.AsObject())) },
             "/setting" => await Dispatcher.InvokeAsync(() => { var (status, warning) = PhoneChangeSetting(Text("name"), Text("value"), body.RootElement.TryGetProperty("confirmed", out var yes) && yes.ValueKind == JsonValueKind.True); return new { status, warning }; }),
             _ => throw new InvalidOperationException("Unknown action."),

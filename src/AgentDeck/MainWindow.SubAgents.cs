@@ -90,7 +90,7 @@ public partial class MainWindow
         var localOnly = ChildrenStayLocal(chatId);
         var chain = ChildChain(chatId);
         if (name.Length == 0 && !localOnly && StrongerAgent(chain) is { } best) return (best, "");
-        if (name.Equals("ultron", StringComparison.OrdinalIgnoreCase)) return (null, "Error: Ultron works on one task at a time, so another agent cannot start it. Pick a different agent or do this part yourself.");
+        if (name.Equals("ultron", StringComparison.OrdinalIgnoreCase)) return (null, "Error: Watts works on one task at a time, so another agent cannot start it. Pick a different agent or do this part yourself.");
         if (name.Equals("hermes", StringComparison.OrdinalIgnoreCase))
         {
             var options = HermesSettings;
@@ -154,14 +154,14 @@ public partial class MainWindow
         {
             ToolPipe = parent.ToolPipe, Root = parent.Root, ProjectId = parent.ProjectId, AgentId = parent.AgentId, ConnectionIds = parent.ConnectionIds, Repository = parent.Repository,
             Communications = parent.Communications, CloudApproved = parent.CloudApproved, CompactMail = parent.CompactMail, CodeMode = parent.CodeMode, Permission = parent.Permission,
-            LocalOnly = local, HermesHoldsInference = parent.HermesHoldsInference,
+            LocalOnly = local, Unattended = parent.Unattended, NotAllowed = parent.NotAllowed, HoldsOnlyModel = parent.HoldsOnlyModel, HermesHoldsInference = parent.HermesHoldsInference,
             Goal = parent.Goal, // what an approval card or reviewer shows as the user's request: never text an agent wrote
             RestrictTools = parent.Allowed.Where(n => n is not ("agent_start" or "agent_send")).ToArray(), IsReadOnly = parent.IsReadOnly, Stop = stop,
             Needs = !tools ? TextOnly : Own(parent.Needs) with { ExecutionRequired = false, ImageGeneration = false }, ToolNeeds = kit is null ? null : Own(kit),
             Hermes = pick.Agent == Agent.Hermes ? HermesSettings : null,
             // Its own profile: the parent may hold the chat's. What a local-only child remembers stays apart too.
             HermesHome = pick.Agent == Agent.Hermes ? HermesProfile(null, parent.ProjectId + (local ? ":sub-agent-local" : ":sub-agent")) : null,
-            Approve = (title, detail, ask) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask)).Task.Unwrap(),
+            Approve = (title, detail, ask, phone) => Dispatcher.InvokeAsync(() => ApproveForAsync(session, title, detail, ask, phone)).Task.Unwrap(),
             Invoke = (name, args, ct) => Dispatcher.InvokeAsync(() => WorkspaceTool(name, args, session, ct)).Task.Unwrap(),
         };
         return session;

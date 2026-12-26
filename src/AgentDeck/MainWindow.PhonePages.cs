@@ -41,7 +41,7 @@ public partial class MainWindow
             new("TrustedDownloadSites", "Sites agents may download from", "One site per line. Downloads from these are not asked about."), new("SearxngUrl", "SearXNG address"),
         ]),
         ("Look and name", [new("Theme", "Theme"), new("UserName", "Your name"), new("UserBubble", "My message color", "Like #2F80FF. Blank follows the theme."), new("AgentBubble", "Agent message color", "Blank follows the theme.")]),
-        ("Jarvis", [new("Jarvis", "Jarvis on this PC"), new("JarvisVoice", "Voice"), new("JarvisShare", "Share this PC's voice with my other PCs"), new("GodsEye", "Gods Eye View globe"), new("WorldMonitor", "World Monitor")]),
+        ("Watts", [new("Jarvis", "Watts on this PC"), new("JarvisVoice", "Voice"), new("JarvisShare", "Share this PC's voice with my other PCs"), new("GodsEye", "Gods Eye View globe"), new("WorldMonitor", "World Monitor")]),
         ("Second brain and updates", [new("BrainSearch", "Second brain search"), new("CaptureChats", "Save chats to the second brain"), new("TestLessons", "Test lessons before agents share them"), new("UpdateNotify", "Tell me about new builds")]),
     ];
 

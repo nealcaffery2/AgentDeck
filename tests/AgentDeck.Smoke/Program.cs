@@ -1,7 +1,7 @@
 using System.IO;
 using AgentDeck;
 
-var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? await RunAsync(args);
+var exitCode = await ProviderChecks.StandInAsync(args) ?? FakeDevTools.StandIn(args) ?? NativeAgentChecks.StandIn(args) ?? AcpChecks.StandIn(args) ?? await RunAsync(args);
 TestWindow.Stop();
 return exitCode;
 
@@ -21,6 +21,8 @@ static async Task RunTeamwork()
 
 static async Task<int> RunAsync(string[] args)
 {
+        // Scripted, so these suites pass with Ollama closed. --scope covers the real lookup.
+        if (args is [] or ["--ultron"] or ["--voices"]) RuntimeAttestation.ListenersOn = port => port == RuntimeAttestation.OllamaPort ? [new(77, "ollama")] : [];
     try
     {
         if (args.Contains("--private-gpu"))
@@ -35,6 +37,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--phone")) { PhoneChecks.Run(); return 0; }
         if (args.Contains("--contrast")) { ContrastChecks.Run(); return 0; }
         if (args.Contains("--phone-live")) { PhoneChecks.Run(live: true); return 0; }
+        if (args.Contains("--phone-approvals")) { PhoneApprovalChecks.Run(); return 0; }
+        if (args.Contains("--phone-approvals-live")) { PhoneApprovalChecks.Run(live: true); return 0; }
         if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }
@@ -71,6 +75,7 @@ static async Task<int> RunAsync(string[] args)
         }
         if (Array.IndexOf(args, "--comfy") is var at and >= 0) { await ComfyChecks.RunAsync(args.ElementAtOrDefault(at + 1)?.Split(',')); return 0; }
         if (args.Contains("--github")) { await GitHubChecks.RunAsync(); await ModelInstallChecks.RunAsync(); return 0; }
+        if (args.Contains("--remote-checks")) { await RemoteCheckChecks.RunAsync(); return 0; }
         if (args is ["--live-tools", var engine, var localName, var testCase])
         {
             LiveToolChecks.Run(engine, localName, testCase);
@@ -119,12 +124,20 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--jarvis-live") is var j and >= 0) { Exception? fail = null; var t = new Thread(() => { try { JarvisChecks.Live(args[j + 1]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--ultron")) { RunUltron(); return 0; }
         if (args.Contains("--voices")) { VoicesChecks.Run(); return 0; }
+        if (args.Contains("--desktopworkflows")) { await DesktopWorkflowChecks.RunAsync(); return 0; }
+        if (args.Contains("--desktopguard")) { DesktopGuardChecks.Run(); return 0; }
+        if (args.Contains("--desktopexecutor")) { Exception? fail = null; var t = new Thread(() => { try { DesktopExecutorChecks.Run(args); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
+        if (args.Contains("--desktopvision")) { DesktopVisionChecks.Run(); return 0; }
+        if (args.Contains("--finder")) return await FinderChecks.RunAsync(args); // approval of guessed presses, and the finder's server
+        if (Array.IndexOf(args, "--desktopbench") is var bench and >= 0) { if (args.ElementAtOrDefault(bench + 1) == "fixture") DesktopBenchmark.RunFixture(); else DesktopBenchmark.Run(args.ElementAtOrDefault(bench + 1) ?? "native", args.ElementAtOrDefault(bench + 2)); return 0; }
         if (Array.IndexOf(args, "--ultron-live") is var u and >= 0) { Exception? fail = null; var t = new Thread(() => { try { UltronChecks.Live(args[u + 1], args[u + 2], args[u + 3], args[(u + 4)..]); } catch (Exception e) { fail = e; } }); t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(); if (fail is not null) throw fail; return 0; }
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
+        if (args.Contains("--board")) { BoardChecks.Run(); return 0; }
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
         if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
+        if (args.Contains("--browser-find") || args.Contains("--browser-find-live")) { BrowserFindChecks.Run(live: args.Contains("--browser-find-live")); return 0; } // the finder as a backup in the Browser tab
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
         if (args.Contains("--reference")) { await ReferenceChecks.RunAsync(includeLive: false); return 0; }
         if (args.Contains("--rea-video")) { await ReferenceChecks.RunAsync(); return 0; }
@@ -139,8 +152,17 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--websearch")) { await WebSearchChecks.RunAsync(); return 0; }
         if (args.Contains("--actions")) { await ActionLedgerChecks.RunAsync(); return 0; }
         if (args.Contains("--claude-approval")) { ClaudeApprovalChecks.Run(); return 0; }
+        if (args.Contains("--native")) { NativeAgentChecks.Run(args.FirstOrDefault(a => a is "claude" or "codex" or "team" or "handover")); return 0; } // Claude Code and Codex as themselves in Build and Full mode
+        if (args.Contains("--change-comments")) { ChangeCommentChecks.Run(); return 0; }
+        if (args.Contains("--native-live")) { await NativeAgentChecks.LiveAsync(); return 0; }
+        if (args.Contains("--acp")) { AcpChecks.Run(); return 0; } // added agents over the Agent Client Protocol, with a stand-in agent
         if (args.Contains("--scope")) { await ScopeChecks.RunAsync(args); return 0; }
         if (args.Contains("--voicecontrol")) { VoiceControlChecks.Run(); return 0; }
+        if (args.Contains("--watts")) { var wattsFolder = Directory.CreateTempSubdirectory("agentdeck-watts-").FullName; WattsChecks.Run(wattsFolder); Directory.Delete(wattsFolder, true); return 0; }
+        if (Array.IndexOf(args, "--watts-live") is var wl and >= 0) { WattsChecks.Live(args[wl + 1], args.Contains("--codex-once")); return 0; }
+        if (Array.IndexOf(args, "--team-live") is var tl and >= 0) { TeamRoutingChecks.Live(args[tl + 1]); return 0; }
+        if (Array.IndexOf(args, "--finder-live") is var fl and >= 0) { await FinderChecks.LiveAsync(args[fl + 1], args[fl + 2]); return 0; }
+        if (args.Contains("--surfaces")) { await SurfaceChecks.RunAsync(); return 0; }
         if (args.Contains("--artifacts")) { await ArtifactChecks.RunAsync(); return 0; }
         if (args.Contains("--recovery")) { await RecoveryChecks.RunAsync(); return 0; }
         if (args.Contains("--providers")) { ProviderChecks.Run(); return 0; }
@@ -151,6 +173,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--build-info")) { BuildInfoChecks.Run(); return 0; }
         if (args.Contains("--governor")) { await GovernorChecks.RunAsync(); return 0; }
         if (args.Contains("--memory")) { await MemoryChecks.RunAsync(); return 0; }
+        if (args.Contains("--continuity")) { ContinuityChecks.Run(); return 0; }
         if (args.Contains("--documents")) { await DocumentChecks.RunAsync(); return 0; }
         if (args.Contains("--grok")) { GrokToolChecks.Run(); return 0; }
         if (args.Contains("--video")) { await VideoChecks.RunAsync(); return 0; }
@@ -167,6 +190,8 @@ static async Task<int> RunAsync(string[] args)
         if (Array.IndexOf(args, "--arena-live") is var al and >= 0) { var arenaOk = await ArenaChecks.LiveAsync(args[al + 1]); return args.Contains("--strict") && !arenaOk ? 1 : 0; }
         if (args.Contains("--swarm")) { using var swarmLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await SchedulerChecks.RunAsync(swarmLimit.Token); await OrchestrationChecks.RunAsync(swarmLimit.Token); return 0; }
         if (args.Contains("--lifecycle")) { LifecycleChecks.Run(); return 0; }
+        if (args.Contains("--proof")) { await ProofChecks.RunAsync(); return 0; }
+        if (args.Contains("--background")) { BackgroundChecks.Run(); return 0; }
         if (args.Contains("--swarm-live"))
         {
             var liveFolder = Path.Combine(Path.GetTempPath(), "AgentDeck-swarm-live", Guid.NewGuid().ToString("N"));
@@ -200,25 +225,31 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--intent")) { RoutingIntentChecks.Run(); await DelegationChecks.RunAsync(); return 0; }
         if (args.Contains("--orchestration")) { OrchestrationIntentChecks.Run(); return 0; }
         if (args.Contains("--leadership")) { using var leadLimit = new CancellationTokenSource(TimeSpan.FromMinutes(2)); await LeadershipChecks.RunAsync(leadLimit.Token); return 0; }
-        WorkspaceUiChecks.Run(args.Contains("--browser-local"));
-        RunUltron();
-        VoicesChecks.Run();
-        await GitHubChecks.RunAsync();
-        await CommunicationChecks.RunAsync();
-        await ModelInstallChecks.RunAsync();
-        await ComfyChecks.RunAsync();
-        ConnectorChecks.Run();
-        await ClaudeApprovalChecks.RunAloneAsync();
-        await StatusChecks.RunAsync();
-        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
-        if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
-        LocalSkillChecks.Run();
-        SmartChecks.Run();
+        // The default run in two halves that can go side by side: --first-half and --second-half. Without either, both run.
+        if (!args.Contains("--second-half"))
+        {
+            WorkspaceUiChecks.Run(args.Contains("--browser-local"));
+            RunUltron();
+            VoicesChecks.Run();
+            await GitHubChecks.RunAsync();
+            await CommunicationChecks.RunAsync();
+            await ModelInstallChecks.RunAsync();
+            await ComfyChecks.RunAsync();
+            ConnectorChecks.Run();
+            await ClaudeApprovalChecks.RunAloneAsync();
+            await StatusChecks.RunAsync();
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO") is not null) await ConnectorChecks.LiveComposioAsync();
+            if (Environment.GetEnvironmentVariable("AGENTDECK_LIVE_COMPOSIO_KEY") is { Length: > 0 } composioKey) await ConnectorChecks.LiveComposioKeyAsync(composioKey);
+            LocalSkillChecks.Run();
+            SmartChecks.Run();
+            if (args.Contains("--first-half")) return 0;
+        }
         // The window checks above left their closed database and their settings wired into the probe; later checks use fixture models that must not be probed.
         CapabilityProbe.Store = null; CapabilityProbe.Enabled = () => false; CapabilityProbe.QuickCheck = () => false;
         await JevChecks.RunAsync();
         await GovernorChecks.RunAsync();
         await MemoryChecks.RunAsync();
+        ContinuityChecks.Run();
         await DocumentChecks.RunAsync();
         CapabilityChecks.Run();
         RoutingIntentChecks.Run();

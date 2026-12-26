@@ -38,8 +38,7 @@ internal static class UltronChecks
         Check(!Leads("hi", o with { On = false }) && !Leads("hi", o with { Primary = false }) && !Leads("hi", o with { Python = "missing" }), "Turning Ultron or its primary role off brings the old routing back");
         Check(!Leads("hi", settings: s with { LocalPaused = true }) && !Leads("hi", settings: s with { OffModels = [o.Model] }), "Paused local models and models turned off in Settings also stop Ultron");
         var patch = new AgentProfile("a1", "Patch Smith", "Claude Sonnet");
-        Check(MainWindow.VoiceChoice("Ultron", patch) == "Ultron" && MainWindow.VoiceChoice("Jarvis", patch) is null && MainWindow.VoiceChoice("Ultron", patch with { Id = "model" }) is null
-            && MainWindow.VoiceChoice("Ultron", null) == MainWindow.SmartRouting, "What is said to Ultron goes to Ultron and his model, not to the saved agent picked under the chat");
+        Check(MainWindow.VoiceChoice(patch) is null && MainWindow.VoiceChoice(null) == MainWindow.SmartRouting, "A saved agent picked under the chat stays in charge of what is said out loud");
         Check(UltronClient.Supports(Needs("years ago. But. Has the weather today"), o), "Ultron can take a spoken weather question himself");
         Check(Leads("hi", localOnly: true) && !Leads("hi", o with { BaseUrl = "http://127.0.0.1:20128/v1" }, localOnly: true) && !Leads("hi", o with { Model = "glm:cloud" }, localOnly: true) && !Leads("hi", o with { BaseUrl = "https://api.example.com/v1" }, localOnly: true),
             "A local-only chat refuses a gateway on this PC, an Ollama cloud model and a remote endpoint");
@@ -116,8 +115,23 @@ internal static class UltronChecks
             store.Save("ultron-runtime", o with { On = false });
             Check(window.RoutingBlocker("Ultron")!.Contains("turned off"), "/delegate ultron names why it cannot run");
             Check(!MainWindow.IsCloudPick("Ultron") && MainWindow.ModelLabel(Agent.Ultron, null, null, null, "qwen3.5:9b") == "qwen3.5:9b", "Replies show the model Ultron used");
+            // Settings on a subscription, one agent on its own local model: the agent never touches the plan.
+            store.Save("ultron-runtime", o with { Model = UltronClient.Subscriptions[1].Model, BaseUrl = UltronClient.Subscriptions[1].Url });
+            var plan = new AgentProfile("u1", "On the plan", "Ultron", AgentKit.Auto);
+            var own = new AgentProfile("u2", "On this PC", "Ultron", "qwen3.5:9b");
+            Check(UltronClient.OnSubscription(window.UltronFor(plan)) && window.UltronFor(own) is { Model: "qwen3.5:9b", BaseUrl: UltronClient.OllamaUrl, Secret: null } mine && UltronClient.OnThisPc(mine),
+                "An Ultron agent with its own local worker model runs on that model; one without keeps the model in Settings");
+            Check(window.UltronFor(own with { Worker = "gone:1b" }) is { Model: "gone:1b", BaseUrl: UltronClient.OllamaUrl }, "A missing local model is never replaced by the subscription");
+            Check(window.ThinkerBlocker("Ultron", true, plan)!.Contains("local models only") && window.ThinkerBlocker("Ultron", true, own) is null, "A local-only chat takes the agent on this PC and refuses the one on the plan");
+            var agents = (List<AgentProfile>)typeof(MainWindow).GetField("agentProfiles", Flags)!.GetValue(window)!;
+            agents.AddRange([plan, own]);
+            Check(window.TryAgentProvider(own, true, out var seat, out _) && window.LocalBlocker(seat!) is null && !window.TryAgentProvider(plan, true, out _, out _), "A local-only team seats the agent on this PC only");
+            using (var step = window.ObjectiveToolSession(new Project("p", "P", null, ""), false, seat!, null, null, "x", default))
+                Check(step?.Ultron is { Model: "qwen3.5:9b" } && step.UltronPicks is { Length: 0 }, "Its team steps run on that model with no subscription to fall back to");
+            Check(MainWindow.OwnUltronModel(own) == "qwen3.5:9b" && MainWindow.OwnUltronModel(plan) is null && MainWindow.OwnUltronModel(own with { Thinker = "Codex" }) is null, "Only an Ultron agent with a named local model is kept off the stronger agents");
+            store.Save("ultron-runtime", o with { On = false });
             typeof(MainWindow).GetMethod("ShowUltron", Flags)!.Invoke(window, [window, new System.Windows.RoutedEventArgs()]);
-            Check(Buttons(window).Any(b => b.Content as string == "Turn Ultron on"), "The Ultron page opens in Settings");
+            Check(Buttons(window).Any(b => b.Content as string == "Turn his tools on"), "His page opens in Settings");
         }
         finally { window.Close(); }
     }
@@ -192,17 +206,10 @@ internal static class UltronChecks
                 using (var voice = new System.Speech.Synthesis.SpeechSynthesizer()) { voice.SetOutputToWaveFile(wav, new(16000, System.Speech.AudioFormat.AudioBitsPerSample.Sixteen, System.Speech.AudioFormat.AudioChannel.Mono)); voice.Speak("Ultron, " + raw[1..]); }
                 using var ear = MainWindow.WakeEngine(System.Speech.Recognition.SpeechRecognitionEngine.InstalledRecognizers().First(r => r.Culture.TwoLetterISOLanguageName == "en"), "jarvis", "ultron");
                 ear.SetInputToWaveFile(wav); var said = ear.Recognize();
-                Check(said is not null && MainWindow.IsWake(said) && MainWindow.Called(said.Text) == "Ultron", "A spoken request wakes Ultron");
+                Check(said is not null && MainWindow.IsWake(said), "A spoken request wakes him");
                 var start = entries.Count; var clock = System.Diagnostics.Stopwatch.StartNew();
-                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio), "Ultron");
-                JarvisPanel Hud() => (JarvisPanel)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
-                var web = (Microsoft.Web.WebView2.Wpf.WebView2?)null;
-                Pump(() => { web ??= typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window) is JarvisPanel ui ? (Microsoft.Web.WebView2.Wpf.WebView2)typeof(JarvisPanel).GetField("web", Flags)!.GetValue(ui)! : null; return answer.IsCompleted || web?.CoreWebView2 is not null && clock.Elapsed.TotalSeconds > 6; });
-                if (web?.CoreWebView2 is { } core)
-                {
-                    using var shot = File.Create(Path.Combine(folder, "hud.png")); var capture = core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, shot);
-                    Pump(() => capture.IsCompleted); Console.WriteLine("  HUD: " + shot.Name);
-                }
+                var answer = window.WakeAsync(MainWindow.WakeAudio(said!.Audio));
+                WattsCompanion Hud() => (WattsCompanion)typeof(MainWindow).GetField("jarvisUi", Flags)!.GetValue(window)!;
                 Pump(() => answer.IsCompleted); answer.GetAwaiter().GetResult();
                 entries = (List<Entry>)typeof(MainWindow).GetField("entries", Flags)!.GetValue(window)!;
                 foreach (var e in entries.Skip(start)) Console.WriteLine($"  [{e.Author}] {e.Text.ReplaceLineEndings(" ")}");
@@ -239,7 +246,7 @@ internal static class UltronChecks
         string? asked = null;
         using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         using var handOff = new WorkspaceSession { Needs = TaskNeeds.Analyze("ask", null, false), ProjectId = "hand-off", Goal = "Use ask_agent to ask which is larger, 9.11 or 9.9, and tell me its answer.", Ultron = window.UltronSettings, UltronHome = Path.Combine(folder, "ultron"),
-            Invoke = (_, _, _) => Task.FromResult("Error: unexpected"), Approve = (_, _, _) => Task.FromResult((false, "Error: unexpected")), Stop = limit.Token,
+            Invoke = (_, _, _) => Task.FromResult("Error: unexpected"), Approve = (_, _, _, _) => Task.FromResult((false, "Error: unexpected")), Stop = limit.Token,
             Delegate = (task, _) => { asked = task; return Task.FromResult("Stub answered:\n9.9 is larger"); } };
         WorkspaceSession.Current.Value = handOff;
         var handed = UltronClient.RunAsync("", _ => { }, limit.Token);

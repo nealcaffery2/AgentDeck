@@ -17,6 +17,11 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Thickness RowMargin => SidebarState.Sessions.Contains(Id) ? new(30, 0, 2, 0) : new(2, 0, 2, 0);
     [System.Text.Json.Serialization.JsonIgnore] public string FolderGlyph => SidebarState.Collapsed.Contains(Id) ? "\uE8B7" : "\uE838";
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.FontWeight TitleWeight => SidebarState.Folders.Contains(Id) ? System.Windows.FontWeights.Medium : System.Windows.FontWeights.Normal;
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Working => Marked(SidebarState.Running) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+    // A closed folder shows the marks of its sessions, or nobody sees that one needs them.
+    private bool Marked(HashSet<string> ids) => ids.Contains(Id) || SidebarState.Collapsed.Contains(Id) && SidebarState.ParentOf.Any(s => s.Value == Id && ids.Contains(s.Key));
+    [System.Text.Json.Serialization.JsonIgnore] public string WorkingWord => Marked(SidebarState.Waiting) || Marked(SidebarState.Asking) ? "Needs you" : "Working";
+    [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Broken => Marked(SidebarState.Failed) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
     [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : "Chats";
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
@@ -35,7 +40,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
     public bool IsVideo => Media.VideoType(System.IO.Path.GetExtension(Path));
     public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · speech transcribed on send" : $"{Bytes:N0} bytes";
 }
-internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false, ToolProgress[]? Steps = null, WorkItem[]? Checklist = null);
+internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false, ToolProgress[]? Steps = null, WorkItem[]? Checklist = null, Proof? Proof = null, bool Phone = false); // Phone: written on the phone page
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = true,
@@ -50,6 +55,8 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     bool WorldMonitor = false, string WorldMonitorDir = "",
     // Computer use on this PC: risky (the default, ask only before sending, buying, deleting, moving or recording, like Opensky), ask (per app), always, or never.
     string ComputerUse = "risky",
+    // The stricter desktop executor: DesktopRisk approvals, change receipts, no blind repeats, takeover watch, stop key and computer_wait. Off by default.
+    bool DesktopEngine = false,
     bool JevPrivacy = false, bool JevScreen = false, bool CodeMode = false,
     // Effort: Auto sizes the model to the task; Low, Medium, High and Max fix model size, reasoning effort and how many agents work at once.
     // BypassPermissions: every tool, command, download and connector action runs without an approval card.
@@ -74,7 +81,12 @@ internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = fal
     // Browser tasks in a chat go to that browser unless the words say otherwise (BrowserChoice). Only the Settings window changes it.
     bool OwnBrowserFirst = false,
     // A lesson an agent writes is tried on a local model (LessonTrial) and joins the field guide only when the user keeps it.
-    bool TestLessons = false);
+    bool TestLessons = false,
+    // Watts (Jarvis's face): the small orb instead of the character, a bare "Watts" also waking him, staying on screen between turns,
+    // and a folder of recorded voice lines (VoicePack).
+    bool WattsCompact = false, bool WattsBareWake = false, bool WattsStay = false, string? VoicePackDir = null,
+    // His floating window: height in screen units, above other windows, and speech bubbles.
+    double WattsSize = 180, bool WattsTop = true, bool WattsBubbles = true);
 internal sealed record LimitWindow(string Label, double? UsedPercent, DateTimeOffset? ResetsAt, string? Status = null)
 {
     public static string Name(int? minutes) => minutes switch

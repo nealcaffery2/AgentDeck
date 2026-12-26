@@ -63,7 +63,7 @@ public partial class MainWindow
         var browserFirst = Pick(new[] { "AgentDeck's browser", "My own browser" }, settings.OwnBrowserFirst ? "My own browser" : "AgentDeck's browser");
         AutomationProperties.SetName(browserFirst, "Default browser for tasks");
         var browserFirstNote = Note("With My own browser, a chat task that needs a web page runs there, and the agent acts as you in every account you are signed in to. " +
-            "Say \"in the AgentDeck browser\" to keep one task out of it. Routines, teams, read-only agents and local-only chats always use AgentDeck's browser.");
+            "Say \"in the AgentDeck browser\" to keep one task out of it. Teams, read-only agents and local-only chats always use AgentDeck's browser, and routines use no browser.");
         ownBrowser.SelectionChanged += (_, _) => ShowOwnBrowser();
         ShowOwnBrowser();
         var control = new CheckBox { Content = Wrapped("Let agents control the browser (click, type, navigate in the Browser tab)"),
@@ -82,6 +82,7 @@ public partial class MainWindow
             ToolTip = "Runs a short check the first time a model build is used. A model that only claims tool calling is then not given tool tasks." };
         var localFirst = new CheckBox { Content = Wrapped("When a local model fails a task, try one other proven local model before a cloud agent"), IsChecked = settings.LocalFirstRecovery };
         var computer = ComputerUsePick();
+        var desktopEngine = new CheckBox { Content = Wrapped("Stricter desktop control: asks in more cases even when apps need no approval, checks that each action changed something, stops when you move the mouse or type, and adds the stop key Ctrl+Alt+Backspace." + (stopKeyNote.Length > 0 ? " " + stopKeyNote : "")), IsChecked = settings.DesktopEngine };
 
         // Appearance: the current theme by name, one row of swatches, and the rest behind "Show all".
         var userName = new TextBox { Tag = "Your name", Text = settings.UserName, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Shown above every message you send, in personal and team projects." };
@@ -138,7 +139,7 @@ public partial class MainWindow
         var model = Pick(roster.Models.Where(m => m.Source == "local" || m.Id == settings.LocalModel || m.Name == settings.LocalModel).Select(x => x.Label).Prepend("Automatic").ToArray(), roster.Models.FirstOrDefault(m => m.Id == settings.LocalModel || m.Name == settings.LocalModel)?.Label ?? "Automatic");
         var concurrency = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.ObjectiveConcurrency, 1, 3));
         var escalate = new CheckBox { Content = Wrapped("When a model fails at a task, hand it to a better-suited model automatically"), IsChecked = settings.AutoEscalation,
-            ToolTip = "Missing tools, answers without acting, or a context limit move the task on. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
+            ToolTip = "Missing tools, answers without acting, errors, or code that fails the project's check move the task on, and the model that finishes leaves the other a short lesson in MODEL_LESSONS.md. Permission denials and refusals never do. An agent you named with /delegate is never swapped." };
         var perAgent = Pick(new[] { 1, 2, 3 }, Math.Clamp(settings.MaxFailedAttemptsPerAgent, 1, 3));
         var totalTries = Pick(new[] { 2, 3, 4, 5, 6 }, Math.Clamp(settings.MaxTotalAttempts, 2, 6));
         var style = Pick(Smart.OutputStyles, settings.OutputStyle);
@@ -220,9 +221,9 @@ public partial class MainWindow
         restartNow.Click += (_, _) => RestartForUpdate(restartNow, new RoutedEventArgs());
 
         // Jarvis
-        var jarvisOn = new CheckBox { Content = Wrapped("Turn on Jarvis: say \u201CJarvis\u201D or \u201CHey Jarvis\u201D (or click the Jarvis button), then ask for anything"), IsChecked = settings.Jarvis };
+        var jarvisOn = new CheckBox { Content = Wrapped("Talk to Watts: say \u201CHey Watts\u201D or \u201CJarvis\u201D (or click him), then ask for anything"), IsChecked = settings.Jarvis };
         var jarvisVoice = JarvisVoicePick();
-        var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CJarvis, stop\u201D to cut him off or cancel a run.");
+        var jarvisNote = Note("He listens for his name with Windows speech recognition and speaks with a voice that runs on this PC. Only what you ask him goes to the agents, through smart routing, like a typed message. Say \u201CHey Watts, stop\u201D to cut him off or cancel a run.");
         var jarvisTest = HearVoiceButton(jarvisVoice);
         // Big voices: Fish Audio or Higgs Audio, run on this PC or on another of your PCs over Tailscale.
         var engineOf = VoiceEngines.ToDictionary(v => v.Name, v => v.Id);
@@ -235,17 +236,17 @@ public partial class MainWindow
         var jarvisServer = new TextBox { Tag = "Blank runs the voice on this PC", Text = settings.JarvisServer, Margin = new Thickness(0, 4, 0, 8), ToolTip = "Blank runs the voice on this PC. To use a voice running on another of your PCs, type its Tailscale address, for example http://100.87.144.23:7861" };
         System.Windows.Automation.AutomationProperties.SetName(jarvisServer, "Voice server address");
         var jarvisShare = new CheckBox { Content = Wrapped($"Let my other PCs use this PC's voice over Tailscale (port {VoicePort}, tailnet only)"), IsChecked = settings.JarvisShare };
-        var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in the HUD (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
+        var godsEye = new CheckBox { Content = Wrapped($"Show the Gods Eye View globe in his dashboard (runs it on this PC, port {GodsEyePort})"), IsChecked = settings.GodsEye };
         var godsEyeDir = new TextBox { Tag = "God's Eye View folder", Text = settings.GodsEyeDir.Trim() is { Length: > 0 } gd ? gd : GodsEyeDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The Gods Eye View checkout (the folder with package.json). Install it with Voice\\..\\GodsEye\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(godsEyeDir, "Gods Eye View folder");
-        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the HUD and drivable by Jarvis through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
-        var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in the HUD (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
+        var godsEyeNote = Note("A Cesium 3D globe (Bilawal Sidhu, MIT) embedded in the dashboard and drivable by Watts through its MCP. Run GodsEye\\install.ps1 once to fetch, build and register it; needs Node.js 24+. Full imagery needs your own Cesium ion or Google Maps key, entered in the globe's own POWER UP panel.");
+        var worldMonitor = new CheckBox { Content = Wrapped($"Show World Monitor in his dashboard (runs it on this PC, port {WorldMonitorPort})"), IsChecked = settings.WorldMonitor };
         var worldMonitorDir = new TextBox { Tag = "World Monitor folder", Text = settings.WorldMonitorDir.Trim() is { Length: > 0 } wd ? wd : WorldMonitorDirOrDefault(settings), Margin = new Thickness(0, 4, 0, 6), ToolTip = "The World Monitor checkout (the folder with package.json). Install it with WorldMonitor\\install.ps1; blank uses the default folder." };
         System.Windows.Automation.AutomationProperties.SetName(worldMonitorDir, "World Monitor folder");
-        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the HUD's World panel; Jarvis reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
+        var worldMonitorNote = Note("A live global-intelligence dashboard (Elie Habib, AGPL-3.0) shown as the dashboard's World panel; Watts reads its news, markets, conflict, hazard and risk data through its MCP. Run WorldMonitor\\install.ps1 once to fetch it and register the MCP; needs Node.js 24+. No key needed; a World Monitor Pro key (install.ps1 -ApiKey) adds country briefs, risk scores and search.");
         var engineInstall = new Button { Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         // Voice cloning: Fish Audio or Higgs Audio copy the voice in a short clip you choose; Whisper writes down what the clip says.
-        var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Jarvis should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
+        var cloneClip = new TextBox { Tag = "Voice clip, 10 to 30 seconds", Text = settings.JarvisClip, Margin = new Thickness(0, 4, 0, 6), ToolTip = "A clean 10 to 30 second recording of the voice Watts should copy (wav, mp3, m4a or flac). Blank uses the voice picked above." };
         System.Windows.Automation.AutomationProperties.SetName(cloneClip, "Voice clip to clone");
         var cloneText = new TextBox { Tag = "What the clip says", Text = settings.JarvisClipText, Margin = new Thickness(0, 4, 0, 6), TextWrapping = TextWrapping.Wrap, MinHeight = 54, ToolTip = "Exactly what the clip says. Filled in for you; fix any wrong words." };
         System.Windows.Automation.AutomationProperties.SetName(cloneText, "What the voice clip says");
@@ -253,7 +254,7 @@ public partial class MainWindow
         var cloneBrowse = new Button { Content = "Choose a voice clip\u2026", Style = quiet, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
         cloneBrowse.Click += async (_, _) =>
         {
-            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Voice clip for Jarvis", Filter = "Audio|*.wav;*.mp3;*.m4a;*.flac;*.ogg" };
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Voice clip for Watts", Filter = "Audio|*.wav;*.mp3;*.m4a;*.flac;*.ogg" };
             if (dialog.ShowDialog(this) != true) return;
             cloneClip.Text = dialog.FileName;
             cloneBrowse.IsEnabled = false; cloneText.Text = "Listening to the clip\u2026";
@@ -270,8 +271,8 @@ public partial class MainWindow
             StatusPill.Watch(enginePill, "Voice engine", VoiceEngineCheck(picked.Id, installed, jarvisServer.Text.Trim()));
             engineInstall.Content = installed ? "Reinstall on this PC" : "Install on this PC";
             engineInstall.Visibility = picked.Id == "kokoro" ? Visibility.Collapsed : Visibility.Visible;
-            // Pocket speaks its one saved clone, so the list below it is only the Kokoro voice used if the voice server is down.
-            voiceLabel.Text = picked.Id == "pocket-jarvis" ? "Backup voice (Jarvis speaks in the cloned voice)" : "Voice";
+            // This list is used when the voice picked above can't speak.
+            voiceLabel.Text = "Backup voice";
         }
         jarvisEngine.SelectionChanged += (_, _) => ShowEngine();
         jarvisServer.TextChanged += (_, _) => ShowEngine();
@@ -291,7 +292,7 @@ public partial class MainWindow
             settings = settings with { CodexPaused = codex.IsChecked == true, ClaudePaused = claude.IsChecked == true, ClaudeCreditsOff = credits.IsChecked == true,
                 LocalPaused = local.IsChecked == true, BrowserAccess = browser.IsChecked == true, OwnBrowser = PickedBrowser().Id, OwnBrowserFirst = browserFirst.SelectedIndex == 1, BrowserControl = control.IsChecked == true, GrokTools = grokTools.IsChecked == true,
                 GoingDarkTor = darkTor.IsChecked == true, TorMode = (string)torMode.SelectedItem, TorDir = torDir.Text.Trim(),
-                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
+                VpnClient = VpnOf(vpn), WireguardConf = wgConf.Text.Trim(), GoingDarkAllowRental = darkRental.IsChecked == true, TelemetryOff = telemetryOff.IsChecked == true, ComputerUse = ComputerUseOf(computer), DesktopEngine = desktopEngine.IsChecked == true, SetupComplete = true, Mode = mode.SelectedItem as string ?? settings.Mode,
                 ObjectiveConcurrency = concurrency.SelectedItem is int count ? count : settings.ObjectiveConcurrency,
                 AutoEscalation = escalate.IsChecked == true,
                 MaxFailedAttemptsPerAgent = perAgent.SelectedItem is int each ? each : settings.MaxFailedAttemptsPerAgent,
@@ -317,6 +318,7 @@ public partial class MainWindow
             this.notify = readNotify();
             store.Save("notify", this.notify);
             store.Save("settings", settings);
+            SyncDesktopEngine();
             ApplyJarvis();
             ApplyGoingDark();
             FollowBrainSwitch();
@@ -550,6 +552,7 @@ public partial class MainWindow
         var providersPage = Page("Providers", "\uE99A", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, local models {(local.IsChecked == true ? "paused" : "on")}");
         providersPage.Children.Add(intro);
         Section(providersPage, "Cloud agents", [.. AgentSignInRows(), codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]]);
+        Section(providersPage, "Added agents", AddedAgentRows());
         var openRouterNote = Note("Every OpenRouter model the key can use, including vision, image and speech. Popular picks stay at the top. Sign in, no key to copy.");
         Section(providersPage, "More cloud models", OpenRouterRow(openRouterNote, RefreshKeys), openRouterNote,
             new TextBlock { Text = "Venice", Margin = new Thickness(0, 8, 0, 4) }, veniceKey);
@@ -560,7 +563,6 @@ public partial class MainWindow
             new TextBlock { Text = "Default local model" }, model, findModels, llm[3], llm[4], verify, probe, localFirst,
             Fold("Ollama", "Free local models, served on this PC", OllamaCheck(), OllamaGet()),
             Fold("Local servers", "LM Studio, TensorFold, Lemonade, llama.cpp or Magnitude on this PC", LocalServersCheck(), servers, detect, serversNote));
-        BuildUltronPage(Page("Ultron", "\uE945", UltronSummary));
         // Hermes is part of AgentDeck, not a connector. Its page saves on its own, so Save above does not apply to it.
         BuildHermesPage(Page("Hermes", "\uE99A", HermesSummary));
 
@@ -586,7 +588,7 @@ public partial class MainWindow
 
         Group("Privacy and control");
         Section(Page("Computer and browser", "\uE7F4", () => $"Computer use {ComputerUseOf(computer)}, own browser {OnOff(browser)}, browser control {OnOff(control)}"), "What agents may use",
-            new TextBlock { Text = "Computer use" }, computer, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
+            new TextBlock { Text = "Computer use" }, computer, desktopEngine, browser, ownBrowser, ownBrowserNote, new TextBlock { Text = "Default browser for tasks" }, browserFirst, browserFirstNote, control, trustedNote, trusted, searxNote, searx);
         // Turning it on here uses the Tor and VPN choices on this page, so they are applied first.
         darkToggle.Click += (_, e) =>
         {
@@ -601,8 +603,12 @@ public partial class MainWindow
         Section(Page("Run recorder", "\uE9D9", () => telemetryOff.IsChecked == true ? "Off" : "On"), "Flight logs",
             Note("AgentDeck logs each run's plan, decisions, tool names and failures on this PC so a bad run can be traced. Prompts, tool arguments and results are never recorded."), telemetryOff);
 
-        Group("Jarvis and HUD");
-        Section(Page("Jarvis", "\uE720", () => jarvisOn.IsChecked != true ? "Off" : engineOf[(string)jarvisEngine.SelectedItem] == "pocket-jarvis" ? "On, cloned Jarvis voice" : $"On, {jarvisVoice.SelectedItem} voice"), "Voice assistant", jarvisOn, voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
+        Group("Assistant");
+        var wattsPage = Page("Watts", "\uE720", () => (jarvisOn.IsChecked == true ? "On" : "Off") + ", " + UltronSummary());
+        Section(wattsPage, "Watts", jarvisOn);
+        Section(wattsPage, "On your desktop", WattsOnScreen());
+        BuildUltronPage(wattsPage);
+        Section(wattsPage, "Voice and dashboard", voiceLabel, jarvisVoice, jarvisTest, jarvisNote,
             new TextBlock { Text = "Voice engine" }, jarvisEngine, enginePill, engineNote, engineInstall, new TextBlock { Text = "Voice server (blank = this PC)" }, jarvisServer, jarvisShare,
             new TextBlock { Text = "Clone a voice (optional)" }, cloneClip, cloneBrowse, new TextBlock { Text = "What the clip says" }, cloneText, cloneNote,
             new TextBlock { Text = "Gods Eye View globe (optional)" }, godsEye, godsEyeDir, godsEyeNote,
@@ -615,7 +621,7 @@ public partial class MainWindow
         Section(lookPage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
         Section(lookPage, "Sounds and alerts", notifyUi);
-        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
+        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Watts carry on. Right-click the tray icon to quit."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
             Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch, testLessons, LessonList());
@@ -629,7 +635,7 @@ public partial class MainWindow
 
         var updatesPage = Page("Updates and help", "\uE895", () => $"{BuildLabel}, update notices {OnOff(notify)}");
         Section(updatesPage, "This build", updateStatus, notify, new TextBlock { Text = "Look for builds in (optional)" }, updateFolder, checkNow, restartNow);
-        Section(updatesPage, "Help", Note("Setup walks through sign-in, local models, apps, privacy, Jarvis and your look again. Each step saves as you go."), runSetup);
+        Section(updatesPage, "Help", Note("Setup walks through sign-in, local models, apps, privacy, Watts and your look again. Each step saves as you go."), runSetup);
 
         var target = pages.FirstOrDefault(p => p.Title == open);
         if (target.Row is not null) opened = target.Row;
@@ -729,7 +735,7 @@ public partial class MainWindow
     {
         var pick = new ComboBox { ItemsSource = JarvisVoices.Select(JarvisVoiceName).ToArray(), SelectedItem = JarvisVoiceName(settings.JarvisVoice),
             Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 12) };
-        AutomationProperties.SetName(pick, "Jarvis voice");
+        AutomationProperties.SetName(pick, "Watts backup voice");
         return pick;
     }
 

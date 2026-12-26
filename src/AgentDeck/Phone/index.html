@@ -160,6 +160,12 @@ summary svg{width:14px;height:14px;transition:transform .15s}[open]>summary svg{
 #box:focus-within{border-color:var(--mint)}
 #go{background:var(--mint);color:var(--ink)}
 #go.stop{background:var(--control);color:var(--text)}
+#alerts{min-height:44px;color:var(--mint);font-size:14px;font-weight:600}
+#pair form{padding:calc(var(--top) + 14px) 20px 20px}
+#pair p{color:var(--muted);margin:14px 0}
+#pair label{display:block;font-weight:600;margin:22px 0 8px}
+#code{width:9em;height:52px;border-radius:26px;border:0;background:var(--panel);padding:0 20px;font-size:22px;letter-spacing:.12em}
+#pair .pill{display:block;margin-top:16px;min-width:9em}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -168,7 +174,7 @@ summary svg{width:14px;height:14px;transition:transform .15s}[open]>summary svg{
   <section class="view" id="home">
     <header>
       <div class="titles"><button class="round" id="up" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><h1 id="title">AgentDeck</h1></div>
-      <div id="link" class="off" role="status">Connecting</div>
+      <div id="top"><div id="link" class="off" role="status">Connecting</div><button id="alerts" hidden></button></div>
       <input id="find" type="search" placeholder="Search chats" aria-label="Search chats" autocomplete="off">
     </header>
     <div class="scroll" id="list"><div id="needs"></div><div id="rows"></div><div id="page" hidden></div></div>
@@ -177,11 +183,11 @@ summary svg{width:14px;height:14px;transition:transform .15s}[open]>summary svg{
   </section>
   <section class="view" id="chat" hidden>
     <div id="bar">
-      <button class="round" id="back" aria-label="All chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <button class="round" id="back" aria-label="All chats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="dot yellow" id="more" hidden></span></button>
       <div id="who"></div>
       <select id="model" class="field" aria-label="Model"></select>
     </div>
-    <div class="scroll" id="scroll"><div id="thread"></div><div id="live" hidden><i></i><span></span></div></div>
+    <div class="scroll" id="scroll"><div id="thread"></div><div id="asks" aria-live="polite"></div><div id="live" hidden><i></i><span></span></div></div>
     <form id="say">
       <div id="note" role="status" hidden></div>
       <div id="tray" hidden></div>
@@ -191,6 +197,17 @@ summary svg{width:14px;height:14px;transition:transform .15s}[open]>summary svg{
         <textarea id="text" rows="1" aria-label="Message" enterkeyhint="enter"></textarea>
         <button class="round" id="go" type="submit"></button>
       </div>
+    </form>
+  </section>
+  <section class="view" id="pair" hidden>
+    <form id="enter">
+      <h1>Pair this phone</h1>
+      <p>On an iPhone, first tap Share, then Add to Home Screen, and open AgentDeck from there.</p>
+      <p>On the PC, open Connectors in AgentDeck and press Pair a phone under Phone access. It shows 6 digits.</p>
+      <label for="code">The 6 digits</label>
+      <input id="code" inputmode="numeric" autocomplete="off" maxlength="7" required>
+      <button class="pill go">Pair</button>
+      <p id="why" role="alert"></p>
     </form>
   </section>
 </div>
@@ -284,7 +301,13 @@ const TABS = {
   usage: ['Usage', '<path d="M5 20v-7M12 20V4M19 20v-11"/>'],
   settings: ['Settings', '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.600"/><circle cx="8" cy="17" r="2.600"/>'],
 };
-const svg = paths => { const t = document.createElement('template'); t.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + paths + '</svg>'; return t.content.firstChild; };
+const svg = paths => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  n.setAttribute('viewBox', '0 0 24 24'); n.setAttribute('aria-hidden', 'true');
+  const parsed = new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">' + paths + '</svg>', 'image/svg+xml');
+  n.append(...parsed.documentElement.childNodes);
+  return n;
+};
 const NEXT = '<path d="M9 5l7 7-7 7"/>';
 let tab = 'chats', sub = '', pageDrawn = '', pages = {}, asks = 0;
 for (const [id, [name, icon]] of Object.entries(TABS)) {
@@ -425,35 +448,39 @@ function drawPage(d) {
 
 async function call(path, body) {
   const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AgentDeck': '1' }, body: JSON.stringify(body) } : { cache: 'no-store' });
+  if (r.status === 401) throw new Error('pair');
   if (!r.ok) throw new Error(r.status === 403 ? 'refused' : 'failed');
-  return r.json();
+  return r.status === 204 ? null : r.json();
 }
+const mark = async text => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))), x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+function still(it) { it.inert = true; clearTimeout(it.waits); it.waits = setTimeout(() => it.inert = false, 700); }
 
 function askCard(a, showChat) {
   const card = el('div', 'ask');
-  if (showChat) { const from = el('button', 'from', a.chatName); from.onclick = () => location.hash = a.chat; card.append(from); }
+  if (showChat && a.chatName) { const from = el(a.chatId || a.chat ? 'button' : 'div', 'from', a.chatName); if (a.chatId || a.chat) from.onclick = () => location.hash = a.chatId || a.chat; card.append(from); }
   card.append(el('div', 'title', a.title));
+  if (!a.phone) { card.append(el('div', 'note', 'Waiting for you on the PC')); return card; }
   if (a.detail) card.append(a.kind === 'approval' ? el('pre', '', el('code', '', a.detail)) : inline(el('div', 'note'), a.detail));
   const problem = el('div', 'note', a.note || ''); problem.setAttribute('role', 'status'); problem.hidden = !a.note;
-  const send = async (choice, text) => {
+  const send = async (allow, text) => {
     card.querySelectorAll('button,input').forEach(b => b.disabled = true);
     let status = '';
-    try { status = (await call('/answer', { id: a.id, choice, text })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+    try { status = (await call('/answer', { id: a.id, seen: await mark([a.title, a.detail, a.note, ...(a.options || [])].join('\0')), allow, text })).status; } catch { status = 'Could not reach your PC. Try again.'; }
     if (status) { problem.textContent = status; problem.hidden = false; card.querySelectorAll('button,input').forEach(b => b.disabled = false); return; }
     drawn = homeDrawn = ''; load();
   };
   const acts = el('div', 'acts');
   const pill = (label, go, act) => { const b = el('button', 'pill' + (go ? ' go' : ''), label); b.type = 'button'; b.onclick = act; acts.append(b); };
-  if (a.kind === 'approval') {
-    pill('Deny', false, () => send('deny'));
-    if (a.canAllow) pill('Allow', true, () => send('allow'));
-  } else if (a.kind === 'question' && showChat) pill('Answer', true, () => location.hash = a.chat);
-  else if (a.kind === 'question') {
-    a.options.forEach((o, i) => { const b = el('button', 'pick', el('span', '', String.fromCharCode(65 + i)), el('span', '', o)); b.type = 'button'; b.onclick = () => send('option', o); card.append(b); });
+  if (a.kind === 'approval' || !a.options?.length) {
+    pill('Deny', false, () => send(false));
+    if (a.canAllow) pill('Allow once', true, () => send(true));
+  } else if (showChat) pill('Answer', true, () => location.hash = a.chatId || a.chat);
+  else {
+    a.options.forEach((o, i) => { const b = el('button', 'pick', el('span', '', String.fromCharCode(65 + i)), el('span', '', o)); b.type = 'button'; b.onclick = () => send(true, o); card.append(b); });
     const box = el('input'); box.placeholder = 'Type an answer'; box.setAttribute('aria-label', 'Your answer'); box.maxLength = 2000; box.enterKeyHint = 'send';
-    box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); send('text', box.value); } };
+    box.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(true, box.value); } };
     card.append(box);
-    pill('Skip', false, () => send('skip')); pill('Send answer', true, () => send('text', box.value));
+    pill('Skip', false, () => send(false)); pill('Send answer', true, () => send(true, box.value));
   }
   card.append(problem); if (acts.childNodes.length) card.append(acts);
   return card;
@@ -609,7 +636,7 @@ function drawChat(t) {
 }
 function busy(on) {
   const go = $('go'), mode = on ? 'stop' : 'send';
-  if (go.dataset.mode !== mode) { go.dataset.mode = mode; go.className = 'round' + (on ? ' stop' : ''); go.innerHTML = on ? SQUARE : UP; go.setAttribute('aria-label', on ? 'Stop' : 'Send'); }
+  if (go.dataset.mode !== mode) { go.dataset.mode = mode; go.className = 'round' + (on ? ' stop' : ''); go.replaceChildren(svg(on ? '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/>' : '<path d="M12 19V5M6 11l6-6 6 6"/>')); go.setAttribute('aria-label', on ? 'Stop' : 'Send'); still(go); }
   go.disabled = sending || !on && !$('text').value.trim() && !tray().length;
 }
 function say(chat, note) { notes[chat] = note; if (chat === open) { $('note').textContent = note; $('note').hidden = !note; } }
@@ -623,6 +650,8 @@ async function load() {
     $('link').className = ''; $('link').textContent = 'Connected' + (d.pc ? ' to ' + d.pc : '');
     if (!chat) asks = at === 'chats' ? d.asks.length : d.asks;
     if (!chat) drawTabs();
+    $('alerts').hidden = !('serviceWorker' in navigator && 'PushManager' in window);
+    if (d.alerts !== undefined) $('alerts').textContent = d.alerts ? 'Turn off alerts' : 'Turn on alerts';
     if (!chat && at !== 'chats') drawPage(pages[at] = d.data);
     else if (!chat) { state = d; drawHome(); }
     else if (chat[0] === '+') state = d; // not a chat yet: the first message makes it
@@ -630,10 +659,19 @@ async function load() {
     else { drawChat(d); if (notes.offline) { notes.offline = false; say(chat, ''); } }
   } catch (e) {
     if (mine !== turn) return;
-    const why = e.message === 'refused' ? 'This phone is not signed in as the owner' : 'Your PC is offline or AgentDeck is closed';
+    if (e.message === 'pair' || e.message === 'refused') return lock(e.message === 'pair');
+    const why = 'Your PC is offline or AgentDeck is closed';
     $('link').className = 'off'; $('link').textContent = why;
     if (chat) { notes.offline = true; say(chat, why); }
   }
+}
+function lock(pairing) {
+  state = { chats: [], asks: [] }; open = null; drawn = homeDrawn = pageDrawn = ''; notes = {}; drafts = {}; loadedFor = null;
+  for (const id of ['needs', 'rows', 'asks', 'thread', 'who', 'note', 'page']) $(id)?.replaceChildren();
+  $('text').value = $('find').value = ''; $('alerts').hidden = true;
+  history.replaceState(null, '', '/');
+  $('pair').hidden = !pairing; $('home').hidden = pairing; $('chat').hidden = true;
+  $('link').className = 'off'; $('link').textContent = pairing ? 'Not paired' : 'This device may not open AgentDeck';
 }
 function route() {
   if (open) drafts[open] = $('text').value;
@@ -659,7 +697,7 @@ function route() {
 function size() { const t = $('text'); t.style.height = '44px'; t.style.height = t.scrollHeight + 'px'; }
 
 $('text').oninput = () => { size(); busy($('go').dataset.mode === 'stop'); };
-$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); $('say').requestSubmit(); } };
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && matchMedia('(hover:hover)').matches) { e.preventDefault(); if ($('go').dataset.mode === 'send') $('say').requestSubmit(); } }; // Enter sends, it never stops
 $('say').onsubmit = async e => {
   e.preventDefault();
   if (sending) return;
@@ -679,7 +717,7 @@ async function send(chat, prompt, stop, typed) {
     else if (!stop) {
       if (typed) { drafts[chat] = ''; delete trays[chat]; }
       delete chosen[chat];
-      if (chat === open) { if (typed) { $('text').value = ''; size(); drawTray(); } loadedFor = null; if (r.id && r.id !== chat) location.replace('#' + r.id); }
+      if (chat === open) { if (typed && $('text').value.trim() === prompt) { $('text').value = ''; size(); drawTray(); } loadedFor = null; if (r.id && r.id !== chat) location.replace('#' + r.id); }
     }
   } catch (e) { say(chat, e.message === 'failed' && files.length ? 'Your PC could not take those files. Try fewer or smaller ones.' : 'Could not reach your PC. ' + (typed ? 'Your message is still here.' : 'Try again.')); }
   sending = false; busy(stop); load();
@@ -717,9 +755,34 @@ $('pick').onchange = async () => {
 };
 $('new').onclick = () => location.hash = '+';
 $('up').onclick = () => location.hash = '/' + [tab, ...sub.split('/')].slice(0, -1).join('/');
+$('alerts').onclick = async () => {
+  const on = !state.alerts; let why = '';
+  $('alerts').disabled = true;
+  try {
+    if (on && await Notification.requestPermission() !== 'granted') throw 'Your phone blocks alerts for this page. Allow them in its settings.';
+    await navigator.serviceWorker.register('/sw.js');
+    const push = (await navigator.serviceWorker.ready).pushManager, old = await push.getSubscription();
+    if (old) await old.unsubscribe();
+    let address = null;
+    if (on) {
+      const { key } = await call('/alerts');
+      address = (await push.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)) })).endpoint;
+    }
+    why = (await call('/alerts', { address })).status;
+  } catch (e) { why = typeof e === 'string' ? e : 'Alerts could not be changed. Try again.'; }
+  $('alerts').disabled = false; say(null, why); load();
+};
+$('enter').onsubmit = async e => {
+  e.preventDefault();
+  let status = '';
+  try { status = (await call('/pair', { code: $('code').value.replace(/\D/g, '') })).status; } catch { status = 'Could not reach your PC. Try again.'; }
+  $('why').textContent = status; $('code').value = '';
+  if (!status) { $('pair').hidden = true; $('home').hidden = false; load(); }
+};
 $('back').onclick = () => location.hash = '';
 $('find').oninput = drawHome;
 addEventListener('hashchange', route);
+if (navigator.serviceWorker) navigator.serviceWorker.onmessage = () => location.hash = '';
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 // iOS does not shrink the page for its keyboard. It slides the page up under it, often after the resize, so follow both the size and the place of what is visible.
 if (window.visualViewport) {

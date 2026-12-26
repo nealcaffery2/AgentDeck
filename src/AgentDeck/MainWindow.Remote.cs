@@ -8,9 +8,9 @@ using System.Windows;
 namespace AgentDeck;
 
 // Phone access: a small page on 127.0.0.1 that `tailscale serve` publishes to your tailnet only (never funnel).
-// Requests must carry Tailscale's identity header, which only the serve proxy adds. The proxy adds it to every request from the owner's phone,
-// so a change must also carry X-AgentDeck: another site's page cannot add that without a preflight this server never answers.
-// The page and its API are in MainWindow.Phone.cs.
+// Tailscale's proxy adds the identity header to every request from a signed-in device, so also to one that another website open on that phone
+// sends. The header says whose phone asks, never which page: RemoteRefused checks that the request names this PC's own address and that a change
+// comes from this page itself. MainWindow.Phone.cs has what the page shows and does, Phone/index.html is the page.
 public partial class MainWindow
 {
     // Tests and a second copy set AGENTDECK_REMOTE_PORT so they do not fight the installed app for the port.
@@ -22,8 +22,24 @@ public partial class MainWindow
         !string.IsNullOrWhiteSpace(login) && !string.IsNullOrWhiteSpace(owner) && string.Equals(login.Trim(), owner.Trim(), StringComparison.OrdinalIgnoreCase);
     private string? remoteOwner; // read on request threads, so kept in memory; loaded with the connectors
     internal string? RemoteOwner { get => remoteOwner; set { remoteOwner = value; store.Save("remote-owner", value); } }
+    // The work going on now comes from a message from the phone. An async local, so it also holds in what that message starts later, such as a goal's first run.
+    internal static readonly AsyncLocal<bool> FromPhone = new();
+    private string? remoteAddress; // where Tailscale serves the page, such as https://pc.example.ts.net/; the only place requests may name
+    internal string? RemoteAddress { get => remoteAddress; set { remoteAddress = value; store.Save("remote-address", value); } }
     // The header alone can be typed by any program on this PC; the connection must also come from the Tailscale service. Tests swap this out.
     internal Func<IPEndPoint?, IPEndPoint?, bool> RemotePeerTrusted = LoopbackPeer.FromService;
+
+    /// <summary>Whether a request is refused for where it was sent or which page sent it. The browser writes these headers itself and no page can change
+    /// them. Another name in Host is a hostile site that points at this PC. A change must come from this page: the browser names it in Origin and, when it
+    /// knows how, in Sec-Fetch-Site, and a plain form cannot send JSON. A missing Origin is refused too.</summary>
+    internal static bool RemoteRefused(string? address, string method, string? path, string? host, string? origin, string? contentType, string? fetchSite)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var served) || !string.Equals(host, served.Authority, StringComparison.OrdinalIgnoreCase)) return true;
+        if ((method, path) == ("GET", "/")) return false; // a link or a bookmark may open the page; everything else is asked for by the page
+        if (fetchSite is not (null or "same-origin")) return true;
+        return method != "GET" && (method != "POST" || origin != served.GetLeftPart(UriPartial.Authority)
+            || !string.Equals(contentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase));
+    }
 
     internal void StartRemote()
     {
@@ -49,6 +65,8 @@ public partial class MainWindow
         remote = null;
     }
 
+    private const string PcBusy = "AgentDeck is busy with another task. Try again when it finishes.";
+
     /// <summary>Sends a message from the phone in the open chat, alone: what the person was typing on this PC, with its files and skills, is set aside
     /// and put back once the message is in the chat or was refused. Returns whether the message was taken and, when it was not, why.
     /// The give-back rule is the one QuickAskAsync uses.</summary>
@@ -56,9 +74,39 @@ public partial class MainWindow
     {
         text = text.Trim();
         if (text.Length == 0) return (false, "Type a message first.");
+        // Refused before it is in a chat, where "Run this prompt again", a plan card or a later "do it" could use the words as if they were typed here.
+        if (WorkspaceSession.SafetyTrigger(TextSafety.Clean(text)) || TaskNeeds.Analyze(TextSafety.Clean(text), null, false).SkipDownloadReview)
+            return (false, "Words that turn approvals off only work on the PC. Take them out and send the rest.");
+        return await SendNowAsync(text, added?.ToArray() ?? [], fromPhone: true);
+    }
+
+    internal async Task<(bool Started, string Status)> RemoteSendAsync(string? chat, string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return (false, "Type a message first.");
+        if (WorkspaceSession.SafetyTrigger(TextSafety.Clean(text)) || TaskNeeds.Analyze(TextSafety.Clean(text), null, false).SkipDownloadReview)
+            return (false, "Words that turn approvals off only work on the PC. Take them out and send the rest.");
+        return PhoneOpen(chat) is { Length: > 0 } why ? (false, why) : await SendNowAsync(text, [], fromPhone: true);
+    }
+
+    /// <summary>Sends a message in the open chat now, or says why not. fromPhone: it was written on the phone page, so it is held back more.</summary>
+    private async Task<(bool Started, string Status)> SendNowAsync(string text, Attachment[] attach, bool fromPhone)
+    {
         if (project is null) return (false, "Open a project in AgentDeck first.");
-        if (preparing || activeRun is not null || routineRunning || busyQuick) return (false, "AgentDeck is busy with another task. Try again when it finishes.");
+        if (preparing || activeRun is not null || routineRunning || busyQuick) return (false, PcBusy);
+        // A project run keeps the composer until it ends, so the draft goes back as soon as that run has the message. The phone is answered then too, not when the run ends.
         var chat = project.Id;
+        ComposerStatus.Text = ""; // the caller hears why its message was not sent, never what stood here before, such as a hidden chat's name
+        var (sent, error) = await SendAsideAsync(text, attach, null, () => liveObjectives.ContainsKey(chat) || live.GetValueOrDefault(chat) is { Locked: true }, fromPhone: fromPhone);
+        if (error is not null) return (false, "Could not send: " + ShortError(error));
+        return (sent, sent ? "" : ComposerStatus.Text is { Length: > 0 } why ? why : "The message was not sent.");
+    }
+
+    /// <summary>Sends a message that did not come from the composer. What was typed, attached and picked there comes back as soon as <paramref name="taken"/> says
+    /// the message is under way, or when the send ends. A message that was not taken is dropped with its files.</summary>
+    private async Task<(bool Sent, Exception? Error)> SendAsideAsync(string text, Attachment[] attached, string? mode, Func<bool> taken, Action? onSent = null, bool fromPhone = false)
+    {
+        var chat = project!.Id;
         var typed = Prompt.Text; var files = draft.ToArray(); var skills = selectedSkills;
         bool restored = false, sent = false;
         // Runs once: when the message is in the chat, or when the send ends without one.
@@ -66,9 +114,9 @@ public partial class MainWindow
         {
             if (restored) return;
             restored = true;
-            if (added is not null) draft.RemoveAll(added.Contains); // a refused message leaves nothing of its own in this PC's tray
             sent = activeRun is not null || !Prompt.Text.StartsWith(text, StringComparison.Ordinal); // the composer gives back a message it did not take
             var since = sent ? Prompt.Text : Prompt.Text[text.Length..].TrimStart('\r', '\n');
+            if (!sent) draft.RemoveAll(attached.Contains);
             if (project?.Id != chat) // the send moved to another chat: the draft waits in its own
             {
                 if (typed.Length > 0 || files.Length > 0 || skills.Length > 0) chatDrafts[chat] = (typed, files, skills);
@@ -84,45 +132,88 @@ public partial class MainWindow
             }
             Prompt.CaretIndex = Prompt.Text.Length;
             RefreshDraft();
+            if (sent) onSent?.Invoke();
         }
-        draft.Clear(); if (added is not null) draft.AddRange(added); RefreshDraft();
+        draft.Clear(); draft.AddRange(attached); RefreshDraft();
         selectedSkills = []; RefreshSkillsLabel();
         Prompt.Text = text;
-        var send = SubmitWithModeAsync(default, Restore);
-        // A project run keeps the composer until it ends, so the draft goes back as soon as that run has the message. The phone is answered then too, not when the run ends.
+        FromPhone.Value = fromPhone;
+        var send = SubmitWithModeAsync(default, Restore, mode);
+        FromPhone.Value = false;
         while (!restored && !send.IsCompleted)
         {
-            if (liveObjectives.ContainsKey(chat)) Restore();
+            if (taken()) Restore();
             else await Task.Delay(100);
         }
+        // A button's run keeps Fix it off until it ends; the phone does not wait.
+        if (onSent is not null || !restored) { try { await send; } catch (Exception) when (send.IsFaulted) { } }
         Restore();
-        if (send.IsFaulted) return (false, "Could not send: " + ShortError(send.Exception!.GetBaseException()));
-        return (sent, sent ? "" : ComposerStatus.Text is { Length: > 0 } why ? why : "The message was not sent.");
+        return (sent, send.IsFaulted ? send.Exception!.GetBaseException() : null);
     }
 
     private async Task ServeRemote(HttpListenerContext context)
     {
-        var (request, response) = (context.Request, context.Response);
+        var response = context.Response;
+        response.StatusCode = 400; // unless a reply was worked out
         try
         {
-            if (!RemoteAllowed(request.Headers["Tailscale-User-Login"], RemoteOwner) || !RemotePeerTrusted(request.RemoteEndPoint, request.LocalEndPoint))
-            {
-                response.StatusCode = 403;
-                return;
-            }
-            var (bytes, type) = await AnswerPhoneAsync(request, response);
+            var (status, type, body) = await RemoteReply(context.Request, response);
+            response.StatusCode = status;
             response.ContentType = type;
-            response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            response.Headers["Cache-Control"] = "no-store";
             response.Headers["X-Content-Type-Options"] = "nosniff";
             response.Headers["Referrer-Policy"] = "no-referrer";
-            response.Headers["Cache-Control"] = "no-store";
-            await response.OutputStream.WriteAsync(bytes);
+            // The page runs only its own script and talks only to this address. No other site may show it inside its own and borrow a tap.
+            response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+            await response.OutputStream.WriteAsync(body);
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or HttpListenerException or IOException)
-        {
-            response.StatusCode = 400;
-        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or HttpListenerException or IOException) { }
         finally { response.Close(); }
+    }
+
+    // In this order: the owner's Tailscale account, this PC's address and page, a device that is not this PC, the paired phone. Only the empty page and pairing come before the last.
+    private async Task<(int Status, string Type, byte[] Body)> RemoteReply(HttpListenerRequest request, HttpListenerResponse response)
+    {
+        static (int, string, byte[]) Text(int status, string type, string body) => (status, type.Contains("charset", StringComparison.Ordinal) ? type : type + "; charset=utf-8", Encoding.UTF8.GetBytes(body));
+        var (method, path) = (request.HttpMethod, request.Url?.AbsolutePath);
+        if (!RemoteAllowed(request.Headers["Tailscale-User-Login"], RemoteOwner) || !RemotePeerTrusted(request.RemoteEndPoint, request.LocalEndPoint)
+            || RemoteRefused(RemoteAddress, method, path, request.UserHostName, request.Headers["Origin"], request.ContentType, request.Headers["Sec-Fetch-Site"]))
+            return Text(403, "text/plain", "");
+        if (RemoteFromHere(request.Headers["X-Forwarded-For"])) return Text(403, "text/plain", "This page opens only on your phone, with Tailscale on. On this PC, use AgentDeck itself.");
+        // These hold nothing of yours: the empty page, fonts, the icon, what a phone needs to put it on the Home Screen, and the fixed words of an alert.
+        if ((method, path) == ("GET", "/")) return (200, "text/html; charset=utf-8", Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhonePage(ShownTheme))));
+        if ((method, path) is ("GET", "/manifest.json") or ("GET", "/manifest.webmanifest"))
+            return Text(200, "application/manifest+json", """{"name":"AgentDeck","short_name":"AgentDeck","start_url":"/","display":"standalone","background_color":"{canvas}","theme_color":"{canvas}","icons":[{"src":"/icon.png","sizes":"256x256","type":"image/png"}]}""".Replace("{canvas}", await Dispatcher.InvokeAsync(() => Appearance.Palette(ShownTheme)[0])));
+        if ((method, path) == ("GET", "/icon.png")) return (200, "image/png", PhoneIcon.Value);
+        if ((method, path) == ("GET", "/sw.js")) return Text(200, "text/javascript", PhonePush.Worker);
+        if ((method, path) == ("GET", "/inter-400.ttf")) return (200, "font/ttf", PhoneFont("Regular"));
+        if ((method, path) == ("GET", "/inter-600.ttf")) return (200, "font/ttf", PhoneFont("SemiBold"));
+        if ((method, path) == ("POST", "/pair"))
+        {
+            if (request.Headers["X-AgentDeck"] != "1") return Text(400, "application/json", """{"status":"Refused."}""");
+            var body = await RemoteBody(request, 4096);
+            var (made, no) = await Dispatcher.InvokeAsync(() => PairPhone(body.GetProperty("code").GetString() ?? ""));
+            if (made is null) return Text(403, "application/json", JsonSerializer.Serialize(new { status = no }));
+            response.Headers["Set-Cookie"] = $"{PhoneCookie}={made}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=31536000";
+            return Text(200, "application/json", """{"status":""}""");
+        }
+        if (!PhonePaired(request.Cookies[PhoneCookie]?.Value)) return Text(401, "application/json", """{"status":"This phone is not paired."}""");
+        try
+        {
+            var (bytes, type) = await AnswerPhoneAsync(request, response);
+            var status = response.StatusCode is 0 or 400 ? 200 : response.StatusCode;
+            if (status == 200 && method == "GET" && request.QueryString["have"] == PhoneHash(Encoding.UTF8.GetString(bytes))) return (204, type, []);
+            return (status, type, bytes);
+        }
+        catch (InvalidOperationException ex) { return Text(ex.Message is "Unknown page." or "Unknown action." ? 404 : 400, "application/json", "{}"); }
+    }
+
+    // shortcut: a message from the phone is under 20 MB when it carries files, raise it if someone has to send more
+    private static async Task<JsonElement> RemoteBody(HttpListenerRequest request, int max = 20 * 1024 * 1024)
+    {
+        var bytes = new byte[max];
+        var read = await request.InputStream.ReadAtLeastAsync(bytes, bytes.Length, throwOnEndOfStream: false);
+        return read < bytes.Length ? JsonDocument.Parse(bytes.AsMemory(0, read)).RootElement : throw new InvalidOperationException("The message is too long.");
     }
 
     /// <summary>The tailnet address of this PC and the login name of the account it is signed in with, from `tailscale status --json`.</summary>
@@ -159,5 +250,4 @@ public partial class MainWindow
         if (on == true) await Run("serve", "--bg", "--https=443", $"http://127.0.0.1:{RemotePort}"); // null: only read who is signed in
         return TailscaleSelf(await Run("status", "--json"));
     }
-
 }
