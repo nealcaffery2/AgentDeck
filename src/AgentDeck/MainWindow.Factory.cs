@@ -110,7 +110,25 @@ public partial class MainWindow
     }
 
     private const string FactoryKeysMissing = "Kling needs a Higgsfield API key. Add HF_API_KEY_ID and HF_API_KEY_SECRET on your PC, under Settings, Keys and logins.";
-    private static string FactoryWords(FactoryItem item, FactoryCharacter? who) => who is { Look.Length: > 0 } ? who.Look.TrimEnd(' ', '.', ',') + ", " + item.Prompt : item.Prompt;
+    private static string FactoryWords(FactoryItem item, FactoryCharacter? who) => FactoryDirection.Words(item.Prompt, who?.Look, item.Kind, item.Look, item.Camera, item.Light);
+
+    /// <summary>Tests answer for the model that writes shots here.</summary>
+    internal Func<string, Task<string>>? FactoryWriterForTests;
+
+    /// <summary>Turns an idea into shots with the content-factory skill's rules. It only fills the page's box: nothing is made until the user sends it.</summary>
+    private async Task<object> FactoryWriteAsync(string idea, string kind, int count, int seconds, FactoryCharacter? who, string? look, string? camera, string? light)
+    {
+        var local = settings.GoingDark || ModelCatalog.Explicit().IsMatch(idea + " " + who?.Look);
+        var brief = FactoryDirection.Brief(FactoryDirection.Rules(SkillVault), idea, kind, count, seconds, who, look, camera, light);
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        string reply, by;
+        if (FactoryWriterForTests is { } test) (reply, by) = (await test(brief), "a stand-in");
+        else if (!local && roster.Claude && !settings.ClaudePaused && settings.ClaudeCreditsOff) (reply, by) = ((await ClaudeClient.RunAsync(Workspace, brief, _ => { }, limit.Token, useTools: false)).Text, "Claude");
+        else if (PromptWriter() is { } writer) (reply, by) = ((await OllamaClient.ChatAsync(writer, [new { role = "user", content = brief }], [], limit.Token)).Message.Str("content") ?? "", writer.Name);
+        else return new { status = "Writing needs Claude signed in, or a chat model in Ollama on this PC." };
+        var shots = FactoryDirection.Shots(TextSafety.Clean(reply), count);
+        return shots.Length == 0 ? new { status = $"{by} did not send usable shots. Try again, or write them yourself." } : (object)new { status = "", shots, by };
+    }
 
     // ---------- the page ----------
 
@@ -120,7 +138,7 @@ public partial class MainWindow
         bool lightImage = LightEngine.Ready("image"), lightVideo = LightEngine.Ready("video");
         var had = store.Load("factory-comfy", new FactoryModels([], []));
         var engines = new List<object>();
-        void Engine(string id, string name, string[] kinds, string note = "", bool paid = false, string? off = null) { if (kinds.Length > 0) engines.Add(new { id, name, kinds, note, paid, off }); }
+        void Engine(string id, string name, string[] kinds, string note = "", bool paid = false, string? off = null, int least = 2, int most = 10) { if (kinds.Length > 0) engines.Add(new { id, name, kinds, note, paid, off, least, most }); }
         string[] both = ["image", "video"];
         string[] light = [.. lightImage ? ["image"] : Array.Empty<string>(), .. lightVideo ? ["video"] : Array.Empty<string>()];
         Engine("auto", "Automatic, free on this PC", comfy ? both : light, "Uses the best model this PC has.");
@@ -132,17 +150,19 @@ public partial class MainWindow
         }
         Engine("light", "Light engine", light, "Free, for small graphics cards. Clips are slow and rough, so use it for tests.");
         foreach (var e in VastStudio.Engines)
-            Engine(e.Id, e.Name + ", rented", [e.Kind], e.Id switch { "vast|klein" => "Rents an RTX 5090. Keeps a character's face well, at about 10 seconds a picture.", "vast|h3" => "Rents an RTX 5090. The best clips here, with sound, 5 to 10 seconds.", _ => "Rents an RTX 5090. Sharp motion, clips up to 5 seconds, no sound." } + " You see the most it can cost first.", true, VastOff);
+            Engine(e.Id, e.Name + ", rented", [e.Kind], e.Id switch { "vast|klein" => "Rents an RTX 5090. Keeps a character's face well, at about 10 seconds a picture.", "vast|h3" => "Rents an RTX 5090. The best clips here, with sound, 5 to 10 seconds.", _ => "Rents an RTX 5090. Sharp motion, clips up to 5 seconds, no sound." } + " You see the most it can cost first.", true, VastOff, e.Id == "vast|h3" ? 5 : 2, e.Id == "vast|wan" ? 5 : 10);
         Engine("kling", "Kling 4.5, paid", ["video"], "Paid by the second through Higgsfield. You see the price before anything is sent.", true,
             settings.GoingDark ? "Going Dark is on, so paid cloud models are off." : Higgsfield.Ready ? null : FactoryKeysMissing);
+        static object Choice(Direction d) => new { id = d.Id, name = d.Name, note = d.Note, tones = d.Tones };
         return PhoneData(new
         {
             machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, engines, rental = FactoryRentalFacts(),
+            looks = FactoryDirection.Looks.Select(Choice), frames = FactoryDirection.Frames.Select(Choice), moves = FactoryDirection.Moves.Select(Choice), lights = FactoryDirection.Lights.Select(Choice),
             characters = Factory.Characters.Select(c => new { id = c.Id, name = c.Name, look = c.Look, picture = c.Picture is null ? null : Path.GetFileNameWithoutExtension(c.Picture) }),
             items = Factory.Items.Reverse().Take(400).Select(i => new
             {
                 id = i.Id, kind = i.Kind, prompt = i.Prompt, shape = i.Shape, seconds = i.Seconds, engine = i.Engine, state = i.State, note = i.Note, keep = i.Keep, took = i.Took, maker = i.Maker, cost = i.Cost, seed = i.Seed,
-                at = i.At, after = i.After > DateTimeOffset.Now ? i.After : null, started = i.Started, character = i.Character, closeness = i.Closeness, from = i.From is not null, file = i.File is not null,
+                at = i.At, after = i.After > DateTimeOffset.Now ? i.After : null, started = i.Started, character = i.Character, closeness = i.Closeness, look = i.Look, camera = i.Camera, light = i.Light, from = i.From is not null, file = i.File is not null,
             }),
         });
     }
@@ -173,8 +193,15 @@ public partial class MainWindow
                     var from = Upload() ?? (Factory.Find(Text("from")) is { Kind: "image", File: { } made } ? made : null);
                     DateTimeOffset? after = Text("when") == "tonight" ? Tonight(DateTimeOffset.Now) : null;
                     var added = prompts.SelectMany(p => Enumerable.Range(0, count).Select(_ => new FactoryItem(Guid.NewGuid().ToString("N"), kind, p, Text("shape") is "wide" or "square" ? Text("shape")! : "tall",
-                        (int)Math.Clamp(Number("seconds", 5), 2, 10), engine, DateTimeOffset.Now, Character: who?.Id, From: from, Closeness: Math.Clamp(Number("closeness", 0.6), 0.2, 0.9), After: after))).ToArray();
+                        (int)Math.Clamp(Number("seconds", 5), 2, 10), engine, DateTimeOffset.Now, Character: who?.Id, From: from, Closeness: Math.Clamp(Number("closeness", 0.6), 0.2, 0.9), After: after,
+                        Look: FactoryDirection.Known(FactoryDirection.Looks, Text("look")), Camera: FactoryDirection.Known(FactoryDirection.Cameras(kind), Text("camera")), Light: FactoryDirection.Known(FactoryDirection.Lights, Text("light"))))).ToArray();
                     return await FactoryAddAsync(added, body);
+                }
+                case "write":
+                {
+                    if (Text("idea") is not { Length: > 0 and <= 8000 } idea) return Said("Type your idea first, up to 8,000 characters.");
+                    var kind = Text("kind") == "video" ? "video" : "image";
+                    return await FactoryWriteAsync(idea, kind, (int)Math.Clamp(Number("count", 1), 1, 20), (int)Math.Clamp(Number("seconds", 5), 2, 10), Factory.Who(Text("character")), Text("look"), Text("camera"), Text("light"));
                 }
                 case "again" when item is not null:
                     return await FactoryAddAsync([item with { Id = Guid.NewGuid().ToString("N"), At = DateTimeOffset.Now, State = "waiting", Note = null, File = null, Keep = false, Seed = 0, After = null, Started = null, Took = 0, Maker = null, Cost = null }], body);
@@ -234,7 +261,7 @@ public partial class MainWindow
             string? id = Vault.Key(Higgsfield.KeyIdName), secret = Vault.Key(Higgsfield.SecretName);
             if (FactoryPriceForTests is null && (id is null || secret is null)) return new { status = FactoryKeysMissing };
             if (added.Any(i => i.From is not null || Factory.Who(i.Character)?.Picture is not null)) return new { status = "Kling works from words only here. Take the start picture off, or pick a free model." };
-            var clip = new VideoPrompts(added[0].Prompt, Seconds: added[0].Seconds, Aspect: added[0].Shape switch { "tall" => "9:16", "square" => "1:1", _ => "16:9" });
+            var clip = new VideoPrompts(FactoryWords(added[0], Factory.Who(added[0].Character)), Seconds: added[0].Seconds, Aspect: added[0].Shape switch { "tall" => "9:16", "square" => "1:1", _ => "16:9" });
             var each = FactoryPriceForTests is { } price0 ? await price0(clip) : await Higgsfield.EstimateAsync(id!, secret!, clip, default);
             var price = "$" + (each * added.Length).ToString("0.00", CultureInfo.InvariantCulture);
             if (!body.TryGetProperty("price", out var agreed) || agreed.GetString() != price)
@@ -273,7 +300,7 @@ public partial class MainWindow
         var (path, type) = Dispatcher.Invoke(() => FactoryFile(query["id"], query["who"]));
         if (query["small"] == "1" && type.StartsWith("image/", StringComparison.Ordinal)) (path, type) = (ContentFactory.Small(path), "image/jpeg"); // the grid's light copy
         var headers = new Dictionary<string, string> { ["Accept-Ranges"] = "bytes", ["Cache-Control"] = "private, max-age=604800" };
-        if (query["save"] == "1") headers["Content-Disposition"] = $"attachment; filename=\"content-factory-{Path.GetFileName(path)[..8]}{Path.GetExtension(path)}\"";
+        if (query["save"] == "1") headers["Content-Disposition"] = $"attachment; filename=\"content-factory-{string.Concat(Path.GetFileNameWithoutExtension(path).Take(8))}{Path.GetExtension(path)}\"";
         using var file = File.OpenRead(path);
         var part = Range(range, file.Length);
         if (part is { } p) headers["Content-Range"] = $"bytes {p.From}-{p.To}/{file.Length}";

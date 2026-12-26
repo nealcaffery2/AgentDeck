@@ -36,7 +36,7 @@ internal static class BlogWorkflow
         var connected = (connectors ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var installed = (skills ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var preferred = new List<string>();
-        if (compr) preferred.AddRange(["compr-growth", "compr-content"]);
+        if (compr) preferred.AddRange(["compr-growth", "content-factory"]);
         preferred.AddRange(["seo-content", "article-writing", "seo"]);
         if (wantsImages) preferred.AddRange(["seo-images", "seo-image-gen"]);
         var matched = preferred.Where(installed.Contains).ToArray();

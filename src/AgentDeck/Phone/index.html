@@ -102,35 +102,65 @@ select option{background:var(--panel);color:var(--text)}
 .days{display:flex;gap:6px}.days button{flex:1;height:44px;border-radius:12px;background:var(--control);color:var(--text);font-weight:600}
 .days [aria-pressed=true]{background:var(--mint);color:var(--ink)}
 
-/* Content Factory */
+/* Content Factory: a wall of finished shots with the composer docked under it */
 .pair{display:flex;gap:4px;background:var(--panel);border-radius:16px;padding:4px;margin:0 0 14px}
 .pair button{flex:1 1 auto;min-height:44px;border-radius:12px;color:var(--muted);font-weight:600;font-size:15px;padding:0 8px}
 .pair [aria-pressed=true],.pair [aria-current]{background:var(--control);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
-.cols{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.cols>*{min-width:0}.cols .wide{grid-column:1/-1}
-.form .cols>*{margin-bottom:14px}.form>.cols{margin-bottom:0}.form .sub{margin-top:6px}
-.make .form>div>div,.form>div:not(.acts){margin-bottom:14px}.make .form .cols{margin-bottom:0}
-.form #f-prompt{min-height:120px}.bulk #f-prompt{min-height:240px}
+.form .sub{margin-top:6px}.form>div:not(.acts){margin-bottom:14px}
 .chip{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;border-radius:12px;background:var(--control);padding:6px 12px;text-align:left}
-.chip span{flex:1;min-width:0;overflow-wrap:anywhere}.chip img,.item .pic{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none}
-.wide-go{width:100%;flex:none}
-.tiles{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;--high:170px}.tiles::after{content:"";flex:9999 1 0;height:0}
-.tile{position:relative;border-radius:14px;overflow:hidden;background:var(--panel);flex:calc(var(--r)*100) 1 calc(var(--r)*var(--high));aspect-ratio:var(--r);max-width:100%;text-align:left}
+.chip span{flex:1;min-width:0;overflow-wrap:anywhere}.chip :is(img,canvas),.item .pic{width:44px;height:44px;border-radius:10px;object-fit:cover;flex:none}
+.studio{display:flex;flex-direction:column;min-height:100%}#page:has(.studio){min-height:100%;display:flex;flex-direction:column;padding-bottom:0}.studio{flex:1}
+.canvas{flex:1;display:flex;flex-direction:column}.canvas>.wall{flex:1;display:flex;flex-direction:column}
+.start{margin:auto;padding:28px 8px;text-align:center;max-width:560px}.start h2{font-size:26px;line-height:1.15;letter-spacing:-.02em;font-weight:700;color:var(--text);margin:0 0 8px;text-wrap:balance}
+.start p{color:var(--muted);margin:0 0 18px;text-wrap:pretty}.start .ideas{display:grid;gap:8px}.start .ideas button{min-height:44px;border-radius:14px;background:var(--panel);padding:10px 16px;text-align:left}
+.dock{position:sticky;bottom:0;z-index:1;padding:20px 0 10px;margin-top:auto;background:linear-gradient(transparent,var(--canvas) 20px)}
+.composer{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:6px;box-shadow:0 10px 30px -12px rgba(0,0,0,.35)}
+.composer:focus-within{border-color:var(--muted)}
+.strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}.strip::-webkit-scrollbar{display:none}.strip>*{flex:none}
+.set{display:flex;align-items:center;gap:10px;min-height:52px;min-width:116px;max-width:190px;border-radius:16px;background:var(--control);padding:6px 14px 6px 6px;text-align:left}
+.set .art{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;background:var(--panel);flex:none;overflow:hidden;color:var(--muted)}.set .art :is(img,canvas){width:100%;height:100%;object-fit:cover}
+.set .t{min-width:0;line-height:1.25}.set small{display:block;font-size:13px;color:var(--muted)}.set b{display:block;font-size:14.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tones{display:grid;grid-template-rows:1fr 1fr;grid-template-columns:3fr 2fr;width:100%;height:100%}.tones i:first-child{grid-row:1/3}
+.says{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;padding:4px 0 6px}
+.says textarea{width:100%;border:0;background:none;resize:none;outline:0;padding:10px 8px 6px;height:84px;display:block;line-height:1.45}.bulk .says textarea{height:150px}
+.wide-go{width:92px;height:72px;border-radius:16px;background:var(--mint);color:var(--ink);font-weight:700;font-size:16px;line-height:1.2;padding:0 6px;box-shadow:inset 0 -3px 0 rgba(0,0,0,.16)}
+.wide-go small{display:block;font-size:13px;font-weight:500}.wide-go:disabled{opacity:1;background:var(--control);color:var(--muted);box-shadow:none}.wide-go:not(:disabled):active{transform:translateY(1px) scale(.98)}
+.opt{display:flex;align-items:center;gap:7px;min-height:44px;border-radius:12px;background:var(--control);padding:0 12px;font-size:14.5px;font-weight:500;max-width:230px}.opt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.opt svg{width:17px;height:17px;flex:none;color:var(--muted)}
+.set,.opt,.two,.step{box-shadow:inset 0 0 0 1px var(--line)}
+.opt[aria-busy=true]{color:var(--muted)}
+.two{display:flex;border-radius:12px;background:var(--control);padding:3px}.two button{min-height:38px;padding:0 12px;border-radius:9px;font-size:14.5px;font-weight:600;color:var(--muted);position:relative}.two button::after{content:"";position:absolute;inset:-3px 0}.two [aria-pressed=true]{background:var(--panel);color:var(--text)}
+.step{display:flex;align-items:center;border-radius:12px;background:var(--control);font-size:14.5px;font-weight:600;font-variant-numeric:tabular-nums}.step button{width:44px;height:44px;display:grid;place-items:center}.step button svg{width:16px;height:16px}.step button:disabled{opacity:.4}.step span{min-width:24px;text-align:center}
+.dock .under{background:var(--panel);border:1px solid var(--line);border-radius:18px;margin-bottom:8px}.dock .under:not(:has(.acts)){color:var(--text)}.dock .under .acts{margin-top:10px}
+[popover].menu{position:fixed;inset:auto;margin:0;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:18px;padding:6px;width:min(380px,calc(100vw - 24px));max-height:min(440px,64dvh);overflow-y:auto;overscroll-behavior:contain;box-shadow:0 18px 50px -14px rgba(0,0,0,.5)}
+[popover].menu:popover-open{animation:pop .2s cubic-bezier(.16,1,.3,1)}@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}}
+.menu h2{margin:8px 10px 6px}.menu .way{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;border-radius:13px;padding:6px 10px;text-align:left}.menu .way:disabled{opacity:1;color:var(--muted)}
+.menu .way .art{width:40px;height:40px;border-radius:11px;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--control);color:var(--muted)}.menu .way .art img{width:100%;height:100%;object-fit:cover}
+.menu .way .t{flex:1;min-width:0;font-weight:500}.menu .way .sub{font-weight:400}.menu .way>svg{color:var(--mint);flex:none}
+.more{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.more span{flex:1 1 110px}.more .pill{flex:none;padding:0 16px}
+.form #f-edit{min-height:96px}
+.tiles{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px;--high:170px}.tiles::after{content:"";flex:9999 1 0;height:0}
+.tile{position:relative;border-radius:14px;overflow:hidden;background:var(--panel);flex:calc(var(--r)*100) 1 calc(var(--r)*var(--high));aspect-ratio:var(--r);max-width:100%}
+.tile .see{position:absolute;inset:0;width:100%;height:100%;text-align:left}.tile .see:active{transform:none}.tile .see:focus-visible{outline-offset:-3px}
 .tile img,.tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.tile .on{position:absolute;right:6px;top:6px;display:flex;gap:4px}.tile .on span{background:rgba(0,0,0,.74);color:#fff;border-radius:8px;min-height:24px;padding:0 8px;font-size:12.5px;font-weight:600;display:flex;align-items:center}
-.tile .on svg{width:14px;height:14px}
+.tile .on{position:absolute;right:6px;top:6px;display:flex;gap:4px;pointer-events:none}.tile .on span{background:rgba(0,0,0,.74);color:#fff;border-radius:8px;min-height:24px;padding:0 8px;font-size:13px;font-weight:600;display:flex;align-items:center}
 .tile .why{position:absolute;inset:0;padding:12px;font-size:14px;overflow:hidden;color:var(--muted)}.tile .why b{display:block;color:var(--text);font-weight:600;margin-bottom:4px}
+.tile .quick{position:absolute;left:50%;bottom:8px;translate:-50% 6px;display:flex;background:#17191c;color:#fff;border-radius:13px;padding:2px;opacity:0;pointer-events:none;transition:opacity .15s,translate .2s var(--ease)}
+.tile .quick button{width:44px;height:44px;display:grid;place-items:center;border-radius:11px}.tile .quick [aria-pressed=true] svg{fill:currentColor}
+.people{display:grid;align-items:start;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}.people button{text-align:left;border-radius:16px;min-width:0}.people .art{display:grid;place-items:center;aspect-ratio:4/5;border-radius:16px;overflow:hidden;background:var(--panel);color:var(--muted);margin-bottom:8px}.people .art img{width:100%;height:100%;object-fit:cover}.people .art svg{width:28px;height:28px}.people b{display:block;font-weight:600;padding:0 4px}.people .sub{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;padding:0 4px}
 .shot{border-radius:18px;overflow:hidden;background:var(--panel);margin:0 auto 14px;width:fit-content;max-width:100%}.shot img,.shot video{display:block;max-width:100%;max-height:68dvh}
 .shot .under{max-width:60ch}
 .words{overflow-wrap:anywhere;white-space:pre-wrap;max-width:70ch}
 a.item{color:inherit;text-decoration:none}
-.solo #app{max-width:none}.solo #tabs,.solo #link{display:none}.solo #home header,.solo #page{width:100%;max-width:1240px;margin:0 auto;padding-left:24px;padding-right:24px}.solo .titles{padding-right:0}
+.solo #app{max-width:none}.solo #tabs,.solo #link{display:none}.solo #home header,.solo #page{width:100%;max-width:1480px;margin:0 auto;padding-left:24px;padding-right:24px}.solo .titles{padding-right:0}
 @media (min-width:900px){
-.solo #home header{display:flex;align-items:center;gap:24px;padding-bottom:16px}
-.solo .make{display:grid;grid-template-columns:360px minmax(0,1fr);gap:0 28px;align-items:start}
-.solo .tiles{--high:230px}.solo .narrow{max-width:560px}
-.solo .item-view{display:grid;grid-template-columns:fit-content(780px) 380px;gap:0 28px;align-items:start}.solo .shot{margin-left:0}
+.solo #page>.pair,.solo .studio>.pair{width:420px}.solo .tiles{--high:250px;gap:8px}.solo .narrow{max-width:560px}
+.solo .dock{width:min(960px,100%);margin-left:auto;margin-right:auto;padding-bottom:18px}.solo .says textarea{height:76px}.solo .bulk .says textarea{height:170px}.solo .wide-go{width:124px;height:76px}
+.solo .start h2{font-size:34px}.solo .people{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px}
+.solo .item-view{display:grid;grid-template-columns:fit-content(900px) 380px;gap:0 28px;align-items:start}.solo .shot{margin-left:0}
 }
-@media (hover:hover){.pair button:hover,.item:is(button,a):hover{color:var(--text)}button.item:hover,a.item:hover{background:var(--control)}.tile:hover{outline:2px solid var(--line);outline-offset:1px}}
+@media (hover:hover){.pair button:hover,.two button:hover,.item:is(button,a):hover{color:var(--text)}button.item:hover,a.item:hover{background:var(--control)}.set:hover,.opt:hover,.step button:not(:disabled):hover,.start .ideas button:hover{box-shadow:inset 0 0 0 1px var(--muted)}.menu .way:not(:disabled):hover{background:var(--control)}
+.tile:hover .quick,.tile:focus-within .quick{opacity:1;translate:-50% 0;pointer-events:auto}.tile .quick button:hover{background:#34383d}.people button:hover .art{box-shadow:0 0 0 2px var(--line)}}
+@media (hover:none){.tile .quick{display:none}}
 
 /* One chat */
 #bar{position:absolute;inset:0 0 auto;z-index:2;display:flex;gap:8px;align-items:center;padding:calc(var(--top) + 8px) 12px 18px;background:linear-gradient(var(--canvas) 62%,transparent);pointer-events:none}
@@ -442,14 +472,35 @@ function drawSettings(d) {
 const SOLO = document.documentElement.classList.contains('solo');
 const PARTS = [['', 'Create'], ['bulk', 'Bulk'], ['characters', 'Characters'], ['gallery', 'Gallery']];
 const RATIO = { image: { tall: 832 / 1216, wide: 1216 / 832, square: 1 }, video: { tall: 9 / 16, wide: 16 / 9, square: 1 } };
-const want = { kind: 'image', prompt: '', bulk: '', character: '', shape: 'tall', seconds: '5', engine: 'auto', count: '1', when: 'now', closeness: '0.6', from: null };
+const want = { kind: 'image', prompt: '', bulk: '', character: '', shape: 'tall', seconds: '5', engine: 'auto', count: '1', when: 'now', closeness: '0.6', look: '', frame: '', move: '', light: '', from: null };
 let factoryView = null, keptOnly = false;
 const factoryFile = (i, more) => '/factory/file?id=' + i.id + (more || '');
 const act = (body, problem) => change('/factory', body, problem);
 const long = s => s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
 const shots = s => (/\n\s*\n/.test(s.trim()) ? s.trim().split(/\n\s*\n/) : s.trim().split('\n')).map(x => x.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 const named = (label, input, help) => { const l = el('label', '', label); l.htmlFor = input.id; return el('div', '', l, input, help || null); };
-const chooser = (id, options, key, done) => { const s = el('select', 'field'); s.id = id; s.append(...options.map(o => new Option(o[1], o[0]))); s.value = want[key]; s.onchange = () => { want[key] = s.value; done(); }; return s; };
+const ICON = { plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', tick: '<path d="M5 12.500l4.500 4.500L19 7.500"/>', look: '<circle cx="9" cy="9" r="5.500"/><circle cx="15" cy="15" r="5.500"/>', camera: '<rect x="3" y="7" width="12" height="10" rx="2.500"/><path d="M15 11l6-3.500v9L15 13"/>',
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>', who: TABS.agents[1], picture: '<rect x="3.500" y="4.500" width="17" height="15" rx="2.500"/><circle cx="9" cy="10" r="1.600"/><path d="M4.500 17.500l5-4.500 3.500 3 3-2.500 4 3.500"/>', model: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', time: TABS.routines[1],
+  pen: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', keep: '<path d="M6 4h12v16l-6-4.500L6 20z"/>', again: '<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500V8H15"/>', bin: '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13"/>', tall: '<rect x="7.500" y="3.500" width="9" height="17" rx="2"/>', wide: '<rect x="3.500" y="7.500" width="17" height="9" rx="2"/>', square: '<rect x="5" y="5" width="14" height="14" rx="2"/>' };
+const SHAPES = [['tall', 'Tall', 'Phones, reels and shorts'], ['wide', 'Wide', 'YouTube and websites'], ['square', 'Square', 'Feed posts']];
+const toneArt = tones => { const t = el('span', 'tones', ...tones.map(() => el('i'))); tones.forEach((c, i) => t.children[i].style.background = c); return t; };
+const photo = src => { const i = el('img'); i.alt = ''; i.src = src; return i; };
+// A picture just picked on this device, drawn straight from the file: the page may only load images from the PC.
+const picked = file => { const c = el('canvas'); c.width = c.height = 88; createImageBitmap(file).then(b => { const k = Math.max(88 / b.width, 88 / b.height); c.getContext('2d').drawImage(b, (88 - b.width * k) / 2, (88 - b.height * k) / 2, b.width * k, b.height * k); }).catch(() => {}); return c; };
+const art = inside => { const a = el('span', 'art', typeof inside === 'string' ? svg(inside) : inside); a.setAttribute('aria-hidden', 'true'); return a; };
+// A menu over the button that opened it. Each way is { id, name, note, art, off }. The browser closes it on Escape or a tap outside.
+function openMenu(anchor, title, ways, now, pick) {
+  const m = el('div', 'menu', el('h2', '', title)), id = anchor.id; m.popover = 'auto'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', title);
+  for (const w of ways) {
+    const b = el('button', 'way', w.art ? art(w.art) : null, el('span', 't', el('div', '', w.name), w.off || w.note ? el('div', 'sub', w.off || w.note) : null), w.id === now ? svg(ICON.tick) : null);
+    b.type = 'button'; b.disabled = !!w.off; b.setAttribute('aria-pressed', w.id === now); b.onclick = () => { m.hidePopover(); pick(w.id); $(id)?.focus({ preventScroll: true }); }; m.append(b);
+  }
+  m.addEventListener('toggle', e => { if (e.newState === 'closed') { m.remove(); $(id)?.setAttribute('aria-expanded', 'false'); } });
+  document.body.append(m); m.showPopover(); anchor.setAttribute('aria-expanded', 'true');
+  const a = anchor.getBoundingClientRect(), h = m.offsetHeight; m.style.left = Math.max(12, Math.min(a.left, innerWidth - m.offsetWidth - 12)) + 'px';
+  m.style.top = Math.max(12, a.top - h - 8 >= 12 ? a.top - h - 8 : Math.min(a.bottom + 8, innerHeight - h - 12)) + 'px';
+  (m.querySelector('[aria-pressed=true]') || m.querySelector('.way:not(:disabled)'))?.focus();
+}
 // Buttons where one is on. The first word of each option is its value.
 const pair = (label, options, now, pick) => { const p = el('div', 'pair', ...options.map(([value, name]) => { const b = el('button', '', name); b.type = 'button'; b.setAttribute('aria-pressed', value === now); b.onclick = () => { for (const x of p.children) x.setAttribute('aria-pressed', x === b); pick(value); }; return b; })); p.setAttribute('role', 'group'); p.setAttribute('aria-label', label); return p; };
 // Reads one picture off this device, made smaller first. Null when nothing was picked.
@@ -458,7 +509,7 @@ const pickPicture = problem => new Promise(done => {
   f.onchange = async () => {
     if (!f.files[0]) return done(null);
     const small = await shrink(f.files[0]), r = new FileReader();
-    r.onload = () => done({ name: small.name, data: r.result.split(',')[1] || '' }); r.onerror = () => { problem.textContent = 'Could not read that picture.'; problem.hidden = false; done(null); };
+    r.onload = () => done({ name: small.name, file: small, data: r.result.split(',')[1] || '' }); r.onerror = () => { problem.textContent = 'Could not read that picture.'; problem.hidden = false; done(null); };
     r.readAsDataURL(small);
   };
   f.click();
@@ -468,23 +519,28 @@ function partsNav() {
   n.setAttribute('aria-label', 'Content Factory'); return n;
 }
 function tile(i) {
-  const b = el('button', 'tile'); b.type = 'button'; b.style.setProperty('--r', i.file ? RATIO[i.kind][i.shape] : 1.15); b.onclick = () => location.hash = '/factory/item/' + i.id;
-  b.setAttribute('aria-label', (i.kind === 'video' ? 'Video: ' : 'Picture: ') + i.prompt.slice(0, 140) + (i.keep ? '. Kept' : ''));
-  if (!i.file) { b.append(el('div', 'why', el('b', '', i.state === 'stopped' ? 'Stopped' : 'Could not make this'), i.note || i.prompt)); return b; }
+  const see = el('button', 'see'), b = el('div', 'tile', see); see.type = 'button'; b.style.setProperty('--r', i.file ? RATIO[i.kind][i.shape] : 1.15); see.onclick = () => location.hash = '/factory/item/' + i.id;
+  see.setAttribute('aria-label', (i.kind === 'video' ? 'Video: ' : 'Picture: ') + i.prompt.slice(0, 140) + (i.keep ? '. Kept' : ''));
+  if (!i.file) { see.append(el('div', 'why', el('b', '', i.state === 'stopped' ? 'Stopped' : 'Could not make this'), i.note || i.prompt)); return b; }
   let m;
-  if (i.kind === 'video') { m = el('video'); m.muted = true; m.playsInline = true; m.preload = 'metadata'; m.src = factoryFile(i) + '#t=0.1'; m.tabIndex = -1; }
+  if (i.kind === 'video') { m = el('video'); m.muted = true; m.loop = true; m.playsInline = true; m.preload = 'metadata'; m.src = factoryFile(i) + '#t=0.1'; m.tabIndex = -1; b.onmouseenter = () => m.play().catch(() => {}); b.onmouseleave = () => m.pause(); }
   else { m = el('img'); m.alt = ''; m.loading = 'lazy'; m.src = factoryFile(i, '&small=1'); }
-  const on = el('div', 'on', i.keep ? el('span', '', 'Kept') : null, i.kind === 'video' ? el('span', '', i.seconds + ' s') : null);
-  b.append(m, on); return b;
+  see.append(m, el('div', 'on', i.keep ? el('span', '', 'Kept') : null, i.kind === 'video' ? el('span', '', i.seconds + ' s') : null));
+  // The three things done most, on a PC. Anything that costs money or fails is settled on the shot's own page.
+  const quick = (icon, name, body, ask) => { const q = el('button', '', svg(icon)); q.type = 'button'; q.title = name; q.setAttribute('aria-label', name); q.onclick = async () => { if (ask && !confirm(ask)) return; q.disabled = true; const r = await act(body, trouble()); q.disabled = false; if (!r || r.warning) location.hash = '/factory/item/' + i.id; else load(); }; return q; };
+  const keep = quick(ICON.keep, i.keep ? 'Stop keeping' : 'Keep', { action: 'keep', id: i.id }); keep.setAttribute('aria-pressed', i.keep);
+  b.append(el('div', 'quick', keep, quick(ICON.again, 'Make another', { action: 'again', id: i.id }), quick(ICON.bin, 'Delete', { action: 'remove', id: i.id }, 'Delete this ' + (i.kind === 'video' ? 'clip' : 'picture') + ' from your PC?')));
+  return b;
 }
 // The finished shots, newest first. A tile is kept as long as nothing about it changes, so clips do not load again every two seconds.
-function wall(limit, only) {
-  const box = el('div'), made = new Map(); let shown = '';
+function wall(limit, only, idea) {
+  const box = el('div', 'wall'), made = new Map(); let shown = '';
   return [box, d => {
     const all = d.items.filter(i => i.state !== 'waiting' && i.state !== 'working' && (!only || only(i))), some = all.slice(0, limit), key = some.map(i => i.id + i.state + i.keep).join();
     if (key === shown && box.firstChild) return;
     shown = key;
-    if (!all.length) return box.replaceChildren(el('div', 'none', only && keptOnly ? 'Nothing kept yet. Open a shot and tap Keep.' : 'Finished pictures and clips show up here. Say what you want to see and your PC makes it.'));
+    if (!all.length) return box.replaceChildren(idea ? el('div', 'start', el('h2', '', 'What do you want to make?'), el('p', '', 'Type it below, or start with one of these. Your PC makes it for free.'), el('div', 'ideas', ...['A contractor opens a wall and finds old wiring behind it', 'An empty living room at dawn, dust in the light', 'A dog sits in the front seat of a moving truck'].map(t => { const b = el('button', '', t); b.type = 'button'; b.onclick = () => idea(t); return b; })))
+      : el('div', 'none', only && keptOnly ? 'Nothing kept yet. Open a shot and tap Keep.' : 'Finished pictures and clips show up here.'));
     const tiles = some.map(i => { const k = i.id + i.state + i.keep, t = made.get(k) || tile(i); made.set(k, t); return t; });
     box.replaceChildren(el('div', 'tiles', ...tiles), ...(all.length > some.length ? [list(link('See all ' + all.length, '', '/factory/gallery'))] : []));
   }];
@@ -500,68 +556,98 @@ function lineUp() {
     const stop = now && pillButton('Stop', false, go({ action: 'stop', id: now.id })); if (stop) stop.style.flex = 'none';
     box.append(list(...[
       now && el('div', 'under', el('div', 'line', el('div', '', el('div', 'words', now.prompt.length > 110 ? now.prompt.slice(0, 110) + '…' : now.prompt), el('div', 'sub', (d.step || 'Starting') + '. ' + long(Math.max(1, Math.round((Date.now() - new Date(now.started)) / 1000))) + ' so far')), stop), bar && el('div', 'meter', bar)),
-      next.length ? el('div', 'under', el('div', '', next.length + (next.length === 1 ? ' shot' : ' shots') + (now ? ' after this' : ' waiting') + (d.paused ? '. Paused' : !now && later ? '. Starts ' + when(later, true) : '')),
-        el('div', 'acts', pillButton('Clear list', false, () => { if (confirm('Take ' + (next.length === 1 ? 'the waiting shot' : 'all ' + next.length + ' waiting shots') + ' off the list?')) go({ action: 'clear' })(); }), pillButton(d.paused ? 'Resume' : 'Pause', d.paused, go({ action: d.paused ? 'resume' : 'pause' })))) : null,
+      next.length ? el('div', 'under more', el('span', '', next.length + (next.length === 1 ? ' shot' : ' shots') + (now ? ' after this' : ' waiting') + (d.paused ? '. Paused' : !now && later ? '. Starts ' + when(later, true) : '')),
+        pillButton('Clear', false, () => { if (confirm('Take ' + (next.length === 1 ? 'the waiting shot' : 'all ' + next.length + ' waiting shots') + ' off the list?')) go({ action: 'clear' })(); }), pillButton(d.paused ? 'Resume' : 'Pause', d.paused, go({ action: d.paused ? 'resume' : 'pause' }))) : null,
       problem].filter(Boolean)));
   }];
 }
+function rentalCard() {
+  const box = el('div'); let shown = '';
+  return [box, d => {
+    const r = d.rental, key = JSON.stringify([r, r?.ends && Math.ceil((new Date(r.ends) - Date.now()) / 60000)]); if (key === shown) return; shown = key; box.replaceChildren(); if (!r) return;
+    const problem = trouble(), left = r.ends && Math.max(1, Math.ceil((new Date(r.ends) - Date.now()) / 60000));
+    const end = pillButton('End rental', false, async () => { if (confirm('End the rental now? A shot being made on it stops, and the rest wait.') && await act({ action: 'release' }, problem)) load(); }); end.style.flex = 'none';
+    box.append(list(el('div', 'under', el('div', 'line', el('div', '', el('div', '', 'Rented ' + r.gpu + ', ' + r.rate + ' an hour'), el('div', 'sub', r.spent + ' of ' + r.allowed + ' used. ' + (!r.ready ? 'Getting ready.' : left ? 'Ends by itself in ' + left + ' min.' : 'Ends when the list is done.'))), end)), problem));
+  }];
+}
 function makeForm(bulk) {
-  let d = null, had = '', price = null;
-  const words = el('textarea', 'field'), problem = trouble(), go = pillButton('', true, () => send()), rest = el('div'), key = bulk ? 'bulk' : 'prompt', tally = el('div', 'sub');
-  words.id = 'f-prompt'; words.value = want[key]; words.maxLength = bulk ? 100000 : 4000; words.placeholder = bulk ? 'A fox runs through snow at dawn\nThe fox stops and looks up\nWide shot of the valley, first light' : 'A fox running through snow at dawn, low angle, soft light';
-  const kind = pair('What to make', [['image', 'Picture'], ['video', 'Video']], want.kind, v => { want.kind = v; fill(); });
-  go.classList.add('wide-go');
+  let d = null, had = '', price = null, writing = false, undo = null;
+  const words = el('textarea'), problem = trouble(), told = trouble(), go = el('button', 'wide-go'), cards = el('div', 'strip'), chips = el('div', 'strip'), key = bulk ? 'bulk' : 'prompt';
+  words.id = 'f-prompt'; words.value = want[key]; words.maxLength = bulk ? 100000 : 4000; words.setAttribute('aria-label', bulk ? 'Your list or script' : 'What it shows');
+  words.placeholder = bulk ? 'One shot on each line. For longer shots, leave an empty line between them.' : 'Describe the shot';
+  go.type = 'button'; go.onclick = () => send();
   const prompts = () => bulk ? shots(words.value) : words.value.trim() ? [words.value.trim()] : [];
+  const engine = () => d?.engines.find(e => e.id === want.engine);
   const label = () => {
-    const n = prompts().length * (bulk ? 1 : +want.count), thing = want.kind === 'video' ? 'video' : 'picture';
-    go.textContent = n > 1 ? 'Make ' + n + ' ' + thing + 's' : 'Make ' + thing; go.disabled = !n || !!d && !d.engines.some(e => e.id === want.engine && !e.off);
-    if (bulk) tally.textContent = n ? n + (n === 1 ? ' shot found.' : ' shots found.') : 'One shot on each line. For longer shots, leave an empty line between them.';
+    const n = prompts().length * (bulk ? 1 : +want.count), e = engine();
+    go.replaceChildren(n > 1 ? 'Make ' + n : 'Make', el('small', '', e?.paid ? 'Price first' : 'Free')); go.disabled = !n || writing || !!d && (!e || !!e.off);
+    go.setAttribute('aria-label', 'Make ' + (n || 1) + ' ' + (want.kind === 'video' ? 'video' : 'picture') + (n > 1 ? 's' : '') + (e?.paid ? ', price shown first' : ', free'));
   };
   words.oninput = () => { want[key] = words.value; label(); };
+  const card = (id, name, value, inside, act) => { const b = el('button', 'set', art(inside), el('span', 't', el('small', '', name), el('b', '', value))); b.type = 'button'; b.id = id; b.setAttribute('aria-haspopup', 'dialog'); b.onclick = () => act(b); return b; };
+  const chip = (id, icon, value, name, act) => { const b = el('button', 'opt', svg(icon), el('span', '', value)); b.type = 'button'; b.id = id; b.setAttribute('aria-label', name + ': ' + value); b.setAttribute('aria-haspopup', 'dialog'); b.onclick = () => act(b); return b; };
+  const choose = (title, ways, k) => b => openMenu(b, title, ways, want[k], v => { want[k] = v; fill(); });
+  const looks = (id, name, k, from, icon) => { const now = from.find(x => x.id === want[k]); if (!now) want[k] = ''; return card(id, name, now?.name || 'Auto', now?.tones ? toneArt(now.tones) : icon, choose(name, [{ id: '', name: 'Auto', note: 'Leave it to your words', art: icon }, ...from.map(x => ({ ...x, art: x.tones ? toneArt(x.tones) : icon }))], k)); };
   const options = () => {
     const can = d.engines.filter(e => e.kinds.includes(want.kind)), video = want.kind === 'video', who = d.characters.find(c => c.id === want.character);
     if (!who) want.character = '';
     if (!can.some(e => e.id === want.engine)) want.engine = can.find(e => !e.off)?.id || '';
-    const engine = can.find(e => e.id === want.engine), nodes = [];
-    if (d.characters.length) nodes.push(named('Character', chooser('f-who', [['', 'None'], ...d.characters.map(c => [c.id, c.name])], 'character', fill), !want.from && who?.picture ? el('div', 'sub', video ? 'The clip starts from ' + who.name + '\u2019s picture.' : 'Their picture guides the drawing.') : null));
-    const start = el('button', 'chip'); start.type = 'button';
-    if (want.from) {
-      if (want.from.id) { const i = el('img'); i.alt = ''; i.src = factoryFile(want.from, '&small=1'); start.append(i); }
-      start.append(el('span', '', want.from.name || 'From the gallery'), svg('<path d="M6 6l12 12M18 6L6 18"/>')); start.setAttribute('aria-label', 'Remove the start picture'); start.onclick = () => { want.from = null; fill(); };
-    } else { start.append(el('span', '', 'Add a picture'), svg('<path d="M12 5v14M5 12h14"/>')); start.onclick = async () => { const p = await pickPicture(problem); if (p) { want.from = p; fill(); } }; }
-    start.id = 'f-start'; nodes.push(named(video ? 'First frame (optional)' : 'Start from a picture (optional)', start));
-    const two = el('div', 'cols');
-    if (!video && (want.from || who?.picture)) two.append(Object.assign(named('How close to that picture', chooser('f-close', [['0.45', 'Close: same pose'], ['0.6', 'Balanced: new expression'], ['0.75', 'Loose: new pose']], 'closeness', label)), { className: 'wide' }));
-    two.append(named('Shape', chooser('f-shape', [['tall', 'Tall'], ['wide', 'Wide'], ['square', 'Square']], 'shape', label)));
-    two.append(video ? named('Length', chooser('f-long', ['2', '3', '5', '8', '10'].map(s => [s, s + ' seconds']), 'seconds', label))
-      : bulk ? named('Start', chooser('f-when', [['now', 'Now'], ['tonight', 'Tonight at 11 PM']], 'when', label)) : named('How many', chooser('f-count', ['1', '2', '3', '4'].map(n => [n, n]), 'count', label)));
-    if (video) two.append(Object.assign(bulk ? named('Start', chooser('f-when', [['now', 'Now'], ['tonight', 'Tonight at 11 PM']], 'when', label)) : named('How many', chooser('f-count', ['1', '2', '3', '4'].map(n => [n, n]), 'count', label)), { className: 'wide' }));
-    nodes.push(two);
-    nodes.push(can.length ? named('Model', chooser('f-model', can.map(e => [e.id, e.name + (e.off ? ' (off)' : '')]), 'engine', fill), el('div', 'sub', engine?.off || engine?.note || '')) : el('div', 'sub', 'This PC cannot make ' + (video ? 'videos' : 'pictures') + ' yet. Install ComfyUI with a model on it and it shows up here.'));
-    return nodes;
+    const e = engine(), lengths = ['2', '3', '5', '8', '10'].filter(s => !e || +s >= e.least && +s <= e.most); if (!lengths.includes(want.seconds)) want.seconds = '5';
+    const whoArt = c => c.picture ? photo('/factory/file?who=' + c.picture + '&small=1') : ICON.who;
+    const start = card('f-start', video ? 'First frame' : 'Picture', want.from ? want.from.name || 'From gallery' : 'None', want.from?.id ? photo(factoryFile(want.from, '&small=1')) : want.from?.file ? picked(want.from.file) : ICON.picture, b => {
+      const recent = d.items.filter(i => i.file && i.kind === 'image').slice(0, 12);
+      openMenu(b, video ? 'First frame' : 'Start from a picture', [...(want.from ? [{ id: 'none', name: 'No picture', art: ICON.x }] : []), { id: 'new', name: 'Choose a picture', note: SOLO ? 'From this PC' : 'From this device', art: ICON.plus }, ...recent.map(i => ({ id: i.id, name: i.prompt.length > 60 ? i.prompt.slice(0, 60) + '…' : i.prompt, note: 'From the gallery', art: photo(factoryFile(i, '&small=1')) }))], want.from?.id, async v => {
+        if (v === 'new') { const p = await pickPicture(problem); if (!p) return; want.from = p; } else want.from = v === 'none' ? null : { id: v }; fill(); });
+    });
+    cards.replaceChildren(looks('f-look', 'Look', 'look', d.looks, ICON.look), looks('f-camera', video ? 'Camera move' : 'Camera', video ? 'move' : 'frame', video ? d.moves : d.frames, ICON.camera), looks('f-light', 'Light', 'light', d.lights, ICON.light),
+      card('f-who', 'Character', who?.name || 'None', who ? whoArt(who) : ICON.who, b => openMenu(b, 'Character', [{ id: '', name: 'None', art: ICON.x }, ...d.characters.map(c => ({ id: c.id, name: c.name, note: c.look.length > 70 ? c.look.slice(0, 70) + '…' : c.look, art: whoArt(c) })), { id: '+', name: 'New character', art: ICON.plus }], want.character, v => { if (v === '+') return location.hash = '/factory/characters/new'; want.character = v; fill(); })), start);
+    const kind = el('div', 'two', ...[['image', 'Picture'], ['video', 'Video']].map(([v, name]) => { const b = el('button', '', name); b.type = 'button'; b.id = 'f-' + v; b.setAttribute('aria-pressed', v === want.kind); b.onclick = () => { want.kind = v; fill(); $('f-' + v)?.focus(); }; return b; })); kind.setAttribute('role', 'group'); kind.setAttribute('aria-label', 'What to make');
+    const write = el('button', 'opt', svg(ICON.pen), el('span', '', writing ? 'Writing' : bulk ? 'Write the shots' : 'Write it for me')); write.type = 'button'; write.id = 'f-write'; write.disabled = writing; write.setAttribute('aria-busy', writing);
+    write.onclick = () => { if (!words.value.trim()) { problem.textContent = 'Type your idea first, then tap ' + (bulk ? 'Write the shots' : 'Write it for me') + '.'; problem.hidden = false; return words.focus(); }
+      bulk ? openMenu(write, 'How many shots', ['3', '5', '8', '12', '20'].map(n => ({ id: n, name: n + ' shots' })), null, n => compose(+n)) : compose(1); };
+    const step = (by, name) => { const b = el('button', '', svg(by < 0 ? ICON.minus : ICON.plus)); b.type = 'button'; b.id = by < 0 ? 'f-less' : 'f-more'; b.setAttribute('aria-label', name); b.disabled = +want.count + by < 1 || +want.count + by > 4; b.onclick = () => { want.count = String(+want.count + by); fill(); const same = $(b.id); (same.disabled ? $(by < 0 ? 'f-more' : 'f-less') : same).focus(); }; return b; };
+    const shape = SHAPES.find(s => s[0] === want.shape), count = el('div', 'step', step(-1, 'Fewer'), el('span', '', want.count), step(1, 'More')); count.setAttribute('role', 'group'); count.setAttribute('aria-label', 'How many');
+    const near = [['0.45', 'Close', 'Same pose'], ['0.6', 'Balanced', 'New expression'], ['0.75', 'Loose', 'New pose']], closeness = near.find(c => c[0] === want.closeness) || near[1];
+    const at = chips.scrollLeft;
+    chips.replaceChildren(...[kind, write,
+      chip('f-model', ICON.model, e ? e.name.split(',')[0] : can.length ? 'Pick a model' : 'No model yet', 'Model', b => openMenu(b, 'Model', can.length ? can : [{ id: '', name: 'Nothing can make ' + (video ? 'videos' : 'pictures') + ' yet', off: 'Install ComfyUI with a model on this PC and it shows up here.' }], want.engine, v => { want.engine = v; fill(); })),
+      chip('f-shape', ICON[want.shape], shape[1], 'Shape', choose('Shape', SHAPES.map(([id, name, note]) => ({ id, name, note, art: ICON[id] })), 'shape')),
+      video ? chip('f-long', ICON.time, want.seconds + ' s', 'Length', choose('Length', lengths.map(s => ({ id: s, name: s + ' seconds' })), 'seconds')) : null,
+      !video && (want.from || who?.picture) && want.engine !== 'vast|klein' ? chip('f-close', ICON.picture, closeness[1], 'How close to that picture', choose('How close to that picture', near.map(([id, name, note]) => ({ id, name, note })), 'closeness')) : null,
+      bulk ? chip('f-when', ICON.time, want.when === 'now' ? 'Start now' : 'Tonight, 11 PM', 'Start', choose('Start', [{ id: 'now', name: 'Now' }, { id: 'tonight', name: 'Tonight at 11 PM', note: 'Makes the list while you sleep' }], 'when')) : count].filter(Boolean));
+    chips.scrollLeft = at;
   };
-  const fill = () => { problem.hidden = true; price = null; if (d) rest.replaceChildren(...options()); label(); };
+  const fill = () => { problem.hidden = true; price = null; if (d) options(); label(); };
+  const compose = async count => {
+    const idea = words.value; writing = true; fill(); told.hidden = true;
+    const r = await act({ action: 'write', idea, kind: want.kind, count, seconds: +want.seconds, character: want.character, look: want.look, camera: want.kind === 'video' ? want.move : want.frame, light: want.light }, problem), why = r ? '' : problem.textContent;
+    writing = false; fill(); if (why) { problem.textContent = why; problem.hidden = false; return; }
+    if (words.value !== idea) return; // typed over while it wrote: the person's words win
+    want[key] = words.value = r.shots.join('\n'); label(); words.scrollTop = 0;
+    told.replaceChildren(el('div', 'line', el('div', '', 'Written by ' + r.by + '. Change anything you like.'), (() => { const u = el('button', '', 'Undo'); u.type = 'button'; u.style.cssText = 'min-height:44px;margin:-11px 0;padding:0 8px;font-weight:600;flex:none'; u.onclick = () => { want[key] = words.value = idea; told.hidden = true; label(); words.focus(); }; return u; })())); told.hidden = false;
+  };
   const send = async () => {
-    go.disabled = true;
-    const body = { action: 'add', kind: want.kind, prompts: prompts(), character: want.character, shape: want.shape, seconds: +want.seconds, engine: want.engine, count: bulk ? 1 : +want.count, when: bulk ? want.when : 'now', closeness: +want.closeness, price, from: want.from?.id, files: want.from?.data ? [want.from] : [] };
+    go.disabled = true; told.hidden = true;
+    const body = { action: 'add', kind: want.kind, prompts: prompts(), character: want.character, shape: want.shape, seconds: +want.seconds, engine: want.engine, count: bulk ? 1 : +want.count, when: bulk ? want.when : 'now', closeness: +want.closeness, look: want.look, camera: want.kind === 'video' ? want.move : want.frame, light: want.light, price, from: want.from?.id, files: want.from?.data ? [{ name: want.from.name, data: want.from.data }] : [] };
     const r = await act(body, problem); label();
     if (r?.warning) {
-      problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, fill), pillButton('Pay ' + r.price, true, () => { price = r.price; send(); }))); problem.hidden = false;
-    } else if (r) { fill(); if (bulk) { want.bulk = words.value = ''; location.hash = '/factory'; } load(); }
+      problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, fill), pillButton(r.yes || 'Pay ' + r.price, true, () => { price = r.price; send(); }))); problem.hidden = false;
+    } else if (r) { fill(); if (bulk) { want.bulk = words.value = ''; location.hash = '/factory'; } load(); $('list').scrollTop = 0; }
   };
-  const box = el('div', 'form' + (bulk ? ' bulk' : ''), kind, named(bulk ? 'Your list or script' : 'What it shows', words, bulk ? tally : null), rest, go, problem);
-  return [box, next => { const k = JSON.stringify([next.engines, next.characters]); d = next; if (k !== had && !rest.contains(document.activeElement)) { had = k; fill(); } }];
+  const box = el('div', 'dock' + (bulk ? ' bulk' : ''), problem, told, el('div', 'composer', cards, el('div', 'says', words, go), chips));
+  box.idea = text => { want[key] = words.value = text; label(); words.focus(); };
+  return [box, next => { const k = JSON.stringify([next.engines, next.characters]); d = next; if (k !== had && !document.querySelector('.menu') && problem.hidden) { had = k; const f = document.activeElement?.id; fill(); if (f && cards.parentNode.contains($(f))) $(f).focus({ preventScroll: true }); } }];
 }
 function characterForm(id) {
   const name = el('input', 'field'), look = el('textarea', 'field'), pic = el('button', 'chip'), problem = trouble(); let picture = want.newFrom || null, filled = false, who = null; want.newFrom = null;
   name.id = 'c-name'; name.maxLength = 60; name.autocomplete = 'off'; look.id = 'c-look'; look.maxLength = 1500; look.rows = 5; look.placeholder = 'Woman, 28, short curly black hair, green eyes, denim jacket'; pic.id = 'c-pic'; pic.type = 'button';
   const show = () => {
-    const src = picture?.id ? factoryFile(picture, '&small=1') : !picture && who?.picture ? '/factory/file?who=' + who.picture + '&small=1' : null, i = src && el('img'); if (i) { i.alt = ''; i.src = src; }
+    const src = picture?.id ? factoryFile(picture, '&small=1') : !picture && who?.picture ? '/factory/file?who=' + who.picture + '&small=1' : null, i = picture?.file ? picked(picture.file) : src && photo(src);
     pic.replaceChildren(...[i, el('span', '', picture?.name || (src ? 'Change picture' : 'Add a picture'))].filter(Boolean));
   };
   pic.onclick = async () => { const p = await pickPicture(problem); if (p) { picture = p; show(); } };
   const save = pillButton('Save character', true, async () => {
-    save.disabled = true; const r = await act({ action: 'character', id, name: name.value, look: look.value, from: picture?.id, files: picture?.data ? [picture] : [] }, problem); save.disabled = false;
+    save.disabled = true; const r = await act({ action: 'character', id, name: name.value, look: look.value, from: picture?.id, files: picture?.data ? [{ name: picture.name, data: picture.data }] : [] }, problem); save.disabled = false;
     if (r) location.hash = '/factory/characters';
   });
   const remove = pillButton('Delete', false, async () => { if (confirm('Delete this character? Pictures already made stay.') && await act({ action: 'forget', id }, problem)) location.hash = '/factory/characters'; });
@@ -570,11 +656,12 @@ function characterForm(id) {
     d => { if (filled) return; filled = true; who = d.characters.find(c => c.id === id); if (who) { name.value = who.name; look.value = who.look; } show(); }];
 }
 function characterList() {
-  const box = el('div', 'narrow'); let shown = null;
+  const box = el('div'); let shown = null;
   return [[partsNav(), box], d => {
     const key = JSON.stringify(d.characters); if (key === shown) return; shown = key;
-    box.replaceChildren(list(link('New character', '', '/factory/characters/new')), d.characters.length ? list(...d.characters.map(c => { const b = link(c.name, c.look.length > 90 ? c.look.slice(0, 90) + '…' : c.look, '/factory/characters/' + c.id); if (c.picture) { const i = el('img', 'pic'); i.alt = ''; i.src = '/factory/file?who=' + c.picture + '&small=1'; b.prepend(i); } else b.prepend(face(c.name)); return b; }))
-      : el('div', 'none', 'Save someone once and put them in any picture or clip.'));
+    if (!d.characters.length) return box.replaceChildren(el('div', 'start', el('h2', '', 'Keep the same face in every shot'), el('p', '', 'Save someone once, with a picture and a few words, and put them in any picture or clip.'), el('div', 'acts', pillButton('New character', true, () => location.hash = '/factory/characters/new'))));
+    const one = (name, look, inside, to) => { const b = el('button', '', art(inside), el('b', '', name), look ? el('div', 'sub', look) : null); b.type = 'button'; b.onclick = () => location.hash = to; return b; };
+    box.replaceChildren(el('div', 'people', one('New character', '', ICON.plus, '/factory/characters/new'), ...d.characters.map(c => one(c.name, c.look, c.picture ? photo('/factory/file?who=' + c.picture + '&small=1') : ICON.who, '/factory/characters/' + c.id))));
   }];
 }
 function gallery() {
@@ -599,13 +686,13 @@ function oneShot(id) {
       else media.replaceChildren(el('div', 'under', el('div', '', { stopped: 'This one was stopped.', failed: 'This could not be made.', working: 'Being made now.', waiting: 'Waiting its turn.' }[i.state]), i.note ? el('div', 'sub', i.note) : null));
     }
     const problem = trouble(), row = (name, detail, go) => link(name, detail, go), doIt = (body, after) => async () => { if (await act(body, problem)) after ? after() : load(); };
-    const remake = (price) => async () => { const r = await act({ action: 'again', id, price }, problem); if (r?.warning) { problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, () => problem.hidden = true), pillButton('Pay ' + r.price, true, remake(r.price)))); problem.hidden = false; } else if (r) location.hash = '/factory'; };
-    const who = d.characters.find(c => c.id === i.character), done = i.state !== 'waiting' && i.state !== 'working';
+    const remake = (price) => async () => { const r = await act({ action: 'again', id, price }, problem); if (r?.warning) { problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, () => problem.hidden = true), pillButton(r.yes || 'Pay ' + r.price, true, remake(r.price)))); problem.hidden = false; } else if (r) location.hash = '/factory'; };
+    const called = (from, id) => from.find(x => x.id === id)?.name.toLowerCase(), who = d.characters.find(c => c.id === i.character), done = i.state !== 'waiting' && i.state !== 'working';
     const save = i.file && !SOLO ? el('a', 'item', el('span', 'mid', 'Save to this phone'), svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>')) : null; if (save) { save.href = factoryFile(i, '&save=1'); save.download = ''; }
     const copyIt = pillButton('Copy words', false, () => copy(i.prompt, copyIt));
-    side.replaceChildren(...[list(el('div', 'under', el('div', 'words', i.prompt), el('div', 'sub', [i.maker, who?.name, i.kind === 'video' ? i.seconds + ' seconds' : null, i.took ? 'took ' + long(i.took) : null, i.cost ? 'cost ' + i.cost : null, i.seed ? 'seed ' + i.seed : null].filter(Boolean).join(', ')),
+    side.replaceChildren(...[list(el('div', 'under', el('div', 'words', i.prompt), el('div', 'sub', [i.maker, who?.name, called(d.looks, i.look), called(i.kind === 'video' ? d.moves : d.frames, i.camera), called(d.lights, i.light), i.kind === 'video' ? i.seconds + ' seconds' : null, i.took ? 'took ' + long(i.took) : null, i.cost ? 'cost ' + i.cost : null, i.seed ? 'seed ' + i.seed : null].filter(Boolean).join(', ')),
         el('div', 'acts', i.file ? pillButton(i.keep ? 'Kept' : 'Keep', !i.keep, doIt({ action: 'keep', id })) : null, copyIt)), problem),
-      done ? list(...[row('Make another', 'Same words, new try', remake()), row('Change the words', '', () => { Object.assign(want, { kind: i.kind, prompt: i.prompt, character: who ? i.character : '', shape: i.shape, seconds: String(i.seconds), engine: i.engine, closeness: String(i.closeness), count: '1', from: null }); location.hash = '/factory'; }),
+      done ? list(...[row('Make another', 'Same words, new try', remake()), row('Change the words', '', () => { Object.assign(want, { kind: i.kind, prompt: i.prompt, character: who ? i.character : '', shape: i.shape, seconds: String(i.seconds), engine: i.engine, closeness: String(i.closeness), look: i.look || '', [i.kind === 'video' ? 'move' : 'frame']: i.camera || '', light: i.light || '', count: '1', from: null }); location.hash = '/factory'; }),
         i.file && i.kind === 'image' ? row('Turn into a video', 'This picture is the first frame', () => { Object.assign(want, { kind: 'video', prompt: '', from: { id: i.id }, character: '', shape: i.shape, engine: 'auto', count: '1' }); location.hash = '/factory'; }) : null,
         i.file && i.kind === 'image' ? row('Save as a character', '', () => { want.newFrom = { id: i.id }; location.hash = '/factory/characters/new'; }) : null,
         save, i.file && d.onPc ? row('Show in folder', '', doIt({ action: 'show', id })) : null].filter(Boolean)) : null,
@@ -618,7 +705,7 @@ function drawFactory(d) {
     if (part === 'item') [nodes, update] = oneShot(id);
     else if (part === 'characters') [nodes, update] = id ? characterForm(id === 'new' ? undefined : id) : characterList();
     else if (part === 'gallery') [nodes, update] = gallery();
-    else { const bulk = part === 'bulk', form = makeForm(bulk), line = lineUp(), made = wall(24); nodes = [partsNav(), el('div', 'make', form[0], el('div', '', line[0], made[0]))]; update = x => { form[1](x); line[1](x); made[1](x); }; }
+    else { const bulk = part === 'bulk', form = makeForm(bulk), rent = rentalCard(), line = lineUp(), made = wall(24, null, form[0].idea), parts = [form, rent, line, made]; nodes = [el('div', 'studio', partsNav(), el('div', 'canvas', rent[0], line[0], made[0]), form[0])]; update = x => { for (const p of parts) p[1](x); }; }
     $('page').replaceChildren(...nodes); factoryView = update;
   }
   factoryView(d);

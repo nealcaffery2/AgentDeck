@@ -53,6 +53,10 @@ internal static class FactoryChecks
         DateTimeOffset At(int hour) => new(new DateTime(2026, 3, 4, hour, 30, 0));
         Check(MainWindow.Tonight(At(14)) is { Hour: 23, Day: 4 } && MainWindow.Tonight(At(23)) is null && MainWindow.Tonight(At(2)) is null, "Tonight means 11 PM, or right away when it is already night");
         Check(LightEngine.Step("  |=====>    | 12/26 - 3.10s/it", 26) == 12 && LightEngine.Step("  |=====| 680/680 - 900it/s", 26) is null, "Progress counts drawing steps, not the model loading");
+        Check(FactoryDirection.Words("walks home.", "Woman, 28,", "video", "clay", "push", "neon") is var said && said.StartsWith("Woman, 28, walks home, slow steady push in") && said.Contains("neon") && said.EndsWith("studio softbox light")
+            && FactoryDirection.Words("a cat", null, "image", null, "push", "nope") == "a cat", "A look, camera and light become words, and a clip's camera move never lands in a picture");
+        Check(FactoryDirection.Shots("<think>hm</think>Here are your shots:\n1. A wide valley at first light\n2) \"The fox stops and looks up\"\n- Close on the fox, breath in the cold\n", 2) is ["A wide valley at first light", "The fox stops and looks up"]
+            && FactoryDirection.Shots("```\nA fox runs.\nSnow falls.\n```", 1) is ["A fox runs. Snow falls."] && FactoryDirection.Shots("  ", 1).Length == 0, "Written shots lose their numbers, quotes and remarks");
         var fitted = ContentFactory.Fit(Picture(folder), 832, 1216, folder);
         using (var read = File.OpenRead(fitted)) Check(BitmapFrame.Create(read, BitmapCreateOptions.None, BitmapCacheOption.OnLoad) is { PixelWidth: 832, PixelHeight: 1216 }, "A start picture is cropped to the shot's exact size");
         string Graph(object graph) => JsonSerializer.Serialize(graph);
@@ -162,6 +166,17 @@ internal static class FactoryChecks
             Check(await Status(Add("waving", character: maya.GetProperty("id").GetString())) == "" && window.Factory.Items[^1].Character == window.Factory.Characters[0].Id, "A saved character goes into a new shot");
             Check(await Status(new { action = "add", kind = "image", prompts = Enumerable.Repeat("x", ContentFactory.MaxShots + 1) }) != "", "A list too long is refused with the reason");
             Check(await Status(new { action = "edit", ids = Array.Empty<string>(), ask = "cut it" }) != "", "Editing needs a finished shot");
+
+            // ---------- the skill's direction ----------
+            var brief = "";
+            window.FactoryWriterForTests = b => { brief = b; return Task.FromResult("1. Maya opens the wall and stops\n2. Close on the old wire"); };
+            var wrote = await Do(new { action = "write", idea = "Maya finds bad wiring", kind = "video", count = 2, seconds = 5, look = "clay" });
+            Check(wrote.GetProperty("status").GetString() == "" && wrote.GetProperty("shots").GetArrayLength() == 2 && brief.Contains("Maya finds bad wiring") && brief.Contains("exactly 2 prompts") && brief.Contains("look: Clay") && brief.Contains("One shot is one place"), "Write the shots uses the skill's rules and only fills the box");
+            var lined = window.Factory.Items.Count;
+            Check((await Do(new { action = "write", idea = " " })).GetProperty("status").GetString() != "" && window.Factory.Items.Count == lined, "Writing needs an idea and never makes anything by itself");
+            await Do(new { action = "add", kind = "image", prompts = new[] { "directed" }, shape = "tall", engine = "auto", count = 1, look = "woodcut", camera = "close", light = "bogus" });
+            Check(window.Factory.Items[^1] is { Look: "woodcut", Camera: "close", Light: null }, "A shot keeps its look and camera, and an unknown light is dropped");
+            await Until(() => window.Factory.Items[^1].State is "done" or "failed", "directed shot");
 
             // ---------- a rented GPU ----------
             await FactoryVastChecks.RunAsync(window, store, await File.ReadAllBytesAsync(Picture(folder)), Check, Until, Do);
