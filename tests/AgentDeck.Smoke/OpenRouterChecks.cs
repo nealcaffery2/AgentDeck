@@ -17,10 +17,12 @@ internal static class OpenRouterChecks
     sealed class Fake(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
     {
         public string? Auth, Path, Body;
+        public List<string> Paths { get; } = [];
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Auth = request.Headers.Authorization?.ToString();
             Path = request.RequestUri?.PathAndQuery;
+            if (Path is not null) Paths.Add(Path);
             Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
             return reply(request);
         }
@@ -62,7 +64,8 @@ internal static class OpenRouterChecks
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
         });
         var pagedModels = await OpenRouter.DiscoverAsync("or-key", CancellationToken.None, paged);
-        Require(pages == 2 && pagedModels.Length == 2 && pagedModels.Any(OpenRouter.SpeechModel),
+        Require(pages == 2 && paged.Paths is [var first, var second] && first == "/api/v1/models?output_modalities=all&limit=500"
+            && second.Contains("offset=500", StringComparison.Ordinal) && pagedModels.Length == 2 && pagedModels.Any(OpenRouter.SpeechModel),
             "Discovery follows OpenRouter pagination so later pages of image and speech models are not dropped");
 
         using var parsed = JsonDocument.Parse(Catalog);
@@ -147,9 +150,15 @@ internal static class OpenRouterChecks
         Require(CapabilityRouter.Exclusion(Find("black-forest-labs/flux-3-1-image"), new Settings(), TaskNeeds.Analyze("Tell a joke", null, false)) == "cannot chat"
             && CapabilityRouter.Exclusion(Find("google/gemini-vision"), new Settings(AllowPaidApiAuto: true), TaskNeeds.Analyze("what is in this picture?", null, true)) is null,
             "Image-only models cannot take a chat task; a vision model can take an image question");
-        Require(OpenRouter.WantsImage("openrouter", "draw a fox") && OpenRouter.WantsImage(null, "draw with OpenRouter") && !OpenRouter.WantsImage("codex", "draw a fox")
+        Require(OpenRouter.WantsImage("openrouter", "draw a fox") && OpenRouter.WantsImage(null, "draw with OpenRouter") && OpenRouter.WantsImage("black-forest-labs/flux-3-1-image", "draw a fox")
+            && !OpenRouter.WantsImage("codex", "draw a fox") && OpenRouter.FindImage("missing/image-model") is null
             && !ImageGeneration.UsesComfy(new(), "draw with OpenRouter", null, false, true, true),
             "Naming OpenRouter selects its image route and does not send the job to ComfyUI");
+        Require(OpenRouter.WantsSpeech("qwen/qwen-audio-3.1-tts-plus", "say hello") && OpenRouter.FindSpeech("missing/tts-model") is null,
+            "An explicit OpenRouter speech model is required to resolve; a missing id is not treated as the Windows voice");
+        var history = LocalServers.OpenAiHistory([new { role = "user", content = "hear this", audio = new[] { new { data = "AAAA", format = "wav" } } }]);
+        Require(history[0]!["content"] is System.Text.Json.Nodes.JsonArray audioParts && audioParts[1]!["type"]!.GetValue<string>() == "input_audio",
+            "Tool-chat history forwards OpenRouter audio attachments as input_audio parts");
         Require(OpenRouter.FindSpeech("qwen/qwen-audio-3.1-tts-plus")?.Server?.Model == "qwen/qwen-audio-3.1-tts-plus" && OpenRouter.DefaultSpeech()?.Server?.Model == "qwen/qwen-audio-3.1-tts-plus",
             "Speech routing can name qwen/qwen-audio-3.1-tts-plus or fall back to that TTS pick");
 

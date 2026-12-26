@@ -2,7 +2,10 @@ namespace AgentDeck;
 
 /// <summary>A model served by an OpenAI-compatible server on this PC (LM Studio, Lemonade, llama.cpp's llama-server).</summary>
 // Key is set only for a hosted API (Venice or OpenRouter); local servers never carry one.
-internal sealed record OpenAiServer(string Profile, Uri Base, string Model, string? Key = null);
+internal sealed record OpenAiServer(string Profile, Uri Base, string Model, [property: System.Text.Json.Serialization.JsonIgnore] string? Key = null)
+{
+    public override string ToString() => $"{Profile} {Base} {Model}";
+}
 
 internal sealed record LocalModel(string Name, string[] Capabilities, string? Family = null, string Source = "local", string Device = "This computer", long Bytes = 0, double Parameters = 0, int ContextTokens = 0, bool Loaded = false, double LatencyMs = 0)
 {

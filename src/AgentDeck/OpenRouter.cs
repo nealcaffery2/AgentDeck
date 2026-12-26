@@ -110,8 +110,13 @@ internal static class OpenRouter
     internal static bool NamesOpenRouter(string? text) =>
         text is { Length: > 0 } && text.Contains("openrouter", StringComparison.OrdinalIgnoreCase);
 
+    internal static bool CatalogId(string? model) => model is { Length: > 0 } && model.Contains('/') && !model.Contains('\\');
+
     internal static bool WantsImage(string? model, string goal) =>
-        model is "openrouter" || NamesOpenRouter(goal) || Named(model, ImageModel);
+        model is "openrouter" || NamesOpenRouter(goal) || Named(model, ImageModel) || CatalogId(model);
+
+    internal static bool WantsSpeech(string? model, string goal) =>
+        model is "openrouter" || NamesOpenRouter(goal) || Named(model, SpeechModel) || CatalogId(model);
 
     internal static LocalModel? FindImage(string? name) => Named(name, ImageModel) ? Find(name, ImageModel) : name is "openrouter" or "auto" or null or "" ? DefaultImage() : null;
     internal static LocalModel? FindSpeech(string? name) => Named(name, SpeechModel) ? Find(name, SpeechModel) : name is "openrouter" ? DefaultSpeech() : null;
@@ -149,8 +154,9 @@ internal static class OpenRouter
             delta(path);
             return new AgentResult(path, null, null);
         }
+        if (!model.Completion) throw new InvalidOperationException($"{model.Name} is not a chat, image or speech model.");
         if (images.Length > 0 && !model.Vision) throw new InvalidOperationException($"{model.Name} does not report the required capabilities.");
-        if (audio is { Length: > 0 } && !AudioIn(model)) throw new InvalidOperationException($"{model.Name} does not take audio input.");
+        if (audio is { Length: > 0 } && !AudioIn(model)) audio = [];
         using var http = Client(server.Key!, Timeout.InfiniteTimeSpan, handler);
         using var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
         {
@@ -204,7 +210,7 @@ internal static class OpenRouter
         if (prompt.Trim().Length is < 1 or > 12000) throw new InvalidOperationException("Image prompts must contain 1 to 12,000 characters.");
         using var http = Client(key, TimeSpan.FromMinutes(4), handler);
         using var response = await http.PostAsync("images/generations", new StringContent(ImageRequest(model, prompt.Trim()).ToJsonString(), Encoding.UTF8, "application/json"), ct);
-        var body = await response.Content.ReadAsStringAsync(ct);
+        var body = Encoding.UTF8.GetString(await ReadLimitedAsync(response.Content, 28 * 1024 * 1024, ct));
         if (!response.IsSuccessStatusCode) throw new InvalidOperationException($"OpenRouter image generation returned {(int)response.StatusCode}: {TextSafety.Clean(body.Length > 300 ? body[..300] : body)}");
         using var json = JsonDocument.Parse(body);
         var first = json.RootElement.Get("data").Items().FirstOrDefault();
@@ -213,7 +219,9 @@ internal static class OpenRouter
         else if (first.Str("url") is { Length: > 0 } url)
         {
             using var download = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-            bytes = await download.GetByteArrayAsync(url, ct);
+            using var fetched = await download.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
+            fetched.EnsureSuccessStatusCode();
+            bytes = await ReadLimitedAsync(fetched.Content, 20 * 1024 * 1024, ct);
         }
         else throw new InvalidOperationException("OpenRouter returned no image data.");
         return await SaveImageAsync(bytes, folder, ct);
@@ -233,8 +241,8 @@ internal static class OpenRouter
             var err = await response.Content.ReadAsStringAsync(ct);
             throw new InvalidOperationException($"OpenRouter speech returned {(int)response.StatusCode}: {TextSafety.Clean(err.Length > 300 ? err[..300] : err)}");
         }
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        if (bytes.Length is < 16 or > 20 * 1024 * 1024) throw new InvalidOperationException("OpenRouter returned no usable speech audio.");
+        var bytes = await ReadLimitedAsync(response.Content, 20 * 1024 * 1024, ct);
+        if (bytes.Length < 16) throw new InvalidOperationException("OpenRouter returned no usable speech audio.");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, "speech-" + Guid.NewGuid().ToString("N") + ".mp3");
         await File.WriteAllBytesAsync(path, bytes, ct);
@@ -246,8 +254,7 @@ internal static class OpenRouter
         if (bytes.Length > 20 * 1024 * 1024 || bytes.Length < 8) throw new InvalidOperationException("The provider did not return a supported image.");
         var ext = bytes[0] == 137 && bytes[1] == 80 && bytes[2] == 78 && bytes[3] == 71 ? ".png"
             : bytes[0] == 0xFF && bytes[1] == 0xD8 ? ".jpg"
-            : bytes.Length > 12 && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P' ? ".webp"
-            : throw new InvalidOperationException("The provider did not return a supported PNG, JPEG or WebP image.");
+            : throw new InvalidOperationException("The provider did not return a supported PNG or JPEG image.");
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ext);
         await File.WriteAllBytesAsync(path, bytes, ct);
@@ -267,6 +274,20 @@ internal static class OpenRouter
     };
 
     internal static string MediaFolder() => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "media");
+
+    static async Task<byte[]> ReadLimitedAsync(HttpContent content, int max, CancellationToken ct)
+    {
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[16384];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > max) throw new InvalidOperationException("OpenRouter returned more data than AgentDeck will keep.");
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
 
     // One click instead of a pasted key: OpenRouter's PKCE sign-in mints a key on the person's own account. A localhost callback on any port is allowed.
     internal static async Task<string> SignInAsync(Action<Uri> openBrowser, CancellationToken ct, HttpMessageHandler? handler = null)

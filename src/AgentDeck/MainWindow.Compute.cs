@@ -217,6 +217,8 @@ public partial class MainWindow
         if (ImageGeneration.UsesComfy(provider, session.Goal, model, previous is not null || ComfyUi.LastPicture(entries), ComfyFolder is not null, CodexImages && !localOnly, preferLocal: !session.Attachments.Any(a => a.Width > 0)))
             try { return await ComfyImageAsync(provider, prompt, args["negative_prompt"]?.GetValue<string>(), model, previous, session, folder, ct); }
             finally { ComposerStatus.Text = ""; } // "Rendering" must not outlive a stopped or failed picture
+        if (!localOnly && OpenRouter.WantsImage(model, session.Goal + " " + prompt) && Vault.Key(OpenRouter.KeyName) is null)
+            throw new InvalidOperationException("Connect OpenRouter in Settings to use its image models.");
         var openRouter = !localOnly && Vault.Key(OpenRouter.KeyName) is { } && (OpenRouter.WantsImage(model, session.Goal + " " + prompt)
             || model is null or "auto" && !CodexImages && !provider.On && OpenRouter.DefaultImage() is not null);
         var codex = !openRouter && ImageGeneration.UsesCodex(provider, session.Goal, model);
@@ -225,7 +227,7 @@ public partial class MainWindow
         string path;
         if (openRouter)
         {
-            var pick = OpenRouter.FindImage(model) ?? OpenRouter.DefaultImage() ?? throw new InvalidOperationException("No OpenRouter image model is available. Refresh models after connecting OpenRouter.");
+            var pick = OpenRouter.FindImage(model) ?? throw new InvalidOperationException("No OpenRouter image model is available. Refresh models after connecting OpenRouter.");
             path = await OpenRouter.GenerateImageAsync(Vault.Key(OpenRouter.KeyName)!, pick.Server!.Model, prompt, folder, ct);
         }
         else if (codex)

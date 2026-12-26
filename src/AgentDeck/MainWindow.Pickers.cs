@@ -63,12 +63,13 @@ public partial class MainWindow
                 break;
             default:
                 foreach (var m in roster.Models.Where(m => (m.Completion || m.Source == OpenRouter.Source) && ModelCatalog.ProviderOf(m.Name) == provider)
-                    .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0).ThenByDescending(ModelCatalog.Score))
+                    .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : OpenRouter.Picks.Length).ThenByDescending(ModelCatalog.Score))
                 {
                     var off = settings.OffModels?.Contains(m.Id) == true || settings.OffModels?.Contains(m.Name) == true;
                     list.Add(new(provider, m.ViaOllama ? "Ollama · " + m.Label : m.Label, m.Label,
                         hermes && m.ViaOllama && m.ContextTokens >= 64000 ? [.. ModelCatalog.LocalTags(m), "Hermes tools"] : ModelCatalog.LocalTags(m), ModelCatalog.Score(m),
-                        s.LocalPaused && m.Source != Venice.Source ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
+                        !m.Completion && !OpenRouter.ImageModel(m) && !OpenRouter.SpeechModel(m) ? "not a chat, image or speech model"
+                        : s.LocalPaused && m.Source != Venice.Source ? "local models are paused in Settings" : off ? "turned off in Settings, Providers" : null, ModelCatalog.GoodAt(m.Name, m)));
                 }
                 break;
         }

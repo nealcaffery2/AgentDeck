@@ -70,6 +70,28 @@ internal static class LocalInference
 internal static class LocalServers
 {
     internal static bool HostedApi(OpenAiServer server) => Venice.Hosted(server) || OpenRouter.Hosted(server);
+
+    internal static System.Text.Json.Nodes.JsonArray OpenAiHistory(IEnumerable<object> messages)
+    {
+        var history = new System.Text.Json.Nodes.JsonArray();
+        foreach (var raw in messages)
+        {
+            var message = System.Text.Json.JsonSerializer.SerializeToNode(raw)!.AsObject();
+            if (message["audio"] is System.Text.Json.Nodes.JsonArray clips)
+            {
+                message.Remove("audio");
+                if (clips.Count > 0)
+                {
+                    var parts = new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = message["content"]?.GetValue<string>() ?? "" });
+                    foreach (var clip in clips.OfType<System.Text.Json.Nodes.JsonObject>())
+                        parts.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "input_audio", ["input_audio"] = new System.Text.Json.Nodes.JsonObject { ["data"] = clip["data"]?.DeepClone(), ["format"] = clip["format"]?.DeepClone() } });
+                    message["content"] = parts;
+                }
+            }
+            history.Add(message);
+        }
+        return history;
+    }
 }
 
 internal static class GoingDark

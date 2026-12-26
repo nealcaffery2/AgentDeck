@@ -169,6 +169,17 @@ internal static class LocalServers
                     message["content"] = parts;
                 }
             }
+            if (message["audio"] is System.Text.Json.Nodes.JsonArray clips)
+            {
+                message.Remove("audio");
+                if (clips.Count > 0)
+                {
+                    var parts = message["content"] as System.Text.Json.Nodes.JsonArray ?? [new System.Text.Json.Nodes.JsonObject { ["type"] = "text", ["text"] = message["content"]?.GetValue<string>() ?? "" }];
+                    foreach (var clip in clips.OfType<System.Text.Json.Nodes.JsonObject>())
+                        parts.Add(new System.Text.Json.Nodes.JsonObject { ["type"] = "input_audio", ["input_audio"] = new System.Text.Json.Nodes.JsonObject { ["data"] = clip["data"]?.DeepClone(), ["format"] = clip["format"]?.DeepClone() } });
+                    message["content"] = parts;
+                }
+            }
             history.Add(message);
         }
         return history;

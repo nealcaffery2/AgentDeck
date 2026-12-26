@@ -146,7 +146,7 @@ public partial class MainWindow
         var modelSearch = new TextBox { Style = (Style)FindResource("SearchBox"), Tag = "Search models", Margin = new Thickness(0, 0, 0, 8) };
         System.Windows.Automation.AutomationProperties.SetName(modelSearch, "Search models in use");
         var boxes = new List<CheckBox>();
-        foreach (var model in roster.Models.Where(m => m.Completion || m.Source == OpenRouter.Source).OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0).ThenBy(m => m.Label, StringComparer.OrdinalIgnoreCase))
+        foreach (var model in roster.Models.Where(m => m.Completion || m.Source == OpenRouter.Source).OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : OpenRouter.Picks.Length).ThenBy(m => m.Label, StringComparer.OrdinalIgnoreCase))
         {
             var box = new CheckBox { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { Brand.Badge(model.Name, 20), new TextBlock { Text = model.Label, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center } } }, Tag = model.Id, IsChecked = settings.OffModels?.Contains(model.Id) != true && settings.OffModels?.Contains(model.Name) != true, Margin = new Thickness(0, 0, 0, 4) };
             boxes.Add(box); local.Children.Add(box);
@@ -169,7 +169,7 @@ public partial class MainWindow
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
         .Concat(EffectiveRoster().Models.Where(m => m.Completion || m.Source == OpenRouter.Source)
-            .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : 0)
+            .OrderBy(m => m.Source == OpenRouter.Source ? OpenRouter.Rank(m.Server?.Model ?? "") : OpenRouter.Picks.Length)
             .Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
