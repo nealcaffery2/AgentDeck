@@ -1058,6 +1058,7 @@ public partial class MainWindow : Window
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text, human: human);
         ShowWhenText(content);
+        if (!human) AttachRoutineCards(content, entry.RoutineChanges);
         AttachPlanCard(entry, card);
         return content;
     }
