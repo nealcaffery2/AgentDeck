@@ -169,6 +169,25 @@ internal static partial class ComfyUi
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
     }
 
+    internal static IEnumerable<string> LocalOptions(string folder)
+    {
+        var paths = Path.Combine(folder, "agentdeck-models.yaml");
+        if (File.Exists(paths))
+        {
+            yield return "--extra-model-paths-config";
+            yield return paths;
+            yield return "--disable-pinned-memory";
+        }
+        if (!File.Exists(Path.Combine(folder, "agentdeck-compact.flag"))) yield break;
+        // Dedicated portable renderer. Release the text encoder and sampler before video decoding.
+        yield return "--disable-async-offload";
+        yield return "--cache-none";
+        yield return "--offline";
+        yield return "--disable-all-custom-nodes";
+        yield return "--whitelist-custom-nodes";
+        yield return "ComfyUI-GGUF";
+    }
+
     internal static async Task WaitForMemoryAsync(int minimumGb, CancellationToken ct, Action<string>? report = null)
     {
         for (var i = 0; ComputeHost.RenderHeadroomGb() is double available && available < minimumGb; i++)
@@ -197,12 +216,7 @@ internal static partial class ComfyUi
             start.ArgumentList.Add("-X");
             start.ArgumentList.Add("utf8");
             foreach (var arg in run.Args) start.ArgumentList.Add(arg);
-            if (File.Exists(Path.Combine(folder, "agentdeck-models.yaml")))
-            {
-                start.ArgumentList.Add("--extra-model-paths-config");
-                start.ArgumentList.Add(Path.Combine(folder, "agentdeck-models.yaml"));
-                start.ArgumentList.Add("--disable-pinned-memory");
-            }
+            foreach (var arg in LocalOptions(folder)) start.ArgumentList.Add(arg);
             try { server?.Dispose(); server = ProcessJob.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }
         }
