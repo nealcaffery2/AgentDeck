@@ -169,6 +169,17 @@ internal static partial class ComfyUi
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
     }
 
+    internal static async Task WaitForMemoryAsync(int minimumGb, CancellationToken ct, Action<string>? report = null)
+    {
+        for (var i = 0; ComputeHost.RenderHeadroomGb() is double available && available < minimumGb; i++)
+        {
+            if (i == 60)
+                throw new InvalidOperationException($"Only {available:F1} GiB of RAM or Windows commit space available. Free at least {minimumGb} GiB and retry. No render was submitted.");
+            if (i % 15 == 0) report?.Invoke($"Waiting for {minimumGb} GiB of available memory before starting ComfyUI.");
+            await Task.Delay(1000, ct);
+        }
+    }
+
     /// <summary>Starts ComfyUI if nothing answers on its port, and waits until it does. Only this PC can reach it.</summary>
     internal static async Task EnsureAsync(Uri url, string? folder, Action<string> report, CancellationToken ct)
     {
@@ -177,6 +188,7 @@ internal static partial class ComfyUi
             throw new InvalidOperationException("The configured ComfyUI endpoint did not respond. No local renderer was started.");
         if (folder is null || Layout(folder) is not { } run)
             throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and sharing.");
+        if (server is not { HasExited: false }) await WaitForMemoryAsync(8, ct, report);
         report("Starting ComfyUI on this PC. Waiting for the local renderer...");
         if (server is not { HasExited: false })
         {
@@ -185,6 +197,12 @@ internal static partial class ComfyUi
             start.ArgumentList.Add("-X");
             start.ArgumentList.Add("utf8");
             foreach (var arg in run.Args) start.ArgumentList.Add(arg);
+            if (File.Exists(Path.Combine(folder, "agentdeck-models.yaml")))
+            {
+                start.ArgumentList.Add("--extra-model-paths-config");
+                start.ArgumentList.Add(Path.Combine(folder, "agentdeck-models.yaml"));
+                start.ArgumentList.Add("--disable-pinned-memory");
+            }
             try { server?.Dispose(); server = ProcessJob.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }
         }

@@ -8,6 +8,8 @@ internal static class ComfyChecks
 {
     public static async Task RunAsync(string[]? live = null)
     {
+        Require(ImageGeneration.RetainWeights(4) && !ImageGeneration.RetainWeights(3.99) &&
+            !ImageGeneration.RetainWeights(null), "Warm local weights require at least 4 GiB of known memory headroom");
         Require(ImageGeneration.ComfyFamily("") == "klein" && ImageGeneration.ComfyFamily("auto") == "klein" && ImageGeneration.ComfyFamily("ideogram") == "ideogram"
             && ImageGeneration.ComfyFamily("flux-schnell") == "flux-schnell" && ImageGeneration.ComfyFamily("realisticStockPhoto_v10.safetensors") == "sdxl"
             && ImageGeneration.ComfyFamily("flux3-image-klein-nvfp4.safetensors") == "klein", "Image model names pick the right ComfyUI graph, FLUX 3 Klein by default");

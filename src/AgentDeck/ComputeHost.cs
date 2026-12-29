@@ -131,6 +131,13 @@ internal sealed class ComputeHost : IDisposable
     }
     [StructLayout(LayoutKind.Sequential)] private sealed class MemoryStatus { public uint Length = (uint)Marshal.SizeOf<MemoryStatus>(); public uint Load; public ulong TotalPhysical, AvailablePhysical, TotalPage, AvailablePage, TotalVirtual, AvailableVirtual, Extended; }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
+    // CUDA allocations consume Windows commit even when physical RAM is available.
+    internal static double? RenderHeadroomGb()
+    {
+        var state = new MemoryStatus();
+        return GlobalMemoryStatusEx(state) ? Math.Min(state.AvailablePhysical, state.AvailablePage) / 1073741824d : null;
+    }
+
     internal static (double Total, double Available) Memory() { var state = new MemoryStatus(); return GlobalMemoryStatusEx(state) ? (state.TotalPhysical / 1073741824d, state.AvailablePhysical / 1073741824d) : (0, 0); }
     public void Dispose() { stop.Cancel(); listener.Close(); backend.Dispose(); }
 }

@@ -133,7 +133,7 @@ internal static class VideoGeneration
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(60) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct);
-        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct);
+        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct, manageLocalMemory: handler is null);
         return await SaveAsync(mp4, folder, ct);
     }
 

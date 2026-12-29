@@ -54,20 +54,46 @@ internal static class ImageGeneration
     }
 
     /// <summary>ComfyUI on this PC (its default port 8188), so images are free and local. The model (see ComfyPick) picks the graph.
-    /// Local chat models leave the GPU first and ComfyUI frees it after, since a 12 GB card holds one of them at a time.</summary>
+    /// Local chat models leave the GPU first. Consecutive renders can reuse the loaded weights.</summary>
     internal static async Task<string> ComfyAsync(Uri server, string model, ImagePrompts prompts, string folder, CancellationToken ct, HttpMessageHandler? handler = null, string? start = null, double closeness = 1)
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(30) };
         if (start is not null) start = await ComfyUi.UploadAsync(client, start, ct);
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct); // AgentDeck's own models only; another app's model keeps its VRAM
-        var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts, start, closeness), "image", 1800, handler is null ? 1000 : 1, ct);
+        var png = await ComfyRunAsync(client, server, ComfyGraph(model, prompts, start, closeness), "image", 1800, handler is null ? 1000 : 1, ct, manageLocalMemory: handler is null);
         return await SaveAsync(png, folder, ct);
     }
 
-    /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and frees the GPU.
-    /// Stop ends the render too. Shared by images and video.</summary>
-    internal static async Task<byte[]> ComfyRunAsync(HttpClient client, Uri server, object graphObject, string kind, int maxPolls, int pollMs, CancellationToken ct, bool keepLoaded = false)
+    private static long localGeneration;
+
+    internal static bool RetainWeights(double? headroomGb) => headroomGb is >= 4;
+
+    private static async Task ReleaseAfterIdleAsync(string id, long generation)
     {
+        // Give the next shot two minutes, but release sooner when Windows is short of memory.
+        for (var i = 0; i < 24; i++)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            if (generation != Interlocked.Read(ref localGeneration)) return;
+            if (!RetainWeights(ComputeHost.RenderHeadroomGb())) break;
+        }
+        try
+        {
+            using var client = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = ComfyUi.Local, Timeout = TimeSpan.FromSeconds(5) };
+            // Another application may have used this server in the meantime.
+            using var last = JsonDocument.Parse(await client.GetStringAsync("history?max_items=1"));
+            if (generation == Interlocked.Read(ref localGeneration) && last.RootElement.ValueKind == JsonValueKind.Object && last.RootElement.TryGetProperty(id, out _))
+                await FinishComfyAsync(client, id, false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException) { }
+    }
+
+    /// <summary>Queues a graph on ComfyUI, waits for its output node "9" (SaveImage or SaveVideo), downloads the file and manages GPU cleanup.
+    /// Stop ends the render too. Shared by images and video.</summary>
+    internal static async Task<byte[]> ComfyRunAsync(HttpClient client, Uri server, object graphObject, string kind, int maxPolls, int pollMs, CancellationToken ct, bool keepLoaded = false, bool manageLocalMemory = false)
+    {
+        var local = manageLocalMemory && !keepLoaded && server == ComfyUi.Local;
+        if (local) await ComfyUi.WaitForMemoryAsync(4, ct);
         var graph = JsonSerializer.SerializeToNode(graphObject);
         HttpResponseMessage queued;
         try { queued = await client.PostAsJsonAsync("prompt", new { prompt = graph }, ct); }
@@ -77,6 +103,8 @@ internal static class ImageGeneration
             var body = await queued.Content.ReadAsStringAsync(ct);
             if (!queued.IsSuccessStatusCode) throw new InvalidOperationException($"ComfyUI refused the {kind} job ({(int)queued.StatusCode}). Check that the model's files are in ComfyUI's models folders: " + TextSafety.Clean(body.Length > 300 ? body[..300] : body));
             var id = JsonDocument.Parse(body).RootElement.Str("prompt_id") ?? throw new InvalidOperationException("ComfyUI did not return a job id.");
+            var generation = local ? Interlocked.Increment(ref localGeneration) : 0;
+            var downloaded = false;
             var finished = false; var silent = 0;
             try
             {
@@ -106,13 +134,16 @@ internal static class ImageGeneration
                         continue;
                     }
                     var bytes = await client.GetByteArrayAsync($"view?filename={Uri.EscapeDataString(name)}&subfolder={Uri.EscapeDataString(output.Str("subfolder") ?? "")}&type={Uri.EscapeDataString(output.Str("type") ?? "output")}", ct);
+                    downloaded = true;
                     return bytes;
                 }
                 throw new InvalidOperationException($"ComfyUI did not finish the {kind} within {maxPolls * Math.Max(pollMs, 1) / 60000} minutes.");
             }
             finally
             {
-                if (!finished || !keepLoaded) await FinishComfyAsync(client, id, !finished); // a rented card has nothing else to make room for
+                if (local && downloaded && RetainWeights(ComputeHost.RenderHeadroomGb()))
+                    _ = ReleaseAfterIdleAsync(id, generation);
+                else if (!finished || !keepLoaded) await FinishComfyAsync(client, id, !finished); // a rented card has nothing else to make room for
             }
         }
     }
