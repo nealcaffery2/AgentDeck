@@ -536,7 +536,15 @@ public partial class MainWindow : Window
 
     private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null, bool human = false)
     {
-        if (!human) raw = WorkspaceSession.DisplayReply(raw);
+        if (!human)
+        {
+            raw = WorkspaceSession.DisplayReply(raw);
+            // Some local models echo a short answer in an unfinished text fence. Keep history intact.
+            if (reveal is null && raw.Length <= 512 && raw.Contains("```text", StringComparison.Ordinal)
+                && raw.Trim().Split('\n') is [var first, var fence, var echo] && fence.Trim() == "```text"
+                && first.Trim().Length > 0 && first.Trim() == echo.Trim())
+                raw = first.Trim();
+        }
         // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
         if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
         var plan = ReadPlan(raw);

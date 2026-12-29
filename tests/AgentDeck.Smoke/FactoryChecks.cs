@@ -168,6 +168,12 @@ internal static class FactoryChecks
             Check(await Status(new { action = "edit", ids = Array.Empty<string>(), ask = "cut it" }) != "", "Editing needs a finished shot");
 
             // ---------- the skill's direction ----------
+            if (Environment.GetEnvironmentVariable("AGENTDECK_CHECK_LOCAL_CATALOG") == "1")
+            {
+                await window.LookAtComfyAsync(ComfyUi.Local, null);
+                var engines = (await Page()).GetProperty("engines").EnumerateArray().Select(e => e.GetProperty("id").GetString()).ToArray();
+                Check(engines.Contains("comfy|Wan 2.2") && engines.Contains("comfy|LTX 2.5, with sound") && engines.Any(e => e!.StartsWith("comfy|") && e.Contains("Klein", StringComparison.OrdinalIgnoreCase)), "Local catalog lists Wan, LTX and Klein before rendering");
+            }
             var brief = "";
             window.FactoryWriterForTests = b => { brief = b; return Task.FromResult("1. Maya opens the wall and stops\n2. Close on the old wire"); };
             var wrote = await Do(new { action = "write", idea = "Maya finds bad wiring", kind = "video", count = 2, seconds = 5, look = "clay" });

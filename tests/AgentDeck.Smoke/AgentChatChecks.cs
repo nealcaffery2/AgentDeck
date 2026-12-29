@@ -168,6 +168,12 @@ internal static class AgentChatChecks
     {
         TestWindow.Run(Directory.CreateTempSubdirectory("deck-routine-cards-").FullName, (w, store) =>
         {
+            TextBox Render(string text) => (TextBox)w.Invoke("RenderEntry", new Entry("Felix", text, []))!;
+            if (Render("April  \r\n```text\r\nApril").Text != "April" ||
+                !Render("First\n```text\nSecond").Text.Contains("Second") ||
+                Render("First\n```text\nFirst\n```").Text == "First")
+                throw new Exception("Lost reply content or kept the broken echo");
+            Console.WriteLine("PASS Only identical short echoes inside unfinished text fences collapse");
             Project owner = new("cards", "Cards", null, "");
             w.SetProjectsForTests(owner);
             using var stop = new CancellationTokenSource();

@@ -42,6 +42,9 @@ public partial class MainWindow
     /// <summary>What ComfyUI on this PC had last time it ran, so its models can be picked before it is started.</summary>
     private sealed record FactoryModels(string[] Image, string[] Video);
 
+    private static string[] VideoNames(bool wan, bool ltx) =>
+        [.. wan ? new[] { "Wan 2.2" } : Array.Empty<string>(), .. ltx ? new[] { "LTX 2.5, with sound" } : Array.Empty<string>()];
+
     internal async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
     {
         var words = FactoryWords(item, who);
@@ -79,7 +82,7 @@ public partial class MainWindow
             var ltx = VideoGeneration.Ltx(unets, await VideoGeneration.ChoicesAsync(ComfyUi.Local, "CLIPLoader", "clip_name", ct), await VideoGeneration.ChoicesAsync(ComfyUi.Local, "VAELoader", "vae_name", ct));
             var wan = VideoGeneration.Pick(unets, words);
             var sound = ltx is { Unet: not null, Encoder: not null, VideoVae: not null, AudioVae: not null };
-            store.Save("factory-comfy", new FactoryModels(ImageGeneration.ComfyNames(have), [.. wan is null ? [] : new[] { "Wan 2.2" }, .. sound ? ["LTX 2.5, with sound"] : Array.Empty<string>()]));
+            store.Save("factory-comfy", new FactoryModels(ImageGeneration.ComfyNames(have), VideoNames(wan is not null, sound)));
             if (!video)
             {
                 var style = ImageGeneration.ContentFamily(words);
@@ -151,7 +154,7 @@ public partial class MainWindow
     private DateTimeOffset comfyLooked;
     private bool comfyUp;
 
-    /// <summary>Lists ComfyUI's picture models for the page without starting it: from ComfyUI when it is running, else from its own models folder.</summary>
+    /// <summary>Lists ComfyUI's picture and video models for the page without starting it: from ComfyUI when it is running, else from its own models folder.</summary>
     internal async Task LookAtComfyAsync(Uri url, string? folder)
     {
         try
@@ -162,6 +165,17 @@ public partial class MainWindow
             if (comfyUp) have = await ComfyUi.ModelsAsync(url, CancellationToken.None);
             else if (had.Image.Length == 0 && folder is not null) have = await Task.Run(() => ComfyUi.OnDisk(folder));
             if (have is not null && ImageGeneration.ComfyNames(have) is { Length: > 0 } names && !names.SequenceEqual(had.Image)) store.Save("factory-comfy", had with { Image = names });
+            if (comfyUp)
+            {
+                var unets = await VideoGeneration.UnetsAsync(url, CancellationToken.None);
+                var encoders = await VideoGeneration.ChoicesAsync(url, "CLIPLoader", "clip_name", CancellationToken.None);
+                var vaes = await VideoGeneration.ChoicesAsync(url, "VAELoader", "vae_name", CancellationToken.None);
+                var wan = VideoGeneration.Pick(unets, "") is not null && encoders.Contains("umt5_xxl_fp8_e4m3fn_scaled.safetensors") && vaes.Contains("Wan2.2_VAE.safetensors");
+                var ltx = VideoGeneration.Ltx(unets, encoders, vaes);
+                var video = VideoNames(wan, ltx is { Unet: not null, Encoder: not null, VideoVae: not null, AudioVae: not null });
+                var current = store.Load("factory-comfy", had);
+                if (!video.SequenceEqual(current.Video)) store.Save("factory-comfy", current with { Video = video });
+            }
         }
         catch (Exception ex) when (ex is System.Net.Http.HttpRequestException or TaskCanceledException or JsonException or IOException or UnauthorizedAccessException) { } // the page keeps the names it had
     }

@@ -173,7 +173,7 @@ internal static partial class ComfyUi
         }
         var startup = Stopwatch.StartNew();
         var nextReport = TimeSpan.FromSeconds(15);
-        while (startup.Elapsed < TimeSpan.FromMinutes(6)) // a cold start from a USB drive measured 256 seconds
+        while (startup.Elapsed < TimeSpan.FromMinutes(15)) // Cold starts from an external drive can exceed ten minutes.
         {
             await Task.Delay(1000, ct);
             if (await UpAsync(url)) return;
@@ -185,7 +185,7 @@ internal static partial class ComfyUi
             }
             if (server is { HasExited: true } && startup.Elapsed.TotalSeconds > 20) throw new InvalidOperationException($"ComfyUI closed while starting. Run it once from {folder} to see why.");
         }
-        throw new InvalidOperationException("ComfyUI on this PC did not respond within 6 minutes. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
+        throw new InvalidOperationException("ComfyUI on this PC did not respond within 15 minutes. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
     }
 
     /// <summary>Closes ComfyUI if AgentDeck started it. One the user started is left alone.</summary>
