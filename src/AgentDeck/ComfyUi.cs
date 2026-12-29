@@ -124,12 +124,26 @@ internal static partial class ComfyUi
     {
         if (saved is { Length: > 0 }) return Layout(saved) is null ? null : saved;
         if (searched) return found;
-        searched = true;
+        try
+        {
+            found = FindFolder();
+            searched = true;
+            return found;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An unavailable drive or missing optional dependency must not prevent ordinary chat.
+            return null;
+        }
+    }
+
+    private static string? FindFolder()
+    {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = DriveInfo.GetDrives().Where(d => d is { DriveType: DriveType.Fixed, IsReady: true }).Select(d => d.RootDirectory.FullName)
             .Concat([home, Path.Combine(home, "Desktop"), Path.Combine(home, "Documents"), Path.Combine(home, "Downloads")]).Where(Directory.Exists).ToArray();
         var quiet = new EnumerationOptions { IgnoreInaccessible = true };
-        return found = roots.Concat(roots.SelectMany(r => Directory.EnumerateDirectories(r, "*", quiet)))
+        return roots.Concat(roots.SelectMany(r => Directory.EnumerateDirectories(r, "*", quiet)))
             .SelectMany(r => new[] { Path.Combine(r, "ComfyUI_windows_portable"), Path.Combine(r, "ComfyUI") }).FirstOrDefault(f => Layout(f) is not null);
     }
 
@@ -167,6 +181,9 @@ internal static partial class ComfyUi
         if (server is not { HasExited: false })
         {
             var start = new ProcessStartInfo(run.Python) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+            // tqdm writes Unicode progress bars even without a console. Embedded Python can ignore environment variables.
+            start.ArgumentList.Add("-X");
+            start.ArgumentList.Add("utf8");
             foreach (var arg in run.Args) start.ArgumentList.Add(arg);
             try { server?.Dispose(); server = ProcessJob.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }

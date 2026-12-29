@@ -403,18 +403,9 @@ internal static class CapabilityRouter
             : m).ToArray()
     };
 
-    // A short text turn does not need the saved tool bridge's full-size weights.
-    // Filter only automatic choices. Keep explicit models, tools and advanced tasks on the usual route.
-    internal static LocalModel? SmallText(Settings settings, Roster roster, TaskNeeds needs, double freeGb)
-    {
-        if (needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || needs.Research || needs.CodeRun ||
-            needs.Edits || needs.Tier == Tier.Heavy || needs.ContextTokens > 14000) return null;
-        return roster.Models.Where(m => m.Source == "local" && m.ViaOllama && m.Bytes is > 0 and <= 5368709120L &&
-                m.Parameters >= 3 && ModelCatalog.RentalGb(m.Name) == 0 && Exclusion(m, settings, needs) == null &&
-                !RouteStats.Current.Rested(m.Id, needs.Primary, DateTimeOffset.Now) &&
-                (m.Loaded || OllamaClient.ContextCeiling(m, freeGb) >= needs.ContextTokens + 1536))
-            .OrderByDescending(m => m.Loaded).ThenByDescending(ModelCatalog.Score).FirstOrDefault();
-    }
+    // A short prompt can still need factual reasoning. Never trade the selected model for a tiny warm one.
+    internal static bool BelowChatFloor(LocalModel model) => model.Source == "local" &&
+        (model.Parameters > 0 ? model.Parameters : LocalServers.Size(model.Name)) is > 0 and < 7;
 
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
     {
@@ -438,6 +429,13 @@ internal static class CapabilityRouter
     {
         // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
         var able = roster.Models.Where(m => Exclusion(m, settings, needs) is null).ToArray();
+        if (!explicitPick && settings.Mode != "Manual assignment" && !needs.Tools && !needs.Vision && !needs.Explicit)
+        {
+            var chat = able.Where(m => !BelowChatFloor(m)).ToArray();
+            if (chat.Length == 0 && able.Length > 0 && !PlanReady(settings, roster, needs) && !roster.Gemini && !roster.Grok)
+                throw new InvalidOperationException("Automatic chat needs a model of at least 7B. Enable a larger local model or select a smaller one explicitly.");
+            able = chat;
+        }
         var stats = RouteStats.Current;
         // A model that keeps failing this kind of task sits out while something else can take it.
         var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();

@@ -18,7 +18,7 @@ internal static class CapabilityChecks
             var darkSettings = new Settings(GoingDark: true);
             var localPool = new Roster(false,false,[fast, noTools, worker]);
             var pick = CapabilityRouter.Select(darkSettings, localPool, darkJob, new WorkspaceAccess(Browser:true,Files:true,Terminal:true), [], DateTimeOffset.Now);
-            Check(pick.Model == worker && CapabilityRouter.SmallText(darkSettings, localPool, darkJob, 12) == null,
+            Check(pick.Model == worker,
                 "Going Dark picks a tool-capable Huihui over warm filtered or text-only alternatives");
             var compact = new LocalModel("huihui_ai/qwen3-abliterated:4b", ["completion","tools"], Parameters: 4, Bytes: 2500000000);
             var busy = CapabilityRouter.FitsGpu(new Roster(false, false, [worker, fast, compact]), 6, false);
@@ -168,7 +168,7 @@ internal static class CapabilityChecks
         Check(CapabilityRouter.Select(new Settings(), new Roster(true, true, [cold]), writing, available, [], DateTimeOffset.Now).Model is null, "A simple draft cannot wake a cold 35B when subscriptions are available");
         var clock = DateTimeOffset.Now;
         var mid = tool with { Name = "mid-local", Bytes = 7L << 30, Parameters = 12 };
-        var lite = tool with { Name = "lite-local", Bytes = 2L << 30, Parameters = 3 };
+        var lite = tool with { Name = "lite-local", Bytes = 4L << 30, Parameters = 7 };
         var varying = new Roster(false, false, [lite, mid, cold]);
         LocalModel? OnGpu(double free, TaskNeeds task) => CapabilityRouter.Select(settings, CapabilityRouter.FitsGpu(varying, free, false), task, available, [], clock).Model;
         Check(OnGpu(10, writing) == mid && OnGpu(8, writing) == lite && OnGpu(10, TaskNeeds.Analyze("Translate hello", null, false)) == lite,
@@ -180,7 +180,7 @@ internal static class CapabilityChecks
         for (int i = 0; i < 3; i++) stats.Add(new(clock, tool.Id, "text", true, true, FailureKind.None, 2, null, "writing"));
         Check(Rank(tool) > Rank(author), "Task results outweigh a family hint");
         Check(CapabilityRouter.Select(settings, roster, needs, available, [], DateTimeOffset.Now).Model == tool, "Browser work excludes a cheaper text-only model");
-        Check(CapabilityRouter.Select(settings, roster, TaskNeeds.Analyze("Translate hello", null, false), available, [], DateTimeOffset.Now).Model == text, "Routine text uses the smaller eligible model");
+        Check(CapabilityRouter.Select(settings, roster, TaskNeeds.Analyze("Translate hello", null, false), available, [], DateTimeOffset.Now).Model == tool, "Even a short translation uses the 9B model over a 2B model");
         foreach (var prompt in new[] { "Download the SMAPI installer", "download the latest release of ripgrep" })
         {
             var fetch = TaskNeeds.Analyze(prompt, null, false);
