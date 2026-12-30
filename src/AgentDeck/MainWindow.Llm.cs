@@ -64,6 +64,9 @@ public partial class MainWindow
         bool Eligible(LocalModel m) => local
             ? GoingDark.OnPc(m) || rental is not null && m.Source == rental
             : !dark || m.Source is "local" or Venice.Source or OpenRouter.Source;
+        if (GoingDark.Turn.VeniceOnly)
+            return new(false, false, roster.Models.Where(m => GoingDark.Turn.AllowsVenice(m) &&
+                settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).ToArray());
         var models = roster.Models.Where(m => !dark || PrivateRouting.OpenModel(m)).Where(m => settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true)
             .Where(Eligible).ToArray();
         if (!local && !dark && ChatGpu is { } approved)
@@ -157,7 +160,10 @@ public partial class MainWindow
 
     // Composer picker: smart routing, your agents, or any single model.
     internal string[] ModelChoices() => Thinkers.Concat(ExtraThinkers)
-        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label)).ToArray();
+        .Concat(EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label))
+        .Concat(settings.GoingDark && !ChatLocalOnly(TurnChat) ? roster.Models.Where(m => m.Completion &&
+            GoingDark.Turn.IsVenice(m) && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Select(m => m.Label) : [])
+        .Distinct().ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
     {

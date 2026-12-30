@@ -105,6 +105,24 @@ static async Task<int> RunAsync(string[] args)
             Require(vaultSkills.Length > 0 && vaultSkills.Any(s => s.Portable), "Vault skills read and portable instructions validated");
             return 0;
         }
+        if (args.Contains("--live-reply-routing"))
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var dir = Directory.CreateTempSubdirectory("deck-reply-routing-").FullName;
+            using var client = new CodexClient(dir, useTools: false);
+            await client.InitializeAsync(deadline.Token);
+            var pool = new Roster(true, false, [new LocalModel("nemotron-3-nano:4b", ["completion"], Parameters: 4, Loaded: true)]);
+            foreach (var (question, expected) in new[] { ("Which month follows April?", "May"), ("What is the capital of Japan?", "Tokyo"), ("Which weekday comes immediately before Friday?", "Thursday") })
+            {
+                var ask = question + " Answer in one word.";
+                var route = CapabilityRouter.Select(new Settings(), pool, TaskNeeds.Analyze(ask, null, false), new WorkspaceAccess(), [], DateTimeOffset.Now);
+                Require(route.Agent == Agent.Codex, "Automatic route skips the warm 4B fixture for " + question);
+                var answer = await client.RunAsync(ask, [], null, _ => { }, deadline.Token);
+                Require(answer.Text.Trim().TrimEnd('.') == expected, "Live Codex response: " + answer.Text.Trim());
+            }
+            return 0;
+        }
+        if (args.Contains("--readiness")) { await ReadinessChecks.Run(args.Contains("--live-local")); return 0; }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();

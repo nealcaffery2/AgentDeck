@@ -46,7 +46,7 @@ public partial class MainWindow
     private void UpdateDarkCloudPick()
     {
         if (settings.GoingDark && ActiveAgent is { } agent && Thinker.Parse(agent.Thinker) is { Cloud: true })
-            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Choose a private model or turn off Going Dark.";
+            ComposerStatus.Text = $"{agent.Name} uses a cloud model. Choose a local model or select Venice for one-time approval.";
     }
 
     private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps)
@@ -56,6 +56,25 @@ public partial class MainWindow
         var remote = selected?.Cloud == true || thinker == "Hermes" && !HermesClient.OnThisPc(HermesSettings)
             || thinker == "Ultron" && !UltronClient.OnThisPc(UltronSettings);
         var named = selected?.Model is { } model ? roster.Models.FirstOrDefault(m => m.Name == model || m.Label == model || m.Id == model) : null;
+        if (named != null && GoingDark.Turn.IsVenice(named))
+        {
+            if (apps || ChatLocalOnly(chat.Id) || LeadershipFor(chat.Id).Local == LocalPolicy.Strict ||
+                DelegationChain.Current.LocalOnly || routineRunning || silentPrompt || jarvisWorking ||
+                project?.Id != chat.Id || GoingDark.Turn.Owner != chat.Id)
+            {
+                ComposerStatus.Text = "Venice is remote. Local-only chats, background tasks and app requests cannot use this exception.";
+                return false;
+            }
+            if (GoingDark.Turn.AllowsVenice(named)) return true;
+            if (DeckBox.Show(this, $"Send this turn to {named.Name} at api.venice.ai? This paid remote API receives the message, included history, attachments and tool results. Other hosted models stay blocked.",
+                "Going Dark | Allow Venice once?", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes ||
+                !turn.ApproveVenice(chat.Id, named, ChatLocalOnly(chat.Id)))
+            {
+                ComposerStatus.Text = "Venice was not authorized. Nothing sent.";
+                return false;
+            }
+            return true;
+        }
         if (remote || apps || named is { Source: "local" } && !GoingDark.OnPc(named))
         {
             ComposerStatus.Text = "Going Dark blocks hosted inference and unsupported app requests. Select a private model or switch modes.";

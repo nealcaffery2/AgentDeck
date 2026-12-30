@@ -124,12 +124,26 @@ internal static partial class ComfyUi
     {
         if (saved is { Length: > 0 }) return Layout(saved) is null ? null : saved;
         if (searched) return found;
-        searched = true;
+        try
+        {
+            found = FindFolder();
+            searched = true;
+            return found;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // An unavailable drive or missing optional dependency must not prevent ordinary chat.
+            return null;
+        }
+    }
+
+    private static string? FindFolder()
+    {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = DriveInfo.GetDrives().Where(d => d is { DriveType: DriveType.Fixed, IsReady: true }).Select(d => d.RootDirectory.FullName)
             .Concat([home, Path.Combine(home, "Desktop"), Path.Combine(home, "Documents"), Path.Combine(home, "Downloads")]).Where(Directory.Exists).ToArray();
         var quiet = new EnumerationOptions { IgnoreInaccessible = true };
-        return found = roots.Concat(roots.SelectMany(r => Directory.EnumerateDirectories(r, "*", quiet)))
+        return roots.Concat(roots.SelectMany(r => Directory.EnumerateDirectories(r, "*", quiet)))
             .SelectMany(r => new[] { Path.Combine(r, "ComfyUI_windows_portable"), Path.Combine(r, "ComfyUI") }).FirstOrDefault(f => Layout(f) is not null);
     }
 
@@ -155,6 +169,36 @@ internal static partial class ComfyUi
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
     }
 
+    internal static IEnumerable<string> LocalOptions(string folder)
+    {
+        var paths = Path.Combine(folder, "agentdeck-models.yaml");
+        if (File.Exists(paths))
+        {
+            yield return "--extra-model-paths-config";
+            yield return paths;
+            yield return "--disable-pinned-memory";
+        }
+        if (!File.Exists(Path.Combine(folder, "agentdeck-compact.flag"))) yield break;
+        // Dedicated portable renderer. Release the text encoder and sampler before video decoding.
+        yield return "--disable-async-offload";
+        yield return "--cache-none";
+        yield return "--offline";
+        yield return "--disable-all-custom-nodes";
+        yield return "--whitelist-custom-nodes";
+        yield return "ComfyUI-GGUF";
+    }
+
+    internal static async Task WaitForMemoryAsync(int minimumGb, CancellationToken ct, Action<string>? report = null)
+    {
+        for (var i = 0; ComputeHost.RenderHeadroomGb() is double available && available < minimumGb; i++)
+        {
+            if (i == 60)
+                throw new InvalidOperationException($"Only {available:F1} GiB of RAM or Windows commit space available. Free at least {minimumGb} GiB and retry. No render was submitted.");
+            if (i % 15 == 0) report?.Invoke($"Waiting for {minimumGb} GiB of available memory before starting ComfyUI.");
+            await Task.Delay(1000, ct);
+        }
+    }
+
     /// <summary>Starts ComfyUI if nothing answers on its port, and waits until it does. Only this PC can reach it.</summary>
     internal static async Task EnsureAsync(Uri url, string? folder, Action<string> report, CancellationToken ct)
     {
@@ -163,17 +207,22 @@ internal static partial class ComfyUi
             throw new InvalidOperationException("The configured ComfyUI endpoint did not respond. No local renderer was started.");
         if (folder is null || Layout(folder) is not { } run)
             throw new InvalidOperationException("ComfyUI is not running, and AgentDeck could not find it on this PC. Start it yourself, or set its folder in Settings, Devices and sharing.");
+        if (server is not { HasExited: false }) await WaitForMemoryAsync(8, ct, report);
         report("Starting ComfyUI on this PC. Waiting for the local renderer...");
         if (server is not { HasExited: false })
         {
             var start = new ProcessStartInfo(run.Python) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
+            // tqdm writes Unicode progress bars even without a console. Embedded Python can ignore environment variables.
+            start.ArgumentList.Add("-X");
+            start.ArgumentList.Add("utf8");
             foreach (var arg in run.Args) start.ArgumentList.Add(arg);
+            foreach (var arg in LocalOptions(folder)) start.ArgumentList.Add(arg);
             try { server?.Dispose(); server = ProcessJob.Start(start); }
             catch (System.ComponentModel.Win32Exception ex) { throw new InvalidOperationException("ComfyUI did not start: " + ex.Message); }
         }
         var startup = Stopwatch.StartNew();
         var nextReport = TimeSpan.FromSeconds(15);
-        while (startup.Elapsed < TimeSpan.FromMinutes(6)) // a cold start from a USB drive measured 256 seconds
+        while (startup.Elapsed < TimeSpan.FromMinutes(15)) // Cold starts from an external drive can exceed ten minutes.
         {
             await Task.Delay(1000, ct);
             if (await UpAsync(url)) return;
@@ -185,7 +234,7 @@ internal static partial class ComfyUi
             }
             if (server is { HasExited: true } && startup.Elapsed.TotalSeconds > 20) throw new InvalidOperationException($"ComfyUI closed while starting. Run it once from {folder} to see why.");
         }
-        throw new InvalidOperationException("ComfyUI on this PC did not respond within 6 minutes. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
+        throw new InvalidOperationException("ComfyUI on this PC did not respond within 15 minutes. No render was submitted. It may still be starting in the background. Check GPU Manager before retrying.");
     }
 
     /// <summary>Closes ComfyUI if AgentDeck started it. One the user started is left alone.</summary>

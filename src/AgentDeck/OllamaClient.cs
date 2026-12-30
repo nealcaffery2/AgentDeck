@@ -54,18 +54,36 @@ internal static class OllamaClient
     }
 
     // Installed but not running (no tray app at sign-in): start the server once, quietly.
-    private static bool startTried;
+    private static readonly SemaphoreSlim RecoveryGate = new(1, 1);
+    private static long nextStart;
     private static async Task StartIfInstalledAsync(CancellationToken ct)
     {
-        if (startTried || ToolPath.Find("ollama") is not { } exe) return;
-        startTried = true;
-        try { ProcessJob.Start(new System.Diagnostics.ProcessStartInfo(exe, "serve") { CreateNoWindow = true, UseShellExecute = false }); }
-        catch (System.ComponentModel.Win32Exception) { return; }
-        for (var i = 0; i < 20; i++)
+        if (!Address.IsLoopback || ToolPath.Find("ollama") is not { } exe) return;
+        await RecoveryGate.WaitAsync(ct);
+        try
         {
-            await Task.Delay(500, ct);
-            try { using var r = await Http.GetAsync("api/version", ct); if (r.IsSuccessStatusCode) return; } catch (HttpRequestException) { }
+            if (Environment.TickCount64 < nextStart) return;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(12));
+            async Task<bool> Online()
+            {
+                try { using var response = await Http.GetAsync("api/version", limit.Token); return true; }
+                catch (HttpRequestException) { return false; }
+            }
+            if (await Online()) return;
+            nextStart = Environment.TickCount64 + 60000;
+            var start = new System.Diagnostics.ProcessStartInfo(exe) { CreateNoWindow = true, UseShellExecute = false };
+            start.ArgumentList.Add("serve");
+            using var launched = ProcessJob.Start(start);
+            for (var i = 0; i < 20; i++)
+            {
+                await Task.Delay(500, limit.Token);
+                if (await Online()) return;
+            }
         }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        finally { RecoveryGate.Release(); }
     }
 
     // Desktop and stdio MCP share a single local inference slot. Independent Ollama clients have their own limits.
@@ -374,7 +392,18 @@ internal static class OllamaClient
             timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
             loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", timeout.Token);
         }
+        catch (HttpRequestException) when (Address.IsLoopback && !ct.IsCancellationRequested)
+        {
+            await StartIfInstalledAsync(ct);
+            using var retry = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            retry.CancelAfter(TimeSpan.FromSeconds(3));
+            loaded = await Http.GetFromJsonAsync<JsonElement>("api/ps", retry.Token);
+        }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or JsonException or OperationCanceledException or NotSupportedException)) { return; }
+        if (Address.IsLoopback && model.Bytes > 0 && LocalMemory.Checking && LocalMemory.Approved.Value != model.Name &&
+            !loaded.Get("models").Items().Any(m => string.Equals(m.Str("name"), model.Name, StringComparison.OrdinalIgnoreCase)) &&
+            ComputeHost.RenderHeadroomGb() is double available && available < model.Bytes / ModelReadiness.GiB + 1.5)
+            throw new InvalidOperationException($"Not enough memory to start {model.Name}. About {model.Bytes / ModelReadiness.GiB + 1.5:F1} GiB needed, {available:F1} GiB available. Wait or choose a smaller model.");
         var (ceiling, window) = LiveContext(model, loaded, FreeVram());
         lock (contextLock) warm = (model.Id, model.Digest, model.Bytes, model.ContextTokens, Environment.TickCount64, ceiling, window);
     }

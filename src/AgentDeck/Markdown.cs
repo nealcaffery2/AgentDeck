@@ -55,9 +55,9 @@ internal static partial class Markdown
             if (block.Success && block.Groups[1].Success)
             {
                 body = block.Groups[2].Value;
-                p.FontSize = MainWindow.ChatSize + (block.Groups[1].Length <= 2 ? 2 : 1);
+                p.FontSize = MainWindow.ChatSize + (block.Groups[1].Length <= 2 ? 4 : 2);
                 p.FontWeight = FontWeights.SemiBold;
-                p.Margin = new Thickness(0, 10, 0, 5);
+                p.Margin = new Thickness(0, 14, 0, 6);
             }
             else if (block.Success)
             {
@@ -67,7 +67,12 @@ internal static partial class Markdown
                 p.Inlines.Add(new Run(char.IsDigit(bullet[0]) ? bullet + " " : "•  "));
                 body = block.Groups[5].Value;
             }
-            if (body.Length == 0) p.LineHeight = 9;
+            if (body.Length == 0)
+            {
+                // A heading already supplies its own spacing. Keep the source offset for streaming.
+                if (i > 0 && Block().Match(lines[i - 1]).Groups[1].Success) continue;
+                p.LineHeight = 9;
+            }
             CellInlines(p.Inlines, body, codeBackground, fade, lineStart + Math.Max(0, line.IndexOf(body, StringComparison.Ordinal)), sources, openSource);
             doc.Blocks.Add(p);
         }
