@@ -131,11 +131,11 @@ internal static class VeniceChecks
             Require(reply.Text.Contains("ready", StringComparison.OrdinalIgnoreCase), $"LIVE: {model.Name} answered");
 
             // AgentDeck's real tool loop with a real PowerShell behind terminal_run. AGENTDECK_VENICE_MODELS picks the models (comma separated ids).
-            var failed = new List<string>();
+            var unfinished = new List<string>();
             foreach (var id in (Environment.GetEnvironmentVariable("AGENTDECK_VENICE_MODELS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 try { await TerminalTaskAsync(live.First(m => m.Name == "Venice · " + id)); }
-                catch (Exception ex) { failed.Add(id); Console.WriteLine($"FAIL: LIVE {id}: {ex.GetType().Name}: {ex.Message}"); }
-            Require(failed.Count == 0, "LIVE: every picked model finished the terminal task");
+                catch (Exception ex) { unfinished.Add(id); Console.WriteLine($"FAIL: LIVE {id}: {ex.GetType().Name}: {ex.Message}"); }
+            Require(unfinished.Count == 0, "LIVE: every picked model finished the terminal task");
         }
     }
 
