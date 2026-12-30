@@ -1,0 +1,39 @@
+[Unit]
+Description=AgentDeck offline guest
+Requires=nftables.service
+After=nftables.service local-fs.target
+SuccessAction=poweroff
+FailureAction=poweroff
+
+[Service]
+User=deckguest
+DynamicUser=yes
+WorkingDirectory=/opt/agentdeck
+ExecStart=/usr/bin/python3 -B -E -s -m runtime.lifecycle
+StandardInput=tty-force
+StandardOutput=tty
+TTYPath=/dev/ttyS0
+StandardError=null
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+DevicePolicy=closed
+DeviceAllow=/dev/ttyS0 rw
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=~socket socketpair io_uring_setup io_uring_enter io_uring_register
+SystemCallErrorNumber=EPERM
+LimitCORE=0
+TasksMax=64
+RuntimeMaxSec=3600
+KillMode=control-group
+UMask=0077
+Environment=TZ=UTC
+
+[Install]
+WantedBy=multi-user.target
