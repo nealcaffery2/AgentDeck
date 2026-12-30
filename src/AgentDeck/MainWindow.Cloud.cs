@@ -874,7 +874,7 @@ public partial class MainWindow
     }
 
     // Compute routing: a local model that does not fit this PC runs on a connected device that has it, or the user picks where.
-    private LocalModel? PlaceModel(LocalModel model, string task, Roster? eligible = null, Hardware? currentHardware = null)
+    private LocalModel? PlaceModel(LocalModel model, string task, Roster? eligible = null, Hardware? currentHardware = null, TaskNeeds? needs = null)
     {
         if (model.Source == "local" && ModelCatalog.RentalGb(model.Name) > 0)
         {
@@ -891,9 +891,16 @@ public partial class MainWindow
         // Resident weights already count against reported free VRAM. Do not charge for them twice.
         if (model.Loaded && !exceedsCapacity) return model;
         var fit = Fit(model.Bytes, pc);
+        // A model on the GPU still takes Windows memory: without this check it loads and other open apps crash.
+        var low = LocalMemory.Short(model.Bytes, pc.CommitGb);
+        var usable = pc;
         // An idle Ollama model gives its memory up to the next one, so it is no reason to stop.
-        if (fit != "Runs on your GPU" && !exceedsCapacity && pc.AvailableVram >= 0 && HardwareWithIdleModels(model) is { } room) fit = Fit(model.Bytes, room);
-        if (fit == "Runs on your GPU" || pc.VramGb <= 0 && fit == "Fits in RAM (slower, CPU)") return model;
+        if ((low || fit != "Runs on your GPU") && !exceedsCapacity && pc.AvailableVram >= 0 && HardwareWithIdleModels(model) is { } room)
+        {
+            usable = room; fit = Fit(model.Bytes, usable); low = LocalMemory.Short(model.Bytes, usable.CommitGb);
+        }
+        bool Runs(long bytes) => Fit(bytes, usable) is var how && (how == "Runs on your GPU" || usable.VramGb <= 0 && how == "Fits in RAM (slower, CPU)");
+        if (Runs(model.Bytes) && !low) return model;
 
         // A busy GPU must not silently turn a local request into a network request.
         // Only offer matching connected devices from this turn's filtered inventory.
@@ -901,22 +908,27 @@ public partial class MainWindow
         var elsewhere = local ? null : eligible?.Models.FirstOrDefault(m =>
             m.Source != "local" && m.Name == model.Name && model.Capabilities.All(c => m.Capabilities.Contains(c))
             && computeNodes.Any(n => n.On && n.Id == m.Source && (n.Gb <= 0 || n.Gb >= need)));
+        var lighter = needs is null || eligible is null ? null : LocalMemory.Lighter(eligible.Models.Where(m =>
+            CapabilityRouter.Exclusion(m, Effective(), needs) is null && (m.Loaded || Runs(m.Bytes))), model, usable.CommitGb);
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = $"Not enough free memory for {model.Name}", TextWrapping = TextWrapping.Wrap, FontSize = 17, FontWeight = FontWeights.SemiBold });
         var gpu = pc.AvailableVram >= 0 ? $" and {pc.AvailableVram:0.0} of {pc.VramGb:0.0} GB of GPU memory free"
             : pc.VramGb > 0 ? $" and a {pc.VramGb:0.0} GB GPU" : "";
-        body.Children.Add(Muted($"It needs about {need:0.0} GB. This PC has {pc.AvailableRam:0.0} GB of RAM free{gpu}. Running it here could use the CPU, slow down other apps or fail."));
+        body.Children.Add(Muted($"It needs about {need:0.0} GB. This PC has {pc.AvailableRam:0.0} GB of RAM free{gpu}. " + (low
+            ? $"Windows has {pc.CommitGb:0.0} GB left for all apps, RAM and page file together. Running it here could crash other open apps."
+            : "Running it here could use the CPU, slow down other apps or fail.")));
         var choice = "";
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Not enough free memory", body, 560);
         var options = new List<(string Label, string Pick)>();
+        if (lighter is not null) options.Add(($"Use {lighter.Label} ({lighter.Bytes / 1073741824d:0.0} GB)", "lighter"));
         if (elsewhere is not null) options.Add(($"Send to {elsewhere.Device}", "connected"));
         if (!local)
         {
             options.Add(("Use a friend's computer", "friend"));
             options.Add(("Rent a GPU", "rent"));
         }
-        if (!exceedsCapacity) options.Add(("Run here anyway (slow)", "here"));
+        if (!exceedsCapacity) options.Add((low ? "Run here anyway" : "Run here anyway (slow)", "here"));
         options.Add(("Cancel", ""));
         foreach (var (label, pick) in options)
         {
@@ -925,9 +937,11 @@ public partial class MainWindow
         var never = new CheckBox { Content = "Stop checking (turn back on in Settings > Devices and sharing)", Margin = new Thickness(0, 10, 0, 0) };
         body.Children.Add(buttons); body.Children.Add(never);
         dialog.ShowDialog();
-        if (never.IsChecked == true) store.Save("compute-fit-check", false);
+        if (never.IsChecked == true) { store.Save("compute-fit-check", false); LocalMemory.Checking = false; }
         if (choice is "friend" or "rent") { FindCompute(task, model); ComposerStatus.Text = "Send again once the computer or GPU is connected."; }
         if (choice == "connected" && !LocalOnly && PreferredDevice() != "local") return elsewhere;
+        if (choice == "lighter") return lighter;
+        if (choice == "here") LocalMemory.Approved.Value = model.Name;
         return choice == "here" ? model : null;
     }
 
@@ -981,7 +995,7 @@ public partial class MainWindow
         System.Windows.Automation.AutomationProperties.SetName(device, "Run local models on");
         device.SelectionChanged += (_, _) => PreferDevice("", device.SelectedValue as string ?? "");
         var fit = new CheckBox { Content = new TextBlock { Text = "Check that a local model fits this PC before running it; if not, use a connected device that has it or ask (friend's computer or rented GPU)", TextWrapping = TextWrapping.Wrap }, IsChecked = store.Load("compute-fit-check", true) };
-        fit.Click += (_, _) => store.Save("compute-fit-check", fit.IsChecked == true);
+        fit.Click += (_, _) => { store.Save("compute-fit-check", fit.IsChecked == true); LocalMemory.Checking = fit.IsChecked == true; };
         var find = Quiet("GPU Manager / Find compute"); find.Click += (_, _) => FindCompute();
         var rentals = new StackPanel();
         foreach (var rental in Rentals())

@@ -251,6 +251,10 @@ async Task<JsonObject> CallAsync(JsonNode? call, CancellationToken client)
         LocalModel[] found;
         try { found = await LocalInference.DiscoverAsync(timeout.Token); } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException) { found = []; }
         var pick = McpAgents.Resolve(target, Settings(), found, delegation, ToolPath.Find);
+        // "local" names no model, so a lighter one may take the job when the default would leave this PC short of memory.
+        if (target.Equals("local", StringComparison.OrdinalIgnoreCase) && pick is { Refusal: null, Model: { Loaded: false } big } && CapabilityRouter.UsesThisGpu(big) && LocalMemory.Blocks(big.Name, big.Bytes)
+            && LocalMemory.Lighter(found.Where(m => McpAgents.Resolve(m.Name, Settings(), found, delegation, ToolPath.Find).Refusal is null), big, LocalMemory.FreeGb()) is { } small)
+            pick = McpAgents.Resolve(small.Name, Settings(), found, delegation, ToolPath.Find);
         if (name == "delegate_local" && pick.Id != "local") return Text("delegate_local only runs local models. Use delegate_task for other agents.", true);
         if (pick.Refusal is { } refusal) return Text(refusal, true);
         worker = pick.Model is null ? pick.Label : "The local model";
@@ -291,6 +295,7 @@ static Settings Settings()
         var db = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentDeck", "agentdeck.db");
         if (!File.Exists(db)) return new Settings();
         using var store = new DeckStore(db);
+        LocalMemory.Checking = store.Load("compute-fit-check", true);
         return store.Load("settings", new Settings());
     }
     catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException)

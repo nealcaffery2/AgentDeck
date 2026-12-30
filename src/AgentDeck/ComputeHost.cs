@@ -139,5 +139,7 @@ internal sealed class ComputeHost : IDisposable
     }
 
     internal static (double Total, double Available) Memory() { var state = new MemoryStatus(); return GlobalMemoryStatusEx(state) ? (state.TotalPhysical / 1073741824d, state.AvailablePhysical / 1073741824d) : (0, 0); }
+    /// <summary>What Windows can still promise programs, RAM plus page file. It can run out while RAM still reads as free.</summary>
+    internal static double? CommitFreeGb() { var state = new MemoryStatus(); return GlobalMemoryStatusEx(state) ? state.AvailablePage / 1073741824d : null; }
     public void Dispose() { stop.Cancel(); listener.Close(); backend.Dispose(); }
 }

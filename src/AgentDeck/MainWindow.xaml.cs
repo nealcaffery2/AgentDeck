@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
+        LocalMemory.Checking = store.Load("compute-fit-check", true);
         CapabilityProbe.Load(store);
         CapabilityProbe.QuickCheck = () => settings.VerifyToolCalls;
         CapabilityProbe.Enabled = () => settings.ProbeLocalModels;
