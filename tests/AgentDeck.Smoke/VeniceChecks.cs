@@ -44,6 +44,11 @@ internal static class VeniceChecks
     {
         var fake = new Fake(List);
         var models = await Venice.DiscoverAsync("test-key", CancellationToken.None, fake);
+        Require(MainWindow.VenicePrivacyNotice(models[0].Name, true)?.Contains("remote") == true,
+            "A local-only chat explains the Venice restriction before model discovery errors");
+        Require(MainWindow.VenicePrivacyNotice(models[0].Name, false) == null &&
+            MainWindow.VenicePrivacyNotice("Ollama · local", true) == null,
+            "Other chats and local picks are unaffected by the Venice privacy notice");
         Require(fake.Auth == "Bearer test-key" && fake.Path == "/api/v1/models?type=text", "Venice models are listed from /models with the saved key as a bearer token");
         Require(models.Length == 2 && models[0] is { Name: "Venice · venice-uncensored-1-2", Source: "venice", ContextTokens: 128000 } && models[0].Capabilities.Contains("tools")
             && !models[1].Capabilities.Contains("tools") && models.All(m => m.Server is { Profile: "Venice", Key: "test-key" } s && Venice.Hosted(s)),

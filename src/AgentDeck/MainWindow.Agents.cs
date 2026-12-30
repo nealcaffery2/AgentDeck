@@ -406,6 +406,11 @@ public partial class MainWindow
         else builder.BringIntoView();
     }
 
+    internal static string? VenicePrivacyNotice(string? name, bool chatLocalOnly) =>
+        chatLocalOnly && name?.StartsWith("Venice · ", StringComparison.Ordinal) == true
+            ? "Venice runs remotely. This chat keeps its history on this PC for model processing. Choose a local model here, or start a separate chat for non-sensitive work with Venice."
+            : null;
+
     // Manual routing: the agent's own stack replaces the smart router for this run.
     internal (Agent Agent, LocalModel? Model) AgentRoute(AgentProfile agent, bool worktree, ref bool delegated)
     {
@@ -414,11 +419,13 @@ public partial class MainWindow
         if (LocalOnly && IsCloudPick(agent.Thinker)) throw new InvalidOperationException(LocalOnlyRefusal($"{agent.Name} ({agent.Thinker})"));
         if (StopBlocker(agent.Thinker) is { } stopped) throw new InvalidOperationException(stopped);
         LocalModel Local(string name) => roster.Models.FirstOrDefault(m => (m.Id == name || m.Name == name || m.Label == name))
-            ?? throw new InvalidOperationException(name.StartsWith("Venice · ", StringComparison.Ordinal)
-                ? "This Venice model is unavailable. Check the Venice API key and refresh model discovery."
+            ?? throw new InvalidOperationException(VenicePrivacyNotice(name, ChatLocalOnly(TurnChat)) ?? (name.StartsWith("Venice · ", StringComparison.Ordinal)
+                ? this.roster.Models.Any(m => m.Name == name || m.Label == name || m.Id == name)
+                    ? "This Venice model was discovered but is excluded by the current routing or model settings."
+                    : "This Venice model was not found in the catalog. Refresh Venice model discovery in Settings."
                 : name.StartsWith("OpenRouter · ", StringComparison.Ordinal)
                 ? "This OpenRouter model is unavailable. Check the OpenRouter API key and refresh model discovery."
-                : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health.");
+                : $"{agent.Name} uses {name}, which Ollama has not loaded. Start Ollama and refresh health."));
         if (Thinker.Parse(agent.Thinker) is null)
             throw new InvalidOperationException($"{agent.Name} is set to \"{agent.Thinker}\", which is not a model AgentDeck knows, so nothing was sent. Edit the agent and pick a model.");
         if (agent.Thinker == AgentKit.Auto)

@@ -533,7 +533,7 @@ public partial class MainWindow
         if (ModelReadiness.Sensitive(prompt) && !ChatLocalOnly(project.Id))
         {
             KeepLocal(project.Id, true);
-            if (!routineRunning) Note("Sensitive data detected. This chat now uses local models only, including future turns.");
+            if (!routineRunning) Note("This message mentions a potentially sensitive topic. This chat now uses local models only, including future turns.");
         }
         if ((settings.GoingDark || ChatLocalOnly(project.Id) || askCloud) && !string.IsNullOrEmpty(project.Team))
         {
@@ -610,6 +610,11 @@ public partial class MainWindow
         // Offer only the existing, explicitly approved read-only connector to a private model.
         var requestedAgent = routed.Pick is { } choiceName ? ProfileFor(choiceName)
             : ActiveAgent ?? (screen || RunMode.SelectedItem is "Orchestrate" or "Swarm" ? null : SoloAssigned(project)); // a team mode picked in the composer still runs the team
+        if (VenicePrivacyNotice(requestedAgent?.Thinker, ChatLocalOnly(project.Id)) is { } veniceRestriction)
+        {
+            ComposerStatus.Text = veniceRestriction;
+            return;
+        }
         if (!screen && !routineRunning && !silentPrompt && !jarvisWorking && !ChatLocalOnly(project.Id) &&
             LeadershipFor(project.Id).Local != LocalPolicy.Strict && !needs.Edits && !needs.Terminal && !needs.Desktop &&
             (settings.GoingDark || ChatGpu != null || Thinker.Parse(requestedAgent?.Thinker) is { Agent: Agent.Ollama }) &&
