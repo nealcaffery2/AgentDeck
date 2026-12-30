@@ -8,9 +8,9 @@ using Whisper.net;
 
 namespace AgentDeck;
 
-/// <summary>What to do with someone's own footage. Clips are files in the factory folder, in the order they play. Pace: tight, natural or whole. Captions: bold, box, clean or none.
+/// <summary>What to do with someone's own footage. Clips are files in the factory folder, in the order they play. Pace: tight, natural or whole. Captions: a style from ReelCaptions, or none.
 /// Drop is the lines left out and Fix the captions they retyped, both by the line's number across all clips.</summary>
-internal sealed record FactoryReel(string[] Clips, string Captions = "bold", string Pace = "natural", string Frame = "fill", string Title = "", int[]? Drop = null, Dictionary<int, string>? Fix = null);
+internal sealed record FactoryReel(string[] Clips, string Captions = "focus", string Pace = "natural", string Frame = "fill", string Title = "", int[]? Drop = null, Dictionary<int, string>? Fix = null);
 
 /// <summary>A word and when it is said, in seconds.</summary>
 internal sealed record ReelWord(string Text, double Start, double End);
@@ -213,19 +213,12 @@ internal static partial class ReelEditor
 
     // ---------- captions ----------
 
-    /// <summary>The captions as a subtitle file: up to four words at a time, the one being said lit up. Everything sits where no app's buttons cover it.</summary>
+    /// <summary>The captions as a subtitle file: a few words at a time, the one being said lit up. Everything sits where no app's buttons cover it.</summary>
     internal static string Subtitles(IReadOnlyList<ReelWord> words, IReadOnlyList<double> cuts, string style, string shape, string title, double seconds)
     {
         var (width, height) = Size(shape);
         // TikTok, Reels and Shorts cover the top 250, the bottom 420 and the right 140 of a tall video.
         var (x, y, top) = shape switch { "wide" => (960, 930, 90), "square" => (540, 900, 80), _ => (500, 1390, 300) };
-        var most = shape == "wide" ? 30 : 19;
-        var (font, size, look) = style switch
-        {
-            "box" => ("Inter SemiBold", 66, "&H00FFFFFF,&H00FFFFFF,&H00201A17,&H00201A17,0,0,0,0,100,100,0,0,3,16,0"),
-            "clean" => ("Inter SemiBold", 58, "&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,1,2.5,3"),
-            _ => ("Segoe UI Black", 88, "&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,-1,0,1,7,3"),
-        };
         var file = new StringBuilder($"""
             [Script Info]
             ScriptType: v4.00+
@@ -236,7 +229,7 @@ internal static partial class ReelEditor
 
             [V4+ Styles]
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-            Style: Say,{font},{size},{look},5,60,{(shape == "tall" ? 140 : 60)},0,1
+            Style: Draw,Arial,20,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
             Style: Title,Segoe UI Black,{(shape == "wide" ? 76 : 80)},&H00201A17,&H00201A17,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,-1,0,3,20,0,8,90,{(shape == "tall" ? 170 : 90)},{top},1
 
             [Events]
@@ -245,38 +238,32 @@ internal static partial class ReelEditor
             """.Replace("\r", ""));
         void Show(double from, double to, string name, string text) => file.Append(CultureInfo.InvariantCulture, $"Dialogue: 0,{Clock(from)},{Clock(to)},{name},,0,0,0,,{text}\n");
         if (title.Length > 0) Show(0, Math.Min(3.5, seconds), "Title", "{\\fad(0,180)}" + Plain(title));
-        if (style == "none") return file.ToString();
-        for (int from = 0, i = 0; i < words.Count; i++)
+        if (ReelCaptions.Find(style) is not { } look) return file.ToString();
+        for (int from = 0, i = 0, number = 0; i < words.Count; i++)
         {
             var next = i + 1 < words.Count ? words[i + 1] : null;
             var length = words.Skip(from).Take(i - from + 1).Sum(w => w.Text.Length + 1);
             var cut = next is not null && cuts.Any(c => c > words[i].Start && c <= next.Start); // a caption never rides over a cut
-            if (next is not null && !cut && i - from < 3 && length + next.Text.Length <= most && words[i].Text[^1] is not ('.' or '?' or '!' or ',' or ';' or ':') && next.Start - words[i].End < 0.5) continue;
-            for (var n = from; n <= i; n++)
-            {
-                var end = n < i ? words[n + 1].Start : Math.Min(next is null ? seconds : cut ? cuts.First(c => c > words[i].Start) : next.Start, words[i].End + 0.35);
-                if (end <= words[n].Start) continue;
-                var line = string.Join(' ', Enumerable.Range(from, i - from + 1).Select(k => k == n && style != "clean" ? "{\\c" + (style == "box" ? "&H00FFB45A&" : "&H0033DDFF&") + "}" + Plain(words[k].Text) + "{\\c&H00FFFFFF&}" : Plain(words[k].Text)));
-                Show(words[n].Start, end, "Say", $"{{\\pos({x},{y})}}" + line);
-            }
+            if (next is not null && !cut && i - from + 1 < look.Words && length + next.Text.Length <= look.Chars && words[i].Text[^1] is not ('.' or '?' or '!' or ',' or ';' or ':') && next.Start - words[i].End < 0.5) continue;
+            var end = Math.Min(next is null ? seconds : cut ? cuts.First(c => c > words[i].Start) : next.Start, words[i].End + 0.35);
+            ReelCaptions.Phrase(file, look, [.. words.Skip(from).Take(i - from + 1)], end, number++, x, y, shape switch { "wide" => 1500, "square" => 960, _ => 840 });
             from = i + 1;
         }
         return file.ToString();
     }
 
     private static string Plain(string text) => Regex.Replace(text, @"\s+", " ").Replace('{', '(').Replace('}', ')').Replace('\\', '/').Trim(); // these would be read as commands
-    private static string Clock(double seconds) { var t = TimeSpan.FromMilliseconds(Math.Round(Math.Max(0, seconds) * 100) * 10); return string.Create(CultureInfo.InvariantCulture, $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds / 10:00}"); }
+    internal static string Clock(double seconds) { var t = TimeSpan.FromMilliseconds(Math.Round(Math.Max(0, seconds) * 100) * 10); return string.Create(CultureInfo.InvariantCulture, $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds / 10:00}"); }
 
     // ---------- making it ----------
 
-    internal static async Task<(string File, string Maker)> MakeAsync(FactoryReel reel, string shape, byte[] font, string folder, Action<string> say, CancellationToken ct)
+    internal static async Task<(string File, string Maker)> MakeAsync(FactoryReel reel, string shape, string folder, Action<string> say, CancellationToken ct)
     {
         if (!Ready) throw new InvalidOperationException(Missing);
         if (reel.Clips.Length == 0 || reel.Clips.Any(c => !File.Exists(c))) throw new InvalidOperationException("The footage for this reel is gone. Add it again.");
         var work = Directory.CreateDirectory(Path.Combine(folder, "reel-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            await File.WriteAllBytesAsync(Path.Combine(work, "Inter-SemiBold.ttf"), font, ct);
             var clips = new List<ReelClip>();
             for (var n = 0; n < reel.Clips.Length; n++) clips.Add(await ListenAsync(reel.Clips[n], step => say(reel.Clips.Length > 1 ? $"{step}, clip {n + 1} of {reel.Clips.Length}" : step), ct));
             var fps = clips.Max(c => c.Fps) is var fastest && fastest < 24.5 ? 24 : fastest < 25.5 ? 25 : 30;
@@ -310,7 +297,7 @@ internal static partial class ReelEditor
                 var ends = Num((double)frames[^1].To / fps); // sound can run out before the picture, and padding with no end never finishes
                 var sound = clip.HasSound ? "[0:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo" : $"anullsrc=r=48000:cl=stereo:d={ends}";
                 await File.WriteAllTextAsync(Path.Combine(work, $"{n}.graph"), // a file, as a long talk has more cuts than a command line holds
-                    $"[0:v:0]fps={fps}:start_time=0,{pick},setpts=N/({fps}*TB){Colour(clip)},{fit},setsar=1,format=yuv420p,ass={n}.ass:fontsdir=.[v];{sound},apad=whole_dur={ends},asetnsamples=n={48000 / fps}:p=0,a{pick},asetpts=N/SR/TB,atrim=end={Num((double)length / fps)}[a]", ct);
+                    $"[0:v:0]fps={fps}:start_time=0,{pick},setpts=N/({fps}*TB){Colour(clip)},{fit},setsar=1,format=yuv420p,ass={n}.ass[v];{sound},apad=whole_dur={ends},asetnsamples=n={48000 / fps}:p=0,a{pick},asetpts=N/SR/TB,atrim=end={Num((double)length / fps)}[a]", ct);
                 var done = before;
                 await FfmpegAsync(work, ["-i", path, "-filter_complex_script", $"{n}.graph", "-map", "[v]", "-map", "[a]", "-frames:v", $"{length}", "-r", $"{fps}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-video_track_timescale", "90000",
                     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-c:a", "pcm_s16le", "-map_metadata", "-1", /* a phone writes where it was filmed */ "-progress", "pipe:1", $"{n}.mov"],

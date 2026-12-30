@@ -47,7 +47,7 @@ public partial class MainWindow
 
     internal async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
     {
-        if (item.Reel is { } reel) return await ReelEditor.MakeAsync(reel, item.Shape, PhoneFont("SemiBold"), Factory.Folder, say, ct);
+        if (item.Reel is { } reel) return await ReelEditor.MakeAsync(reel, item.Shape, Factory.Folder, say, ct);
         var words = FactoryWords(item, who);
         var picture = item.From ?? who?.Picture;
         var video = item.Kind == "video";
@@ -209,7 +209,7 @@ public partial class MainWindow
         static object Choice(Direction d) => new { id = d.Id, name = d.Name, note = d.Note, tones = d.Tones };
         return PhoneData(new
         {
-            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, reels = ReelEditor.Ready ? null : ReelEditor.Missing, engines, rental = FactoryRentalFacts(),
+            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, reels = ReelEditor.Ready ? null : ReelEditor.Missing, captions = ReelCaptions.Styles.Select(c => new { id = c.Id, name = c.Name, hype = c.Hype }), engines, rental = FactoryRentalFacts(),
             looks = FactoryDirection.Looks.Select(Choice), frames = FactoryDirection.Frames.Select(Choice), moves = FactoryDirection.Moves.Select(Choice), lights = FactoryDirection.Lights.Select(Choice),
             characters = Factory.Characters.Select(c => new { id = c.Id, name = c.Name, look = c.Look, picture = c.Picture is null ? null : Path.GetFileNameWithoutExtension(c.Picture) }),
             items = Factory.Items.Reverse().Take(400).Select(i => new
@@ -264,7 +264,7 @@ public partial class MainWindow
                     var fix = body.TryGetProperty("fix", out var typed) && typed.ValueKind == JsonValueKind.Object ? typed.EnumerateObject().Where(f => int.TryParse(f.Name, out _)).ToDictionary(f => int.Parse(f.Name, CultureInfo.InvariantCulture), f => f.Value.GetString() ?? "") : [];
                     if (fix.Values.Any(f => f.Length > 600)) return Said("Keep each line under 600 characters.");
                     string One(string key, params string[] of) => of.Contains(Text(key)) ? Text(key)! : of[0];
-                    var reel = new FactoryReel(clips!, One("captions", "bold", "box", "clean", "none"), One("pace", "natural", "tight", "whole"), One("frame", "fill", "whole"), title, drop, fix);
+                    var reel = new FactoryReel(clips!, One("captions", [.. ReelCaptions.Styles.Select(c => c.Id), "none"]), One("pace", "natural", "tight", "whole"), One("frame", "fill", "whole"), title, drop, fix);
                     return await FactoryAddAsync([new FactoryItem(Guid.NewGuid().ToString("N"), "video", title.Length > 0 ? title : clips.Length == 1 ? "Reel from 1 clip" : $"Reel from {clips.Length} clips", One("shape", "tall", "wide", "square"), 0, "reel", DateTimeOffset.Now, Reel: reel)], body);
                 }
                 case "write":
@@ -369,12 +369,14 @@ public partial class MainWindow
 
     private (byte[] Body, string Type, int Status, Dictionary<string, string> Headers) FactoryFileReply(System.Collections.Specialized.NameValueCollection query, string? range)
     {
-        if (query["look"] is { } look && FactoryDirection.Known(FactoryDirection.Looks, look) is { } known) // an example of each look, made once with a free model and shipped with the app
+        // Examples that ship with the app: a look drawn once by a free model, and a caption style drawn by the reel maker itself (--captions in the smoke project).
+        var example = query["look"] is { } look && FactoryDirection.Known(FactoryDirection.Looks, look) is { } known ? $"looks/{known}.jpg" : query["caption"] is { } caption && ReelCaptions.Find(caption) is { } style ? $"captions/{style.Id}.png" : null;
+        if (example is not null)
         {
-            using var picture = System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/AgentDeck;component/Phone/looks/{known}.jpg")).Stream;
+            using var picture = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/AgentDeck;component/Phone/" + example)).Stream;
             using var whole = new MemoryStream();
             picture.CopyTo(whole);
-            return (whole.ToArray(), "image/jpeg", 200, new() { ["Cache-Control"] = "private, max-age=604800" });
+            return (whole.ToArray(), example.EndsWith("png", StringComparison.Ordinal) ? "image/png" : "image/jpeg", 200, new() { ["Cache-Control"] = "private, max-age=604800" });
         }
         var (path, type) = Dispatcher.Invoke(() => FactoryFile(query["id"], query["who"], query["clip"]));
         if (query["small"] == "1" && type.StartsWith("image/", StringComparison.Ordinal)) (path, type) = (ContentFactory.Small(path), "image/jpeg"); // the grid's light copy

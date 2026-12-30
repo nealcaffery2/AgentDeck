@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -24,15 +25,27 @@ internal static class FactoryChecks
         var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "agentdeck-reel")).FullName;
         var clip = Path.Combine(folder, "clip-" + Guid.NewGuid().ToString("N") + Path.GetExtension(video).ToLowerInvariant());
         File.Copy(video, clip);
-        foreach (var (captions, pace, shape, frame) in new[] { ("bold", "natural", "tall", "fill"), ("box", "tight", "tall", "whole"), ("clean", "whole", "wide", "whole") })
+        foreach (var (captions, pace, shape, frame) in new[] { ("focus", "natural", "tall", "fill"), ("punch", "tight", "tall", "whole"), ("form", "whole", "wide", "whole") })
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var (file, _) = await ReelEditor.MakeAsync(new([clip], captions, pace, frame, "Stop guessing your ARV"), shape, File.ReadAllBytes("src/AgentDeck/Fonts/Inter-SemiBold.ttf"), folder, _ => { }, default);
+            var (file, _) = await ReelEditor.MakeAsync(new([clip], captions, pace, frame, "Stop guessing your ARV"), shape, folder, _ => { }, default);
             var named = Path.Combine(folder, Path.GetFileNameWithoutExtension(video) + "-" + captions + ".mp4");
             File.Move(file, named, true);
             var heard = ReelEditor.Heard(clip)!;
             Console.WriteLine($"{named} in {watch.Elapsed.TotalSeconds:0} s, from {heard.Seconds:0.0} s, keeps {string.Join(" ", ReelEditor.Keep(heard, pace, new HashSet<int>()).Select(k => $"{k.Start:0.00}-{k.End:0.00}"))}");
-            if (captions == "bold") Console.WriteLine(string.Join(" ", heard.Words.Select(w => $"{w.Text}@{w.Start:0.00}-{w.End:0.00}")));
+            if (captions == "focus") Console.WriteLine(string.Join(" ", heard.Words.Select(w => $"{w.Text}@{w.Start:0.00}-{w.End:0.00}")));
+        }
+    }
+
+    /// <summary>--captions: makes the example picture of every caption style with the reel's own drawing, into Phone/captions.</summary>
+    public static async Task CaptionsAsync()
+    {
+        var work = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "agentdeck-captions")).FullName;
+        foreach (var style in ReelCaptions.Styles)
+        {
+            await File.WriteAllTextAsync(Path.Combine(work, "a.ass"), ReelEditor.Subtitles([new("Real", 0, 0.5), new("money", 0.5, 2)], [], style.Id, "tall", "", 2));
+            var (code, said) = await LightEngine.StartAsync(ToolPath.Find("ffmpeg")!, ["-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black@0:s=1080x1920:d=2,format=rgba", "-vf", "ass=a.ass:alpha=1,crop=760:260:120:1260,lutrgb=r=(val-16)*255/219:g=(val-16)*255/219:b=(val-16)*255/219", "-ss", "1.5", "-frames:v", "1", Path.GetFullPath($"src/AgentDeck/Phone/captions/{style.Id}.png")], _ => { }, default, work);
+            Check(code == 0, "Example of " + style.Id);
         }
     }
 
@@ -94,8 +107,10 @@ internal static class FactoryChecks
         Check(ReelEditor.Keep(take, "whole", none) is [(0, 8)] && ReelEditor.Keep(take with { Words = [] }, "tight", none) is [(0, 8)], "Keep all, and a clip nobody talks in, lose nothing");
         Check(ReelEditor.Lines(spoken).Count == 2 && ReelEditor.Keep(take, "natural", new HashSet<int> { 0 }) is [{ Start: > 2 }] && ReelEditor.Keep(take, "whole", new HashSet<int> { 0, 1 }).Count == 0, "Leaving out a line cuts it from the video");
         Check(ReelEditor.Retype(spoken[..3], "He missed it.") is [{ Text: "He", Start: 0.5 }, _, _] && ReelEditor.Retype(spoken[..3], "Compr") is [{ Text: "Compr", Start: 0.5, End: > 1.59 }], "A retyped caption keeps the time of what was said");
-        var subs = ReelEditor.Subtitles(spoken, [2.5], "bold", "tall", "Stop {\\b1} guessing", 4.5);
-        Check(subs.Split("Dialogue:").Length == 7 && subs.Contains("Stop (/b1) guessing") && subs.Contains("0:00:03.00,0:00:03.40,Say") && subs.Contains("\\pos(500,1390)"), "Captions light up word by word inside the safe area, and a title cannot carry commands");
+        var subs = ReelEditor.Subtitles(spoken, [2.5], "focus", "tall", "Stop {\\b1} guessing", 4.5);
+        Check(subs.Contains("Stop (/b1) guessing") && subs.Split("Dialogue: 3,").Length == 10 && subs.Contains("Dialogue: 1,0:00:03.00,0:00:03.40,Draw") && subs.Contains("\\c&HFF5B2D&"), "Words join as they are said with a box on the newest one, and a title cannot carry commands");
+        var far = ReelCaptions.Styles.Where(c => { var wide = ReelEditor.Subtitles([new("Extraordinarily", 0, 1), new("complicated{\\p0}", 1, 2), new("déjà", 2, 3), new("Привет", 3, 4)], [], c.Id, "tall", "", 4); return !wide.Contains("Dialogue: 3,") || wide.Contains("{\\p0}{") || wide.Split("\\pos(").Skip(1).Select(p => double.Parse(p[..p.IndexOf(',')], CultureInfo.InvariantCulture)).Any(at => at is < 60 or > 940); }).Select(c => c.Id).ToArray();
+        Check(far.Length == 0 && ReelEditor.Subtitles(spoken, [], "none", "tall", "", 4) is var plain && !plain.Contains("Dialogue"), "Every caption style draws long and accented words inside the safe area" + string.Concat(far));
         Check(ReelEditor.Tidy([("[MUSIC", 0, 1), ("PLAYING]", 1, 2), ("Hi", 2, 9), (",", 2.1, 2.2), ("there", 2.5, 3)], 4) is [{ Text: "Hi,", End: 2.5 }, { Text: "there" }], "Described sounds are not captions, and words never overlap");
 
         // ---------- the line ----------
@@ -219,7 +234,7 @@ internal static class FactoryChecks
                 Check(made == 0 && whole1.GetProperty("width").GetInt32() == 640 && Math.Abs(whole1.GetProperty("seconds").GetDouble() - 2) < 0.1, "Footage arrives in parts and is read");
                 using (var reply = await http.SendAsync(Request("/factory/file?clip=" + begun))) Check(reply.Content.Headers.ContentType?.MediaType == "image/jpeg", "The page can show the footage's first frame");
                 Check(await Status(new { action = "reel", clips = Array.Empty<string>() }) != "" && await Status(new { action = "reel", clips = new[] { "clip-" + new string('0', 32) } }) != "", "A reel needs footage that is here");
-                Check(await Status(new { action = "reel", clips = new[] { begun, begun }, captions = "box", shape = "square", frame = "whole", title = "Two takes" }) == "", "The page can order a reel");
+                Check(await Status(new { action = "reel", clips = new[] { begun, begun }, captions = "punch", shape = "square", frame = "whole", title = "Two takes" }) == "", "The page can order a reel");
                 await Until(() => window.Factory.Items[^1].State is "done" or "failed", "reel");
                 var reel = window.Factory.Items[^1];
                 Check(reel is { State: "done", File: { } finished } && await ReelEditor.ProbeAsync(finished, default) is { Width: 1080, Height: 1080, HasSound: true, Seconds: > 3.9 and < 4.2 }, "Two silent clips become one square reel of the right length" + (reel.Note is { } why ? ": " + why : ""));
@@ -228,6 +243,7 @@ internal static class FactoryChecks
                 await Status(new { action = "remove", id = reel.Id });
                 Check(!File.Exists(footage) && !File.Exists(footage + ".jpg"), "Deleting the last reel that uses a clip deletes the clip");
             }
+            foreach (var style in ReelCaptions.Styles) using (var reply = await http.SendAsync(Request("/factory/file?caption=" + style.Id))) if (!reply.IsSuccessStatusCode || reply.Content.Headers.ContentType?.MediaType != "image/png") throw new InvalidOperationException("No example picture for " + style.Id);
             using (var reply = await http.SendAsync(Request("/factory/file?look=film"))) Check(reply.IsSuccessStatusCode && FactoryDirection.Looks.All(l => System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/AgentDeck;component/Phone/looks/{l.Id}.jpg")) is not null), "Every look has an example picture");
 
             // ---------- the skill's direction ----------

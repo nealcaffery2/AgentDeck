@@ -142,11 +142,8 @@ select option{background:var(--panel);color:var(--text)}
 .cut{display:grid;gap:20px;padding-bottom:20px}#list:has(.make){scroll-padding-bottom:96px}
 .frame{position:relative;container-type:inline-size;overflow:hidden;background:var(--panel);border-radius:18px;aspect-ratio:var(--r);width:min(100%,calc(var(--r)*56dvh));margin:0 auto;color:#fff}
 .frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.frame .back{filter:blur(5cqw) brightness(.8);transform:scale(1.15)}.frame .whole{object-fit:contain}
-.said{position:absolute;left:var(--x,50%);top:var(--y,83%);translate:-50% -50%;width:max-content;max-width:88%;text-align:center;font-size:calc(var(--k,6.15cqw)*var(--s,1));line-height:1.15}
-.said b{font-weight:inherit}
-.said.bold,.frame .top{font-family:"Segoe UI Black","Arial Black",var(--font),system-ui;font-weight:900;letter-spacing:-.01em}.said.bold{-webkit-text-stroke:.16em #000;paint-order:stroke fill}.said.bold b{color:#fd3}
-.said.box{--s:.82;font-weight:600;background:#171a20;padding:.22em .3em}.said.box b{color:#5ab4ff}
-.said.clean{--s:.73;font-weight:600;text-shadow:0 0 .1em #000,0 .05em .12em #000}
+.frame img.said{inset:auto;left:var(--x,50%);top:var(--y,83%);translate:-50% -50%;width:var(--w,100%);height:auto;object-fit:contain}
+.frame .top{font-family:"Segoe UI Black","Arial Black",var(--font),system-ui;font-weight:900;letter-spacing:-.01em}
 .frame .top{position:absolute;left:var(--x,50%);top:var(--t,8%);translate:-50% 0;width:max-content;max-width:82%;background:#fff;color:#171a20;padding:.18em .26em;font-size:calc(var(--k,6.15cqw)*.9);line-height:1.2;text-align:center;overflow-wrap:anywhere}
 .drop{display:grid;place-content:center;justify-items:center;gap:6px;width:100%;height:100%;position:absolute;inset:0;padding:24px;text-align:center;color:var(--text);border-radius:18px;box-shadow:inset 0 0 0 2px var(--line)}.drop:active{transform:none}
 .drop svg{width:34px;height:34px;stroke-width:1.6;color:var(--mint);margin-bottom:6px}.drop b{font-size:21px;line-height:1.2;letter-spacing:-.01em;text-wrap:balance}.drop span{color:var(--muted);max-width:26ch;text-wrap:pretty}
@@ -157,7 +154,7 @@ select option{background:var(--panel);color:var(--text)}
 .clips .more-clips{display:grid;place-items:center;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
 .clips .off,.clips .first{position:absolute;top:0;width:44px;height:44px;display:grid;place-items:center;color:#fff}.clips .off{right:0}.clips .first{left:0}.clips :is(.off,.first) svg{width:26px;height:26px;padding:6px;border-radius:8px;background:rgba(0,0,0,.74);stroke-width:3}
 .clips .coming{display:grid;place-items:center;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}.clips .coming i{position:absolute;inset:auto 0 0;height:5px;background:var(--mint);transform-origin:left}
-.styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.styles button{text-align:left;font-weight:600;font-size:14.5px}.styles .frame{aspect-ratio:6/5;width:100%;border-radius:12px;margin-bottom:6px;background:#3a4549;--k:14cqw;--y:80%;--x:50%}.styles .frame img{object-position:50% 30%}.styles [aria-pressed=true] .frame{box-shadow:0 0 0 3px var(--mint)}
+.styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.styles .sub{grid-column:1/-1}.solo .styles{grid-template-columns:repeat(7,minmax(0,1fr))}.styles button{text-align:left;font-weight:600;font-size:14.5px}.styles .frame{aspect-ratio:4/3;width:100%;border-radius:12px;margin-bottom:5px;background:#3a4549;--w:112%;--y:74%;--x:50%}.styles .frame img{object-position:50% 30%}.styles [aria-pressed=true] .frame{box-shadow:0 0 0 3px var(--mint)}
 .make{display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:sticky;bottom:0;padding:12px 4px 14px;margin:-8px -4px 0;background:linear-gradient(transparent,var(--canvas) 14px);z-index:1}.make:has(.pill:disabled){position:static}.make .pill{flex:0 1 220px;min-height:52px;border-radius:16px;font-size:17px}.make .sub{margin:0;flex:1 1 180px;min-height:0}
 .lines{margin-bottom:14px}.lines>.sub{margin-top:8px}.lines ol{list-style:none;margin:0;padding:0;background:var(--panel);border-radius:18px;overflow:hidden}.lines li{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;padding:2px 6px 2px 4px}.lines li+li{border-top:1px solid var(--line)}
 .lines textarea{border:0;background:none;width:100%;min-height:44px;padding:10px 12px;border-radius:12px;resize:none;display:block;field-sizing:content;line-height:1.4}.lines .gone textarea{text-decoration:line-through;color:var(--muted)}.lines li button{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--muted)}
@@ -728,11 +725,11 @@ function reelMore(i) {
   return el('div', 'form', named('Add footage, music or graphics', ask, el('div', 'sub', 'An agent works on it in a new chat, with this reel and your raw footage.')), problem, el('div', 'acts', go));
 }
 // ---------- your footage into a reel ----------
-const cutting = { clips: [], captions: 'bold', shape: 'tall', pace: 'natural', frame: 'fill', title: '', drop: [], fix: {} };
-const CAPTIONS = [['bold', 'Bold'], ['box', 'Box'], ['clean', 'Clean'], ['none', 'None']];
+const cutting = { clips: [], captions: 'focus', shape: 'tall', pace: 'natural', frame: 'fill', title: '', drop: [], fix: {} };
+let captionStyles = [];
 const PACES = { natural: 'Cuts long pauses and dead air. Never cuts into a word.', tight: 'Cuts shorter pauses too, for a faster reel.', whole: 'Keeps every second you filmed.' };
 const FITS = { fill: 'Fills the screen and trims the edges that do not fit.', whole: 'Shows all of your video, with a soft blur behind it.' };
-const caption = style => { const p = el('div', 'said ' + style, 'say it ', el('b', '', 'once')); p.setAttribute('aria-hidden', 'true'); return p; };
+const caption = style => { const p = photo('/factory/file?caption=' + style); p.className = 'said'; return p; };
 // Parts of 8 MB, so a phone video of any length gets through. Adding goes one clip at a time and lives outside the page: leaving the tab does not stop it.
 const PART = 8 * 1024 * 1024; let adding = Promise.resolve(), redrawCut = () => {};
 function addClips(files) {
@@ -765,8 +762,8 @@ function reelPage() {
   title.id = 'r-title'; title.maxLength = 80; title.autocomplete = 'off'; title.placeholder = 'Shown for the first 3 seconds'; title.value = cutting.title; title.oninput = () => { cutting.title = title.value; look(); };
   // The left side: the first frame, dressed the way the reel will be.
   const look = () => {
-    const c = first(), at = { tall: [9 / 16, '46.3%', '72.4%', '15.6%', '6.15cqw'], square: [1, '50%', '83.3%', '7.4%', '6.15cqw'], wide: [16 / 9, '50%', '86.1%', '8.3%', '3.45cqw'] }[cutting.shape];
-    ['--r', '--x', '--y', '--t', '--k'].forEach((k, n) => stage.style.setProperty(k, at[n]));
+    const c = first(), at = { tall: [9 / 16, '46.3%', '72.4%', '15.6%', '6.15cqw', '70.4%'], square: [1, '50%', '83.3%', '7.4%', '6.15cqw', '70.4%'], wide: [16 / 9, '50%', '86.1%', '8.3%', '3.45cqw', '39.6%'] }[cutting.shape];
+    ['--r', '--x', '--y', '--t', '--k', '--w'].forEach((k, n) => stage.style.setProperty(k, at[n]));
     if (!c) {
       if (stage.querySelector('.drop')) return;
       const b = el('button', 'drop', svg('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.200v5.600l5-2.800z"/>'), el('b', '', off || (SOLO ? 'Drop your footage here' : 'Add your footage')), el('span', '', off ? '' : SOLO ? 'Or click to choose. Your PC cuts it, captions it and evens out the sound.' : 'Your PC cuts it, captions it and evens out the sound.')); b.type = 'button'; b.disabled = !!off; b.onclick = pick;
@@ -785,7 +782,8 @@ function reelPage() {
       return el('div', '', photo(poster(c)), c.seconds ? el('span', 'long', clock(c.seconds)) : null, n ? small('first', 'Move clip ' + (n + 1) + ' earlier', '<path d="M15 5l-7 7 7 7"/>', () => { cutting.clips.splice(n - 1, 0, cutting.clips.splice(n, 1)[0]); cutting.drop = []; cutting.fix = {}; show(); }) : null, out);
     }), ...(cutting.clips.length < 12 ? [small('more-clips', 'Add clips', ICON.plus, pick)] : []));
     clips.parentNode.hidden = !cutting.clips.length;
-    styles.replaceChildren(...CAPTIONS.map(([id, name]) => { const f = el('div', 'frame', photo(c ? poster(c) : '/factory/file?look=film'), id === 'none' ? null : caption(id)), b = el('button', '', f, name); b.type = 'button'; b.id = 'r-' + id; b.setAttribute('aria-pressed', id === cutting.captions); b.onclick = () => { cutting.captions = id; show(); $('r-' + id).focus(); }; return b; }));
+    const tile = ({ id, name }) => { const f = el('div', 'frame', photo(c ? poster(c) : '/factory/file?look=film'), id === 'none' ? null : caption(id)), b = el('button', '', f, name); b.type = 'button'; b.id = 'r-' + id; b.setAttribute('aria-pressed', id === cutting.captions); b.onclick = () => { cutting.captions = id; show(); $('r-' + id).focus(); }; return b; };
+    styles.replaceChildren(el('div', 'sub', 'Clean'), ...captionStyles.filter(x => !x.hype).map(tile), el('div', 'sub', 'Loud'), ...captionStyles.filter(x => x.hype).map(tile), tile({ id: 'none', name: 'None' }));
     shape.replaceChildren(choice('shape', SHAPES.map(([id, name]) => [id, name])));
     pace.replaceChildren(choice('pace', [['natural', 'Natural'], ['tight', 'Tight'], ['whole', 'Keep all']]), el('div', 'sub', PACES[cutting.pace]));
     fit.replaceChildren(choice('frame', [['fill', 'Fill the screen'], ['whole', 'Show it all']]), el('div', 'sub', FITS[cutting.frame]));
@@ -799,7 +797,7 @@ function reelPage() {
   box.ondragover = e => { e.preventDefault(); box.classList.add('over'); }; box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.classList.remove('over'); };
   box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); if (!off) addClips(e.dataTransfer.files); };
   redrawCut = () => { if (box.isConnected) show(); }; show();
-  return [box, d => { if (d.reels !== off) { off = d.reels; stage.replaceChildren(); show(); } }];
+  return [box, d => { if (d.reels !== off || !captionStyles.length) { off = d.reels; captionStyles = d.captions; stage.replaceChildren(); show(); } }];
 }
 function oneShot(id) {
   const media = el('div', 'shot'), side = el('div'), box = el('div', 'item-view', media, side); let file = null, shown = '';
