@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="Stubs.cs" />
+    <Compile Include="../AgentDeck.Smoke/OpenRouterChecks.cs" />
+    <Compile Include="../../src/AgentDeck/OpenRouter.cs" />
+    <Compile Include="../../src/AgentDeck/UsagePreference.cs" />
+    <Compile Include="../../src/AgentDeck/LocalModel.cs" />
+    <Compile Include="../../src/AgentDeck/AgentResult.cs" />
+  </ItemGroup>
+</Project>

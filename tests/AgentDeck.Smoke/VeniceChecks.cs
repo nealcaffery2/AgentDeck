@@ -55,9 +55,10 @@ internal static class VeniceChecks
         using (var or = System.Text.Json.JsonDocument.Parse("""{"data":[{"id":"amazon/ergo-1.0","context_length":1048576,"supported_parameters":["tools"]},{"id":"amazon/ergo-1.0:batch","supported_parameters":["tools"]},{"id":"~moonshotai/kimi-pro-latest","context_length":1048576,"supported_parameters":["tools","temperature"]},{"id":"some/random-model","supported_parameters":["tools"]}]}"""))
         {
             var routed = OpenRouter.Models(or.RootElement, "k");
-            Require(routed.Length == 2 && routed[0] is { Name: "OpenRouter · amazon/ergo-1.0", Source: "openrouter", ContextTokens: 1048576 } && routed[1].Name == "OpenRouter · moonshotai/kimi-pro-latest"
+            Require(routed.Length == 4 && routed[0] is { Name: "OpenRouter · amazon/ergo-1.0", Source: "openrouter", ContextTokens: 1048576 } && routed[1].Name == "OpenRouter · moonshotai/kimi-pro-latest"
+                && routed.Any(m => m.Name == "OpenRouter · some/random-model") && routed.Any(m => m.Server?.Model == "amazon/ergo-1.0:batch")
                 && routed.All(m => m.Capabilities.Contains("tools") && m.Server is { } s && OpenRouter.Hosted(s) && LocalServers.HostedApi(s) && s.Model.Length > 0),
-                "OpenRouter brings in only the picked flagship models (Amazon Ergo, Kimi, ...) as keyed cloud models with tools");
+                "OpenRouter brings in the full catalog as keyed cloud models, with curated picks first");
 
         // Sign in with OpenRouter: a fake browser follows the auth link to the localhost callback; the exchange must carry the verifier for the challenge.
         var exchange = new Exchange();

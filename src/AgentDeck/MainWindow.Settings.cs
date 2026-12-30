@@ -394,7 +394,7 @@ public partial class MainWindow
             {
                 "TYPESAFE_API_KEY" => "Jev task difficulty routing",
                 Venice.KeyName => "Venice models (venice.ai API)",
-                OpenRouter.KeyName => "Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax, Qwen Max (openrouter.ai). Sign in, no copying",
+                OpenRouter.KeyName => "Full OpenRouter catalog: chat, vision, image and speech (openrouter.ai). Sign in, no copying",
                 Higgsfield.KeyIdName or Higgsfield.SecretName => "Higgsfield cloud video (paid)",
                 DataForSeo.LoginName or DataForSeo.PasswordName => "DataForSEO search data (paid)",
                 _ => "Custom key",
@@ -550,7 +550,7 @@ public partial class MainWindow
         var providersPage = Page("Providers", "\uE99A", () => $"Codex {(codex.IsChecked == true ? "paused" : "on")}, Claude {(claude.IsChecked == true ? "paused" : "on")}, local models {(local.IsChecked == true ? "paused" : "on")}");
         providersPage.Children.Add(intro);
         Section(providersPage, "Cloud agents", [.. AgentSignInRows(), codex, claude, credits, local, grokTools, llm[0], llm[1], llm[2]]);
-        var openRouterNote = Note("Amazon Ergo, Kimi, DeepSeek, GLM, MiniMax and Qwen Max. Sign in, no key to copy.");
+        var openRouterNote = Note("Every OpenRouter model the key can use, including vision, image and speech. Popular picks stay at the top. Sign in, no key to copy.");
         Section(providersPage, "More cloud models", OpenRouterRow(openRouterNote, RefreshKeys), openRouterNote,
             new TextBlock { Text = "Venice", Margin = new Thickness(0, 8, 0, 4) }, veniceKey);
 

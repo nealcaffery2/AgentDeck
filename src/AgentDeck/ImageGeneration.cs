@@ -11,7 +11,7 @@ internal static class ImageGeneration
 {
     /// <summary>Codex draws when the user names it or the agent picks it, and whenever no image provider is set up.</summary>
     internal static bool UsesCodex(ImageProvider provider, string goal, string? model) =>
-        !provider.On || model == "codex" || NamesCodex(goal);
+        !OpenRouter.WantsImage(model, goal) && (!provider.On || model == "codex" || NamesCodex(goal));
     internal static bool NamesCodex(string goal) => System.Text.RegularExpressions.Regex.IsMatch(goal, @"\b(codex|chatgpt)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     internal static readonly string[] ComfyChoices = ["comfyui", "klein", "z-image", "ideogram", "flux-schnell", "sdxl"];
@@ -21,7 +21,7 @@ internal static class ImageGeneration
     internal static bool UsesComfy(ImageProvider provider, string goal, string? model, bool continuing, bool installed, bool codexAllowed, bool preferLocal = false)
     {
         if (ComfyUi.Asks(goal) || ComfyUi.Named(goal)) return true;
-        if (model == "codex" || NamesCodex(goal)) return false;
+        if (model == "codex" || NamesCodex(goal) || OpenRouter.WantsImage(model, goal)) return false;
         return continuing || ComfyUi.IsServer(provider) || installed && (ComfyChoices.Contains(model) || !provider.On && (!codexAllowed || preferLocal && model is null or "auto"));
     }
 
