@@ -47,21 +47,24 @@ public partial class MainWindow
 
     private string? voiceError; // why the last transcription failed, so it is not reported as silence
 
+    internal static async Task EnsureVoiceModelAsync()
+    {
+        if (File.Exists(VoiceModel)) return;
+        Directory.CreateDirectory(Path.GetDirectoryName(VoiceModel)!);
+        var part = VoiceModel + ".part";
+        await using (var model = await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.BaseEn))
+        await using (var file = File.Create(part))
+            await model.CopyToAsync(file);
+        File.Move(part, VoiceModel, true);
+    }
+
     private async Task<string> TranscribeAsync(byte[] audio, bool inline = false)
     {
         voiceError = null;
         try
         {
-            if (!File.Exists(VoiceModel))
-            {
-                if (!inline) ComposerStatus.Text = "Downloading the voice model once (about 140 MB)…";
-                Directory.CreateDirectory(Path.GetDirectoryName(VoiceModel)!);
-                var part = VoiceModel + ".part";
-                await using (var model = await WhisperGgmlDownloader.Default.GetGgmlModelAsync(GgmlType.BaseEn))
-                await using (var file = File.Create(part))
-                    await model.CopyToAsync(file);
-                File.Move(part, VoiceModel, true);
-            }
+            if (!File.Exists(VoiceModel) && !inline) ComposerStatus.Text = "Downloading the voice model once (about 140 MB)…";
+            await EnsureVoiceModelAsync();
             if (!inline) ComposerStatus.Text = "Transcribing…";
             return await Task.Run(() => Transcribe(audio));
         }

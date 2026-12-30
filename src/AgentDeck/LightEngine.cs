@@ -67,11 +67,11 @@ internal static class LightEngine
     }
 
     // Both pipes are read as they fill. Progress lines end in a bare carriage return, which ReadLine also splits on.
-    private static async Task<(int Code, string Said)> StartAsync(string exe, string[] args, Action<string> line, CancellationToken ct)
+    internal static async Task<(int Code, string Said)> StartAsync(string exe, string[] args, Action<string> line, CancellationToken ct, string folder = "")
     {
-        var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = folder, StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8 };
         foreach (var arg in args) start.ArgumentList.Add(arg);
-        using var process = ProcessJob.Start(start) ?? throw new InvalidOperationException("The light engine did not start.");
+        using var process = ProcessJob.Start(start) ?? throw new InvalidOperationException($"{Path.GetFileNameWithoutExtension(exe)} did not start.");
         process.StandardInput.Close();
         var errors = new Queue<string>();
         async Task Read(StreamReader from)

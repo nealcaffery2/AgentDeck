@@ -36,6 +36,8 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--contrast")) { ContrastChecks.Run(); return 0; }
         if (args.Contains("--phone-live")) { PhoneChecks.Run(live: true); return 0; }
         if (args.Contains("--factory")) { FactoryChecks.Run(); return 0; }
+        if (args.Contains("--reel")) { FactoryChecks.ReelAsync(args[^1]).GetAwaiter().GetResult(); return 0; }
+        if (args.Contains("--captions")) { FactoryChecks.CaptionsAsync().GetAwaiter().GetResult(); return 0; }
         if (args.Contains("--factory-live")) { FactoryChecks.Run(live: true); return 0; }
         if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.

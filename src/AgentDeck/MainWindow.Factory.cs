@@ -47,6 +47,7 @@ public partial class MainWindow
 
     internal async Task<(string File, string Maker)> MakeShotAsync(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
     {
+        if (item.Reel is { } reel) return await ReelEditor.MakeAsync(reel, item.Shape, Factory.Folder, say, ct);
         var words = FactoryWords(item, who);
         var picture = item.From ?? who?.Picture;
         var video = item.Kind == "video";
@@ -208,13 +209,14 @@ public partial class MainWindow
         static object Choice(Direction d) => new { id = d.Id, name = d.Name, note = d.Note, tones = d.Tones };
         return PhoneData(new
         {
-            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, engines, rental = FactoryRentalFacts(),
+            machine = Environment.MachineName, onPc, paused = Factory.Paused, step = Factory.Step, reels = ReelEditor.Ready ? null : ReelEditor.Missing, captions = ReelCaptions.Styles.Select(c => new { id = c.Id, name = c.Name, hype = c.Hype }), engines, rental = FactoryRentalFacts(),
             looks = FactoryDirection.Looks.Select(Choice), frames = FactoryDirection.Frames.Select(Choice), moves = FactoryDirection.Moves.Select(Choice), lights = FactoryDirection.Lights.Select(Choice),
             characters = Factory.Characters.Select(c => new { id = c.Id, name = c.Name, look = c.Look, picture = c.Picture is null ? null : Path.GetFileNameWithoutExtension(c.Picture) }),
             items = Factory.Items.Reverse().Take(400).Select(i => new
             {
                 id = i.Id, kind = i.Kind, prompt = i.Prompt, shape = i.Shape, seconds = i.Seconds, engine = i.Engine, state = i.State, note = i.Note, keep = i.Keep, took = i.Took, maker = i.Maker, cost = i.Cost, seed = i.Seed,
                 at = i.At, after = i.After > DateTimeOffset.Now ? i.After : null, started = i.Started, character = i.Character, closeness = i.Closeness, look = i.Look, camera = i.Camera, light = i.Light, from = i.From is not null, file = i.File is not null,
+                reel = i.Reel is not { } r ? null : new { clips = r.Clips.Select(Path.GetFileNameWithoutExtension), captions = r.Captions, pace = r.Pace, frame = r.Frame, title = r.Title, drop = r.Drop ?? [], fix = r.Fix ?? [] },
             }),
         });
     }
@@ -249,6 +251,22 @@ public partial class MainWindow
                         Look: FactoryDirection.Known(FactoryDirection.Looks, Text("look")), Camera: FactoryDirection.Known(FactoryDirection.Cameras(kind), Text("camera")), Light: FactoryDirection.Known(FactoryDirection.Lights, Text("light"))))).ToArray();
                     return await FactoryAddAsync(added, body);
                 }
+                case "reel":
+                {
+                    if (!ReelEditor.Ready) return Said(ReelEditor.Missing);
+                    var clips = body.TryGetProperty("clips", out var ids) && ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(c => Factory.Clip(c.GetString())).ToArray() : [];
+                    if (clips.Length == 0) return Said("Add your footage first.");
+                    if (clips.Length > 12) return Said("Use up to 12 clips in one reel.");
+                    if (clips.Contains(null)) return Said("Some of that footage is gone. Add it again.");
+                    var title = Text("title") ?? "";
+                    if (title.Length > 80) return Said("Keep the title under 80 characters.");
+                    var drop = body.TryGetProperty("drop", out var left) && left.ValueKind == JsonValueKind.Array ? left.EnumerateArray().Select(n => n.GetInt32()).ToArray() : [];
+                    var fix = body.TryGetProperty("fix", out var typed) && typed.ValueKind == JsonValueKind.Object ? typed.EnumerateObject().Where(f => int.TryParse(f.Name, out _)).ToDictionary(f => int.Parse(f.Name, CultureInfo.InvariantCulture), f => f.Value.GetString() ?? "") : [];
+                    if (fix.Values.Any(f => f.Length > 600)) return Said("Keep each line under 600 characters.");
+                    string One(string key, params string[] of) => of.Contains(Text(key)) ? Text(key)! : of[0];
+                    var reel = new FactoryReel(clips!, One("captions", [.. ReelCaptions.Styles.Select(c => c.Id), "none"]), One("pace", "natural", "tight", "whole"), One("frame", "fill", "whole"), title, drop, fix);
+                    return await FactoryAddAsync([new FactoryItem(Guid.NewGuid().ToString("N"), "video", title.Length > 0 ? title : clips.Length == 1 ? "Reel from 1 clip" : $"Reel from {clips.Length} clips", One("shape", "tall", "wide", "square"), 0, "reel", DateTimeOffset.Now, Reel: reel)], body);
+                }
                 case "write":
                 {
                     if (Text("idea") is not { Length: > 0 and <= 8000 } idea) return Said("Type your idea first, up to 8,000 characters.");
@@ -280,10 +298,11 @@ public partial class MainWindow
                 case "forget": Factory.RemoveCharacter(Text("id") ?? ""); return Said("");
                 case "edit":
                 {
-                    var files = body.TryGetProperty("ids", out var ids) && ids.ValueKind == JsonValueKind.Array ? ids.EnumerateArray().Select(i => Factory.Find(i.GetString())?.File).OfType<string>().ToArray() : [];
+                    var files = body.TryGetProperty("ids", out var shots) && shots.ValueKind == JsonValueKind.Array ? shots.EnumerateArray().Select(i => Factory.Find(i.GetString())?.File).OfType<string>().ToArray() : [];
                     if (files.Length == 0) return Said("Keep at least one finished shot first.");
                     if (Text("ask") is not { Length: > 0 } ask) return Said("Say what the finished video should be.");
-                    var (id, status) = await PhoneSendAsync("+", $"Use the content-factory skill. {ask}\n\nUse these shots, in this order:\n" + string.Join("\n", files));
+                    var raw = Factory.Items.Where(i => i.File is not null && files.Contains(i.File)).SelectMany(i => i.Reel?.Clips ?? []).Distinct().ToArray();
+                    var (id, status) = await PhoneSendAsync("+", $"Use the content-factory skill. {ask}\n\nUse these shots, in this order:\n" + string.Join("\n", files) + (raw.Length > 0 ? "\n\nThe raw footage behind them:\n" + string.Join("\n", raw) : ""));
                     return new { status, chat = id };
                 }
                 default: return Said("That one is no longer in the gallery.");
@@ -321,7 +340,7 @@ public partial class MainWindow
             added = [.. added.Select(i => i with { Cost = "$" + each.ToString("0.00", CultureInfo.InvariantCulture) })];
         }
         Factory.Add(added);
-        return new { status = "", added = added.Length };
+        return new { status = "", added = added.Length, id = added[0].Id };
     }
 
     /// <summary>11 PM today, or now when it is already night.</summary>
@@ -330,8 +349,9 @@ public partial class MainWindow
     // ---------- pictures and clips ----------
 
     /// <summary>A shot by its id, or a character's picture by its file name.</summary>
-    private (string Path, string Type) FactoryFile(string? id, string? who)
+    private (string Path, string Type) FactoryFile(string? id, string? who, string? clip)
     {
+        if (clip is not null) return (Factory.Clip(clip) is { } footage && File.Exists(footage + ".jpg") ? footage + ".jpg" : throw new InvalidOperationException("Not available."), "image/jpeg");
         var path = id is not null ? Factory.Find(id)?.File : Factory.Characters.FirstOrDefault(c => c.Picture is not null && Path.GetFileNameWithoutExtension(c.Picture) == who)?.Picture;
         if (path is null || !File.Exists(path)) throw new InvalidOperationException("Not available.");
         if (Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase)) return (path, "video/mp4");
@@ -349,7 +369,16 @@ public partial class MainWindow
 
     private (byte[] Body, string Type, int Status, Dictionary<string, string> Headers) FactoryFileReply(System.Collections.Specialized.NameValueCollection query, string? range)
     {
-        var (path, type) = Dispatcher.Invoke(() => FactoryFile(query["id"], query["who"]));
+        // Examples that ship with the app: a look drawn once by a free model, and a caption style drawn by the reel maker itself (--captions in the smoke project).
+        var example = query["look"] is { } look && FactoryDirection.Known(FactoryDirection.Looks, look) is { } known ? $"looks/{known}.jpg" : query["caption"] is { } caption && ReelCaptions.Find(caption) is { } style ? $"captions/{style.Id}.png" : null;
+        if (example is not null)
+        {
+            using var picture = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/AgentDeck;component/Phone/" + example)).Stream;
+            using var whole = new MemoryStream();
+            picture.CopyTo(whole);
+            return (whole.ToArray(), example.EndsWith("png", StringComparison.Ordinal) ? "image/png" : "image/jpeg", 200, new() { ["Cache-Control"] = "private, max-age=604800" });
+        }
+        var (path, type) = Dispatcher.Invoke(() => FactoryFile(query["id"], query["who"], query["clip"]));
         if (query["small"] == "1" && type.StartsWith("image/", StringComparison.Ordinal)) (path, type) = (ContentFactory.Small(path), "image/jpeg"); // the grid's light copy
         var headers = new Dictionary<string, string> { ["Accept-Ranges"] = "bytes", ["Cache-Control"] = "private, max-age=604800" };
         if (query["save"] == "1") headers["Content-Disposition"] = $"attachment; filename=\"content-factory-{string.Concat(Path.GetFileNameWithoutExtension(path).Take(8))}{Path.GetExtension(path)}\"";
@@ -361,6 +390,51 @@ public partial class MainWindow
         file.Position = from;
         file.ReadExactly(bytes);
         return (bytes, type, part is null ? 200 : 206, headers);
+    }
+
+    // ---------- footage ----------
+
+    private const long FootageMax = 8L << 30;
+
+    /// <summary>One part of a clip being added. Parts come in order, so a phone video of any size fits through the page's own limit. The last part answers with what the clip is.</summary>
+    internal async Task<object> FootageAsync(System.Collections.Specialized.NameValueCollection query, Stream part)
+    {
+        static object Said(string status) => new { status };
+        var folder = Dispatcher.Invoke(() => Factory.Folder);
+        try
+        {
+            if (!ReelEditor.Ready) return Said(ReelEditor.Missing);
+            var kind = Path.GetExtension(query["name"] ?? "").ToLowerInvariant();
+            if (!ReelEditor.Kinds.Contains(kind)) return Said("Add a video, like an MP4 or MOV.");
+            if (!long.TryParse(query["size"], out var size) || !long.TryParse(query["at"], out var at) || size <= 0 || at < 0 || at >= size) return Said("That video is empty.");
+            if (size > FootageMax) return Said("Keep each clip under 8 GB.");
+            Directory.CreateDirectory(folder);
+            var id = at == 0 ? "clip-" + Guid.NewGuid().ToString("N") : query["id"] ?? "";
+            if (!Regex.IsMatch(id, "^clip-[0-9a-f]{32}$")) return Said("That video did not arrive whole. Add it again.");
+            var file = Path.Combine(folder, id + kind);
+            var coming = file + ".part";
+            if (at == 0 && new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace < size + (2L << 30)) return Said("There is not enough free space on this PC's drive for that clip.");
+            await using (var to = new FileStream(coming, at == 0 ? FileMode.CreateNew : FileMode.Open, FileAccess.Write))
+            {
+                if (to.Length != at) return Said("That video did not arrive whole. Add it again.");
+                to.Position = at;
+                await part.CopyToAsync(to);
+                if (to.Length < size) return new { status = "", id };
+            }
+            var facts = await ReelEditor.ProbeAsync(coming, default);
+            File.Move(coming, file);
+            await ReelEditor.PosterAsync(file, facts, default);
+            return new { status = "", id, seconds = facts.Seconds, width = facts.Width, height = facts.Height };
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) { return Said(ShortError(ex)); }
+    }
+
+    /// <summary>What is said in a reel's footage, line by line. Null until the PC has listened to it.</summary>
+    private string FactoryLines(string? id)
+    {
+        var reel = Factory.Find(id)?.Reel ?? throw new InvalidOperationException("Not available.");
+        var clips = reel.Clips.Select(ReelEditor.Heard).ToArray();
+        return JsonSerializer.Serialize(new { lines = clips.Contains(null) ? null : clips.SelectMany(c => ReelEditor.Lines(c!.Words)).Select(l => string.Join(' ', l.Select(w => w.Text))) });
     }
 
     private (byte[] Body, string Type) FactoryFileForPhone(HttpListenerRequest request, HttpListenerResponse response)
@@ -430,10 +504,12 @@ public partial class MainWindow
                 case "/": return (Encoding.UTF8.GetBytes(PhonePage(ShownTheme).Replace("<html lang=\"en\">", "<html lang=\"en\" class=\"solo\">")), "text/html; charset=utf-8", 200, []);
                 case "/factory": return (Encoding.UTF8.GetBytes(FactoryPage(onPc: true)), json, 200, []);
                 case "/factory/file": var query = System.Web.HttpUtility.ParseQueryString(uri.Query); return await Task.Run(() => FactoryFileReply(query, range));
+                case "/factory/lines": return (Encoding.UTF8.GetBytes(FactoryLines(System.Web.HttpUtility.ParseQueryString(uri.Query)["id"])), json, 200, []);
                 case "/inter-400.ttf": return (PhoneFont("Regular"), "font/ttf", 200, []);
                 case "/inter-600.ttf": return (PhoneFont("SemiBold"), "font/ttf", 200, []);
                 case "/icon.png": return (PhoneIcon.Value, "image/png", 200, []);
             }
+        if (method == "POST" && uri.AbsolutePath == "/factory/footage" && content is not null) return (JsonSerializer.SerializeToUtf8Bytes(await FootageAsync(System.Web.HttpUtility.ParseQueryString(uri.Query), content)), json, 200, []);
         if (method != "POST" || uri.AbsolutePath != "/factory" || content is null) throw new InvalidOperationException("Unknown page.");
         using var copy = new MemoryStream();
         await content.CopyToAsync(copy);
