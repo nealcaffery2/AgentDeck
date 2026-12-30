@@ -315,12 +315,13 @@
         <DockPanel>
           <Grid DockPanel.Dock="Top" Margin="0,0,0,18">
             <Border x:Name="ToolIndicator" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="0" Background="{DynamicResource Mint}" CornerRadius="1"><Border.RenderTransform><TranslateTransform x:Name="ToolIndicatorMove"/></Border.RenderTransform></Border>
-            <UniformGrid x:Name="ToolTabs" Columns="3" SizeChanged="FitToolTabs" Margin="0,0,0,4">
+            <UniformGrid x:Name="ToolTabs" Columns="4" SizeChanged="FitToolTabs" Margin="0,0,0,4">
               <Button Style="{StaticResource ToolTab}" Tag="Activity" Content="Overview" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Mission" Content="Mission" Click="ShowTool" ToolTip="Mission Control: this project's agents, tasks, hardware and memory"/>
               <Button Style="{StaticResource ToolTab}" Tag="Files" Content="Files" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Changes" Content="Changes" Click="ShowTool"/>
               <Button Style="{StaticResource ToolTab}" Tag="Browser" Content="Browser" Click="ShowTool"/>
+              <Button Style="{StaticResource ToolTab}" Tag="Bots" Content="Bots" Click="ShowTool" ToolTip="Bots: your named Hermes bots, each with its own memory, chats and routines"/>
               <Button Style="{StaticResource ToolTab}" Tag="Terminal" Content="Terminal" Click="ShowTool"/>
             </UniformGrid>
           </Grid>

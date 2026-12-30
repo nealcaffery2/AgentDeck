@@ -142,6 +142,12 @@ internal static class OrchestrationChecks
             Check(ProjectMemory.All(store, "main").Any(m => m.Kind == "finding" && m.Text.Contains("streams rows")) && ProjectMemory.All(store, "other").Count == 0,
                 "A finding block from an agent lands in its own project's memory only");
 
+            Check(MainWindow.IsBotsPage("http://localhost:9120/chat?profile=felix") && !MainWindow.IsBotsPage("http://localhost:9120.evil.test/") && !MainWindow.IsBotsPage("http://localhost:9120@evil.test/") &&
+                !MainWindow.IsBotsPage("http://localhost:4173/") && !MainWindow.IsBotsPage("https://localhost:9120/") && !MainWindow.IsBotsPage(null), "The Bots tab stays on this PC's Hermes address; any other page opens outside it");
+            var browserTabs = window.BrowserTabCount;
+            window.ShowTool("Bots", animate: false);
+            Check(window.BrowserTabCount == browserTabs && Walk(window).OfType<Button>().Any(b => b.Tag as string == "Bots"),
+                "Bots opens in its own view, not as a Browser tab that agents can drive");
             window.ShowTool("Mission", animate: false);
             string Texts() => string.Join("\n", Walk(window).OfType<TextBlock>().Select(t => t.Text));
             var shown = Texts();

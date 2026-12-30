@@ -196,6 +196,7 @@ public partial class MainWindow
                 ("Files", "", () => ShowTool("Files")),
                 ("Changes", "", () => ShowTool("Changes")),
                 ("Browser", "", () => ShowTool("Browser")),
+                ("Bots", "", () => ShowTool("Bots")),
                 ("Terminal", "Ctrl+`", () => ShowTool("Terminal")),
                 Line(),
                 ("Usage limits", "", () => ToggleUsage(this, none)),
@@ -219,7 +220,7 @@ public partial class MainWindow
         tool = name;
         if (name != "Activity" && !tools.ContainsKey(name))
         {
-            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), "Mission" => MissionView(), _ => TerminalView() };
+            var view = name switch { "Files" => FilesView(), "Changes" => ChangesView(), "Browser" => BrowserView(), "Mission" => MissionView(), "Bots" => BotsView(), _ => TerminalView() };
             tools[name] = view;
             ToolHost.Children.Add(view);
         }
@@ -244,7 +245,7 @@ public partial class MainWindow
     private bool tabLayoutPending;
     private void FitToolTabs(object sender, SizeChangedEventArgs e)
     {
-        var columns = e.NewSize.Width >= 450 ? 6 : 3;
+        var columns = e.NewSize.Width >= 520 ? 7 : 4;
         if (ToolTabs.Columns != columns) ToolTabs.Columns = columns;
         if (tabLayoutPending) return;
         tabLayoutPending = true;
