@@ -28,7 +28,7 @@ public partial class MainWindow
     {
         var body = new StackPanel { Margin = new Thickness(22) };
         body.Children.Add(new TextBlock { Text = "Close AgentDeck, or keep it running?", FontSize = 17, FontWeight = FontWeights.SemiBold });
-        body.Children.Add(Muted("Keep running hides the window in the notification area by the clock. Routines, running tasks and Jarvis carry on, and loaded models stay in memory. Quit stops everything and unloads every local model in Ollama and LM Studio, also ones another program is using."));
+        body.Children.Add(Muted("Keep running hides the window in the notification area by the clock. Routines, running tasks and Jarvis carry on, and loaded models stay in memory. Quit cancels tasks and releases AgentDeck’s local models."));
         var remember = new CheckBox { Content = "Do this every time (change it in Settings, Look and sound)", Margin = new Thickness(0, 10, 0, 0) };
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
         var dialog = Dialog("Close AgentDeck", body, 520);
@@ -49,7 +49,7 @@ public partial class MainWindow
         {
             var menu = new System.Windows.Forms.ContextMenuStrip();
             menu.Items.Add("Open AgentDeck", null, (_, _) => RestoreFromTray());
-            menu.Items.Add("Quit AgentDeck", null, (_, _) => { quitting = true; RestoreFromTray(); Close(); }); // shown again so a running task's "close again" notice is seen
+            menu.Items.Add("Quit AgentDeck", null, (_, _) => { quitting = true; RestoreFromTray(); Close(); });
             tray = new System.Windows.Forms.NotifyIcon { Text = "AgentDeck (running)", ContextMenuStrip = menu,
                 Icon = Environment.ProcessPath is { } exe ? System.Drawing.Icon.ExtractAssociatedIcon(exe) : System.Drawing.SystemIcons.Application };
             tray.MouseClick += (_, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) RestoreFromTray(); };
@@ -71,7 +71,7 @@ public partial class MainWindow
     /// <summary>The Settings control for what the X does.</summary>
     private ComboBox CloseBehaviorPick()
     {
-        var labels = new[] { ("ask", "Ask me each time"), ("tray", "Keep running in the tray"), ("quit", "Quit AgentDeck") };
+        var labels = new[] { ("ask", "Ask me each time"), ("tray", "Run in background (system tray)"), ("quit", "Quit AgentDeck") };
         var pick = new ComboBox { ItemsSource = labels.Select(l => l.Item2).ToArray(), Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 8),
             SelectedIndex = Math.Max(0, Array.FindIndex(labels, l => l.Item1 == store.Load("close-behavior", "ask"))) };
         System.Windows.Automation.AutomationProperties.SetName(pick, "When I close the window");

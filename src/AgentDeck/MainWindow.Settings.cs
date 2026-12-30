@@ -185,7 +185,7 @@ public partial class MainWindow
             darkState.Text = settings.GoingDark ? "On. " + GoingDarkStatus() : "Off. " + GoingDark.Summary;
         }
         PaintDark();
-        var darkTor = new CheckBox { Content = Wrapped("Send the AgentDeck browser through Tor: .onion sites open, normal sites load through Tor too (auto uses Tor Browser if it is running, otherwise AgentDeck installs and runs tor.exe)"), IsChecked = settings.GoingDarkTor };
+        var darkTor = new CheckBox { Content = Wrapped("Allow the built-in browser only after verification. Failed checks close its tabs. Turning this off disables browsing in Going Dark."), IsChecked = settings.GoingDarkTor };
         var torMode = TorModePick();
         var torDir = new TextBox { Text = settings.TorDir, Tag = "tor.exe folder (blank uses the default)", Margin = new Thickness(0, 4, 0, 6), ToolTip = "Folder holding tor.exe from the Tor Expert Bundle (daemon mode). Blank uses " + GoingDark.DefaultTorDir };
         AutomationProperties.SetName(torDir, "Tor folder");
@@ -615,7 +615,7 @@ public partial class MainWindow
         Section(lookPage, "Message colors", Fold("My messages", "Follows your theme unless you pick a color", "", userBubble), Fold("Agent messages", "Follows your theme unless you pick a color", "", agentBubble),
             Note("Set a background picture per project: Project settings in the left panel."));
         Section(lookPage, "Sounds and alerts", notifyUi);
-        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("In the tray, routines, running tasks and Jarvis carry on. Right-click the tray icon to quit."));
+        Section(lookPage, "Closing the window", new TextBlock { Text = "When I click the X" }, CloseBehaviorPick(), Note("Background keeps routines, tasks and Jarvis running. Right-click the tray icon to quit fully. Quit stops AgentDeck and its workers."));
 
         Section(Page("Second brain", "\uE8F1", () => (library.Text.Trim() is { Length: > 0 } path ? path : "AgentDeck's own folder") + (brainSearch.IsChecked == true ? ", search on" : "")), "Markdown library folder", library,
             Note("Choose your vault folder to share notes across projects. Local search needs no Obsidian API key. Keep MAIN.md short because every chat receives it."), browse, captureChats, brainSearch, testLessons, LessonList());

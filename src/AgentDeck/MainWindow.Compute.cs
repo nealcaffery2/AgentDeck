@@ -23,7 +23,7 @@ public partial class MainWindow
         InitGpu();
         Loaded += async (_, _) => await MonitorVastAsync();
         ApplyComputeShare();
-        Closed += (_, _) => { computeHost?.Dispose(); ComfyUi.Stop(); try { if (torProcess is { HasExited: false }) torProcess.Kill(); } catch (InvalidOperationException) { } };
+        Closed += (_, _) => { browserCheck?.Cancel(); computeHost?.Dispose(); ComfyUi.Stop(); try { if (torProcess is { HasExited: false }) torProcess.Kill(); } catch (InvalidOperationException) { } };
     }
 
     private void ApplyComputeShare()

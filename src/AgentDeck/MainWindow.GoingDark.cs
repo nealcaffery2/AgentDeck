@@ -11,6 +11,17 @@ public partial class MainWindow
     private (bool On, string Tor, string Vpn) darkApplied = (false, "", ""); // Tor: the mode and folder in use, empty when off
     private Process? torProcess;
     private bool? torVerified;
+    private CancellationTokenSource? browserCheck;
+    private int checkedBrowserPort;
+    private bool BrowserAllowed => !exitPending && (!settings.GoingDark ||
+        (settings.GoingDarkTor && torVerified == true && browserCheck is { IsCancellationRequested: false }));
+    private void DisableBrowser()
+    {
+        torVerified = false;
+        while (BrowserTabCount > 0) CloseBrowserTab(0);
+        torEnvironment = null;
+        ComposerStatus.Text = "Browser locked. Verification failed or was lost. Restart Going Dark to retry.";
+    }
 
     // The top-bar moon: one click turns Going Dark on or off; the theme follows in ApplyGoingDark.
     private void ToggleGoingDark(object sender, RoutedEventArgs e)
@@ -22,7 +33,7 @@ public partial class MainWindow
         // Swapping to or from the Tor profile closes the browser tabs; a closing WebView takes focus with it and Windows hands it to another app.
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         Dispatcher.BeginInvoke(() => Activate(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        ComposerStatus.Text = settings.GoingDark ? GoingDark.Summary + " Use GPU Manager to approve a paired GPU for this chat." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
+        ComposerStatus.Text = settings.GoingDark ? settings.GoingDarkTor ? "Going Dark is on. Browser locked until verification passes." : "Going Dark is on. Browser disabled." : "Going Dark is off. Your theme, cloud agents and connectors are back.";
     }
 
     private void DarkRightClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -129,7 +140,7 @@ public partial class MainWindow
         (bool On, string Tor, string Vpn) now = (settings.GoingDark, GoingDark.BrowserTor(settings) ? settings.TorMode + "|" + settings.TorDir : "", settings.GoingDark ? settings.VpnClient : "");
         var was = darkApplied;
         darkApplied = now;
-        if (was.Tor != now.Tor) SwitchBrowserTor(now.Tor.Length > 0);
+        if (was.On != now.On || was.Tor != now.Tor) SwitchBrowserTor(now.Tor.Length > 0);
         if (now.Vpn.Length > 0 && now.Vpn != was.Vpn && !GoingDark.VpnUp()) StartVpn(now.Vpn);
         LeaveHiddenChat();
         if (was.On != now.On)
@@ -142,28 +153,38 @@ public partial class MainWindow
 
     /// <summary>Daemon mode: installs the pinned Tor Expert Bundle into AgentDeck's own tor folder the first time, then starts tor.exe.
     /// A custom TorDir is the user's: nothing is downloaded into it.</summary>
-    private async Task StartTorDaemonAsync()
+    private async Task StartTorDaemonAsync(CancellationToken stop)
     {
         var dir = settings.TorDir.Length > 0 ? settings.TorDir : GoingDark.DefaultTorDir;
         try
         {
-            if (settings.TorDir.Length == 0 && await GoingDark.InstallTorAsync(dir, text => Dispatcher.Invoke(() => ComposerStatus.Text = "Going Dark: " + text), CancellationToken.None))
+            if (settings.TorDir.Length == 0 && await GoingDark.InstallTorAsync(dir, text => Dispatcher.Invoke(() => ComposerStatus.Text = "Going Dark: " + text), stop))
                 Log("Going Dark: installed the Tor Expert Bundle 16.0.4 (SHA-256 checked) in " + dir);
-            if (!GoingDark.BrowserTor(settings) || torProcess is { HasExited: false }) return; // switched off, or already started, while the install ran
+            if (stop.IsCancellationRequested || !GoingDark.BrowserTor(settings) || torProcess is { HasExited: false }) return; // switched off, or already started, while the install ran
             torProcess = GoingDark.StartTor(dir);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or System.Net.Http.HttpRequestException or InvalidDataException or InvalidOperationException or UnauthorizedAccessException)
         { Log("Going Dark: Tor did not start: " + ex.Message); }
-        finally { ComposerStatus.Text = ""; }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
+        if (stop.IsCancellationRequested) return;
         if (torProcess is null) Log($"Going Dark: no tor.exe in {dir}. Put the Tor Expert Bundle there, or switch Tor to browser and run Tor Browser.");
-        await CheckTorAsync();
+        if (torProcess == null) { DisableBrowser(); return; }
+        torProcess.Exited += (_, _) => Dispatcher.InvokeAsync(() =>
+        {
+            if (!stop.IsCancellationRequested) { browserCheck?.Cancel(); DisableBrowser(); }
+        });
+        torProcess.EnableRaisingEvents = true;
+        await CheckTorAsync(stop);
     }
 
     // The browser profile cannot switch proxies in place: close every tab, and new tabs open in the matching profile.
     private void SwitchBrowserTor(bool on)
     {
-        while (BrowserTabCount > 0) CloseBrowserTab(0);
+        browserCheck?.Cancel();
+        browserCheck?.Dispose();
+        browserCheck = null;
         torVerified = null;
+        while (BrowserTabCount > 0) CloseBrowserTab(0);
         // The port or folder may have changed, so the old proxy settings and tor.exe go in both directions.
         try { if (torProcess is { HasExited: false }) { torProcess.Kill(); torProcess.WaitForExit(2000); } }
         catch (InvalidOperationException) { }
@@ -171,31 +192,58 @@ public partial class MainWindow
         torEnvironment = null;
         if (on)
         {
-            if (GoingDark.TorPort(settings) == GoingDark.TorDaemonPort) { _ = StartTorDaemonAsync(); return; }
-            _ = CheckTorAsync();
+            ComposerStatus.Text = "Browser locked until verification passes.";
+            browserCheck = new();
+            checkedBrowserPort = GoingDark.TorPort(settings);
+            if (checkedBrowserPort == GoingDark.TorDaemonPort) { _ = StartTorDaemonAsync(browserCheck.Token); return; }
+            _ = CheckTorAsync(browserCheck.Token);
             return;
         }
         _ = ClearTorProfileAsync();
     }
 
     // Never claim Tor without checking: ask check.torproject.org through the same SOCKS port the browser uses.
-    private async Task CheckTorAsync()
+    private async Task CheckTorAsync(CancellationToken stop)
     {
-        var port = GoingDark.TorPort(settings);
-        if (port == GoingDark.TorDaemonPort) await Task.Delay(TimeSpan.FromSeconds(8)); // tor.exe needs a moment to build its first circuit
-        torVerified = await GoingDark.VerifyTorAsync(port, CancellationToken.None);
-        var line = torVerified switch
+        var port = checkedBrowserPort;
+        try
         {
-            true => "Going Dark: check.torproject.org confirms the browser's traffic leaves through Tor.",
-            false => "Going Dark: check.torproject.org says this is NOT Tor. Do not rely on the browser for privacy.",
-            _ => $"Going Dark: Tor is not answering on port {port}. Start Tor Browser (or tor.exe in daemon mode); until then the browser loads nothing.",
-        };
-        await Dispatcher.InvokeAsync(() => { Log(line); ComposerStatus.Text = line; });
+            if (port == GoingDark.TorDaemonPort) await Task.Delay(TimeSpan.FromSeconds(8), stop);
+            await MonitorBrowserAsync(ct => GoingDark.VerifyTorAsync(port, ct), stop);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    private async Task MonitorBrowserAsync(Func<CancellationToken, Task<bool?>> verify, CancellationToken stop)
+    {
+        try
+        {
+            while (!stop.IsCancellationRequested && !closed)
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                timeout.CancelAfter(TimeSpan.FromSeconds(15));
+                var ok = await verify(timeout.Token).WaitAsync(timeout.Token);
+                if (stop.IsCancellationRequested || closed) return;
+                if (ok != true) { DisableBrowser(); return; }
+                if (torVerified != true)
+                {
+                    torVerified = true;
+                    while (BrowserTabCount > 0) CloseBrowserTab(0);
+                    ComposerStatus.Text = "Browser verification passed. You can open a new tab.";
+                }
+                await Task.Delay(TimeSpan.FromSeconds(30), stop);
+            }
+        }
+        catch (Exception)
+        {
+            if (!stop.IsCancellationRequested && !closed) DisableBrowser();
+        }
     }
 
     private async Task ClearTorProfileAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(3)); // the browser process lets go of its files after the last tab closes
+        if (settings.GoingDark || closed) return;
         try { Directory.Delete(Path.Combine(data, "webview-tor"), true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("Going Dark: the Tor browser profile is still in use; it is cleared next time: " + ex.Message); }
     }

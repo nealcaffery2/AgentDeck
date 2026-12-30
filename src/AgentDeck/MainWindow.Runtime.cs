@@ -153,37 +153,35 @@ public partial class MainWindow
     private bool unloadedOnExit;
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (KeepRunningOnClose()) { e.Cancel = true; return; } // hidden to the tray (running tasks carry on) or the question was cancelled
-        if (live.Count > 0)
-        {
-            e.Cancel = true;
-            // This quit was interrupted. A later close must honor the current preference.
-            quitting = false;
-            if (Application.Current is App app) app.StartOnExit = null;
-            unloadedOnExit = false;
-            foreach (var id in live.Keys.ToArray()) StopRun(id);
-            ExecutionStatus.Text = "Cancelling. To exit, choose Quit again after the run stops.";
-            return;
-        }
-        CaptureAllChats();
-        // Always ask the runtimes: the last sample can be stale and never lists LM Studio. Skipped under the test host (no message pump).
-        if (!unloadedOnExit && Application.Current is App { IsTestHost: false }) { e.Cancel = true; _ = FreeModelsThenCloseAsync(); }
+        if (unloadedOnExit) return;
+        if (exitPending || KeepRunningOnClose()) { e.Cancel = true; return; }
+        if (Application.Current is not App { IsTestHost: false }) { CaptureAllChats(); return; }
+        e.Cancel = true;
+        exitPending = true;
+        browserCheck?.Cancel();
+        setupStop?.Cancel();
+        foreach (var id in live.Keys.ToArray()) StopRun(id);
+        _ = FreeModelsThenCloseAsync();
     }
 
-    // Quitting should leave no model resident: Ollama keeps models warm (keep_alive) and a GGUF/LM Studio server keeps its weights in RAM.
+    private bool exitPending;
     private async Task FreeModelsThenCloseAsync()
     {
-        lessonStop.Cancel(); // or a test would load the model again
+        // Leave WPF's Closing callback before attempting the final Close.
+        await Task.Yield();
         try
         {
-            ExecutionStatus.Text = "Freeing models and shutting down…";
+            ExecutionStatus.Text = "Stopping tasks and releasing AgentDeck resources…";
+            for (var i = 0; i < 100 && (live.Count > 0 || preparing); i++) await Task.Delay(50);
+            CaptureAllChats();
+            lessonStop.Cancel();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             // Bounded so an unresponsive Ollama can never block the quit; whichever finishes first, the finally closes.
-            // Every model on this PC's Ollama and LM Studio goes, whatever program loaded it, not only the ones AgentDeck remembers loading: that list is lost on a restart. A remote Ollama serves others.
-            try { await Task.WhenAny(Task.WhenAll(OllamaClient.UnloadAllAsync(shared: OllamaClient.Address.IsLoopback), LocalServers.UnloadAsync(all: true)), Task.Delay(TimeSpan.FromSeconds(10))); } catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
+            try { await Task.WhenAll(OllamaClient.UnloadAllAsync(), LocalServers.UnloadAsync()).WaitAsync(TimeSpan.FromSeconds(10)); }
+            catch (Exception ex) { Log("Exit unload: " + ShortError(ex)); }
             try { await LocalInference.StopWhenFreeAsync(true, timeout.Token); } catch (Exception ex) { Log("Exit stop runtime: " + ShortError(ex)); }
         }
-        finally { unloadedOnExit = true; Close(); }
+        finally { unloadedOnExit = true; if (!closed) Close(); }
     }
 
     private async void UpdateHealth()
@@ -510,6 +508,7 @@ public partial class MainWindow
 
     private async Task SubmitCoreAsync(Action? releaseComposer, CancellationToken screenControl = default)
     {
+        if (exitPending) return;
         screenControl.ThrowIfCancellationRequested();
         var screen = screenControl.CanBeCanceled;
         var setupToken = setupStop?.Token ?? default;
