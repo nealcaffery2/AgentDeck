@@ -43,6 +43,23 @@ internal static partial class GoingDark
         private readonly bool startedDark;
         private volatile bool ended;
         private bool cloud;
+        private LocalModel? venice;
+
+        internal static bool IsVenice(LocalModel m) => m is { Source: Venice.Source, Server: { Key.Length: > 0 } server } &&
+            server.Base.AbsoluteUri == Venice.Base.AbsoluteUri && server.Model.Length > 0 && m.Name == "Venice · " + server.Model;
+
+        internal static bool AllowsVenice(LocalModel m) => current.Value is { ended: false, venice: { } pick } &&
+            IsVenice(m) && m.Id == pick.Id && m.Server == pick.Server && DelegationChain.Current.Depth == 0;
+
+        internal static bool VeniceOnly => current.Value is { ended: false, venice: not null };
+
+        internal bool ApproveVenice(string id, LocalModel pick, bool strict)
+        {
+            if (ended || current.Value != this || !startedDark || id != owner || strict || cloud || device != null ||
+                !IsVenice(pick) || venice != null) return false;
+            venice = pick;
+            return true;
+        }
         private string? device;
         internal static ComputeNode? ApprovedNode => current.Value is { ended: false } turn ? turn.approvedNode : null;
         private ComputeNode? approvedNode;
@@ -62,7 +79,7 @@ internal static partial class GoingDark
 
         internal void Approve(string id, bool strict, string? rental = null, ComputeNode? node = null)
         {
-            if (ended || current.Value != this || !startedDark || id != owner || strict) return;
+            if (ended || current.Value != this || !startedDark || id != owner || strict || venice != null) return;
             cloud = rental is null;
             device = rental;
             approvedNode = node;

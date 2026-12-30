@@ -2,6 +2,8 @@ using System.Globalization;
 
 namespace AgentDeck;
 
+internal sealed record RoutineChange(string Id, string Action, string Title, string Schedule);
+
 internal sealed record Routine(string Id, string AgentId, string Title, string Prompt, int EveryMinutes, bool WeekdaysOnly, bool On, DateTimeOffset? LastRun = null,
     string? ProjectId = null, string? TimeZone = null, string? Time = null, DayOfWeek[]? Days = null, DateTimeOffset? NextRun = null, string? LastStatus = null, string? LastResult = null, bool RunOnce = false,
     string? HookKey = null) // shortcut: webhook key is plain text in the local routines file; move it to DPAPI like the vault if routines ever leave this PC.

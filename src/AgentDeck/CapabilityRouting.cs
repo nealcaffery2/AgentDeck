@@ -14,6 +14,8 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
     /// <summary>Offers the tools for seeing, messaging and starting other agents.</summary>
     public bool Team { get; init; }
     public string Subject { get; init; } = "general";
+    public string? Industry { get; init; }
+    public string OutcomeWork => Industry is null ? Work : Industry + "/" + Work;
     public string Work => VideoGeneration || NoExecutor == "video generation" ? "video" : ImageGeneration ? "image" : Speech ? "speech" : Research ? "research"
         : Terminal || Edits || CodeRun ? "coding" : Connector || Communications ? "apps" : Browser ? "browser" : Vision ? "vision" : Subject;
     public bool Tools => Document || Team || Brain || Seo || VideoGeneration || Settings || Globe || SkillInstall || Mesh || Speech || Browser || Files || Terminal || ImageGeneration || Routines || Connector || Desktop || AgentManagement || GitHub || Communications || Download || Target == ToolTarget.RemoteComputer;
@@ -253,7 +255,7 @@ internal sealed record TaskNeeds(bool Browser, bool Vision, bool Files, bool Ter
             management, github, communications, download, ModelCatalog.Explicit().IsMatch(text), false, research, codeRun, speech, noExecutor, mesh, !routines && intents.Any(i => i.Skill),
             apps.FirstOrDefault(), lead)
             // Live-world questions the Gods Eye View tools answer (aircraft, ships, satellites, fires, quakes, traffic) and anything put on its globe.
-            { Blender = blender, Document = export && !routines && !edit, Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
+            { Blender = blender, Document = export && !routines && !edit, Industry = TaskFit.Industry(text), Subject = scriptDraft ? "writing" : TaskFit.Subject(text), RequiredApps = apps, VideoGeneration = video, Seo = seo, Brain = brain && !routines,
               // Only starting or closing one app: no screen or mouse needed.
               AppOnly = !browser && !connector && Regex.IsMatch(prompt, @"^\s*(please |can you |could you )?(open|launch|start|close|quit) (the |up |my )?[\w+.-]+( [\w+.-]+){0,2}[.!?]*\s*$", RegexOptions.IgnoreCase) && !Regex.IsMatch(prompt, @"\b(and|then|in|on|my (screen|desktop|computer|pc))\b", RegexOptions.IgnoreCase),
               // AgentDeck's own settings, named or implied: "add nexusmods to the trusted list", "turn off Jarvis", "trust nexusmods for downloads".
@@ -403,18 +405,9 @@ internal static class CapabilityRouter
             : m).ToArray()
     };
 
-    // A short text turn does not need the saved tool bridge's full-size weights.
-    // Filter only automatic choices. Keep explicit models, tools and advanced tasks on the usual route.
-    internal static LocalModel? SmallText(Settings settings, Roster roster, TaskNeeds needs, double freeGb)
-    {
-        if (needs.Tools || needs.Vision || needs.Explicit || needs.Pdf || needs.Research || needs.CodeRun ||
-            needs.Edits || needs.Tier == Tier.Heavy || needs.ContextTokens > 14000) return null;
-        return roster.Models.Where(m => m.Source == "local" && m.ViaOllama && m.Bytes is > 0 and <= 5368709120L &&
-                m.Parameters >= 3 && ModelCatalog.RentalGb(m.Name) == 0 && Exclusion(m, settings, needs) == null &&
-                !RouteStats.Current.Rested(m.Id, needs.Primary, DateTimeOffset.Now) &&
-                (m.Loaded || OllamaClient.ContextCeiling(m, freeGb) >= needs.ContextTokens + 1536))
-            .OrderByDescending(m => m.Loaded).ThenByDescending(ModelCatalog.Score).FirstOrDefault();
-    }
+    // A short prompt can still need factual reasoning. Never trade the selected model for a tiny warm one.
+    internal static bool BelowChatFloor(LocalModel model) => model.Source == "local" &&
+        (model.Parameters > 0 ? model.Parameters : LocalServers.Size(model.Name)) is > 0 and < 7;
 
     internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud, double? commitGb = null)
     {
@@ -439,6 +432,13 @@ internal static class CapabilityRouter
     {
         // Hard limits first: anything that cannot do the task is out before cost or speed is looked at.
         var able = roster.Models.Where(m => Exclusion(m, settings, needs) is null).ToArray();
+        if (!explicitPick && settings.Mode != "Manual assignment")
+        {
+            var chat = able.Where(m => !BelowChatFloor(m)).ToArray();
+            if (chat.Length == 0 && able.Length > 0 && !PlanReady(settings, roster, needs) && !roster.Gemini && !roster.Grok)
+                throw new InvalidOperationException("Automatic chat needs a model of at least 7B. Enable a larger local model or select a smaller one explicitly.");
+            able = chat;
+        }
         var stats = RouteStats.Current;
         // A model that keeps failing this kind of task sits out while something else can take it.
         var steady = able.Where(m => !stats.Rested(m.Id, needs.Primary, now)).ToArray();

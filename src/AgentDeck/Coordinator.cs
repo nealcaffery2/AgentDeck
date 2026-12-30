@@ -315,6 +315,8 @@ internal static class Coordinator
     internal static async Task<AgentResult> ExecuteAsync(Agent agent, LocalModel? model, string stage, string prompt,
         Attachment[] images, object? schema, string workspace, Action<RunEvent> notify, Action<Assignment> record, CancellationToken ct)
     {
+        if (GoingDark.Turn.VeniceOnly && (agent != Agent.Ollama || model is null || !GoingDark.Turn.AllowsVenice(model)))
+            throw new UnauthorizedAccessException("Only the approved Venice model can handle this turn.");
         if (agent == Agent.Ollama && prompt.Length <= 20000)
         {
             var skills = LocalSkills.Select(prompt);
@@ -391,7 +393,7 @@ internal static class Coordinator
                 default:
                     var localModel = model ?? throw new InvalidOperationException("No local model was selected.");
                     // Local-only is enforced here, where the request leaves, not only when the route was chosen: the endpoint is checked now.
-                    if (DelegationChain.Current.LocalOnly && !(DelegationChain.RentalsAllowed.Value && PrivateRouting.AllowedDevice(localModel))
+                    if (DelegationChain.Current.LocalOnly && !GoingDark.Turn.AllowsVenice(localModel) && !(DelegationChain.RentalsAllowed.Value && PrivateRouting.AllowedDevice(localModel))
                         && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;

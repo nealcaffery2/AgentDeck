@@ -8,6 +8,20 @@ internal static class ComfyChecks
 {
     public static async Task RunAsync(string[]? live = null)
     {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            Require(!ComfyUi.LocalOptions(folder.FullName).Any(), "Ordinary ComfyUI installs retain their startup options");
+            File.WriteAllText(Path.Combine(folder.FullName, "agentdeck-models.yaml"), "");
+            File.WriteAllText(Path.Combine(folder.FullName, "agentdeck-compact.flag"), "");
+            var options = ComfyUi.LocalOptions(folder.FullName).ToArray();
+            Require(options.Contains("--cache-none") && options.Contains("--disable-async-offload") &&
+                options.Contains("--disable-pinned-memory") && options.Last() == "ComfyUI-GGUF",
+                "Dedicated renderer frees intermediates and keeps the GGUF loader");
+        }
+        finally { folder.Delete(true); }
+        Require(ImageGeneration.RetainWeights(4) && !ImageGeneration.RetainWeights(3.99) &&
+            !ImageGeneration.RetainWeights(null), "Warm local weights require at least 4 GiB of known memory headroom");
         Require(ImageGeneration.ComfyFamily("") == "klein" && ImageGeneration.ComfyFamily("auto") == "klein" && ImageGeneration.ComfyFamily("ideogram") == "ideogram"
             && ImageGeneration.ComfyFamily("flux-schnell") == "flux-schnell" && ImageGeneration.ComfyFamily("realisticStockPhoto_v10.safetensors") == "sdxl"
             && ImageGeneration.ComfyFamily("flux3-image-klein-nvfp4.safetensors") == "klein", "Image model names pick the right ComfyUI graph, FLUX 3 Klein by default");

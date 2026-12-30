@@ -168,10 +168,16 @@ internal static class FactoryChecks
             Check(await Status(new { action = "edit", ids = Array.Empty<string>(), ask = "cut it" }) != "", "Editing needs a finished shot");
 
             // ---------- the skill's direction ----------
+            if (Environment.GetEnvironmentVariable("AGENTDECK_CHECK_LOCAL_CATALOG") == "1")
+            {
+                await window.LookAtComfyAsync(ComfyUi.Local, null);
+                var engines = (await Page()).GetProperty("engines").EnumerateArray().Select(e => e.GetProperty("id").GetString()).ToArray();
+                Check(engines.Contains("comfy|Wan 2.2") && engines.Contains("comfy|LTX 2.5, with sound") && engines.Any(e => e!.StartsWith("comfy|") && e.Contains("Klein", StringComparison.OrdinalIgnoreCase)), "Local catalog lists Wan, LTX and Klein before rendering");
+            }
             var brief = "";
             window.FactoryWriterForTests = b => { brief = b; return Task.FromResult("1. Maya opens the wall and stops\n2. Close on the old wire"); };
             var wrote = await Do(new { action = "write", idea = "Maya finds bad wiring", kind = "video", count = 2, seconds = 5, look = "clay" });
-            Check(wrote.GetProperty("status").GetString() == "" && wrote.GetProperty("shots").GetArrayLength() == 2 && brief.Contains("Maya finds bad wiring") && brief.Contains("exactly 2 prompts") && brief.Contains("look: Clay") && brief.Contains("One shot is one place"), "Write the shots uses the skill's rules and only fills the box");
+            Check(wrote.GetProperty("status").GetString() == "" && wrote.GetProperty("shots").GetArrayLength() == 2 && brief.Contains("Maya finds bad wiring") && brief.Contains("exactly 2 prompts") && brief.Contains("look: Clay") && brief.Contains(FactoryDirection.Rules(CapabilityRegistry.SkillVault).Trim()), "Write the shots uses the skill's rules and only fills the box");
             window.FactoryWriterForTests = _ => throw new IOException("offline");
             Check((await Do(new { action = "write", idea = "x" })).GetProperty("status").GetString()!.Contains("could not write them"), "A writer that fails says so");
             var lined = window.Factory.Items.Count;
