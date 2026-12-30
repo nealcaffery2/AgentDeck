@@ -189,7 +189,9 @@ internal static class LocalInference
         if (model.GgufPath is { } path && current is { } running &&
             running.Key.Model == Path.GetFullPath(path).ToUpperInvariant() && running.Alive)
             return running.Key.Context;
-        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+        // A hosted API has no GPU memory to protect. shortcut: 131072 keeps a long paid task affordable, raise it if tasks still run out of room.
+        var cap = model.Server is { } server && LocalServers.HostedApi(server) ? 131072 : 32768;
+        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, cap);
     }
 
     /// <summary>The warm server for this model, started (or restarted when the model or settings changed) if needed. Dispose the result when the request ends.</summary>

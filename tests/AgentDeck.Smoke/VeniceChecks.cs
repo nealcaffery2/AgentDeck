@@ -1,3 +1,4 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -48,6 +49,9 @@ internal static class VeniceChecks
         Require(models.Length == 2 && models[0] is { Name: "Venice · venice-uncensored-1-2", Source: "venice", ContextTokens: 128000 } && models[0].Capabilities.Contains("tools")
             && !models[1].Capabilities.Contains("tools") && models.All(m => m.Server is { Profile: "Venice", Key: "test-key" } s && Venice.Hosted(s)),
             "Text models join the roster as Venice cloud models; tools only where Venice says the model calls functions; image models are left out");
+        Require(LocalInference.ToolWindow(models[0]) == 128000 && LocalInference.ToolWindow(models[0] with { ContextTokens = 1_000_000 }) == 131072
+            && LocalInference.ToolWindow(models[0] with { Server = new OpenAiServer("LM Studio", new Uri("http://127.0.0.1:1234/v1/"), "m") }) == 32768,
+            "A Venice tool task uses the model's own context window up to 131072 tokens; servers on this PC keep the 32768 limit");
         Require((await Venice.DiscoverAsync(null, CancellationToken.None, fake)).Length == 0 && (await Venice.DiscoverAsync("k", CancellationToken.None, new Fake("not json"))).Length == 0,
             "No key or a bad answer means no Venice models, never an error");
         Require(!Venice.Hosted(new OpenAiServer("LM Studio", new Uri("http://127.0.0.1:1234/v1/"), "m")) && !Venice.Hosted(new OpenAiServer("x", new Uri("https://evil.example/v1/"), "m", "k")),
@@ -85,6 +89,46 @@ internal static class VeniceChecks
             var model = live.FirstOrDefault(m => m.Name.Contains("uncensored")) ?? live[0];
             var reply = await LocalServers.RunAsync(model, "Reply with the single word: ready", [], _ => { }, CancellationToken.None, null);
             Require(reply.Text.Contains("ready", StringComparison.OrdinalIgnoreCase), $"LIVE: {model.Name} answered");
+
+            // AgentDeck's real tool loop with a real PowerShell behind terminal_run. AGENTDECK_VENICE_MODELS picks the models (comma separated ids).
+            var failed = new List<string>();
+            foreach (var id in (Environment.GetEnvironmentVariable("AGENTDECK_VENICE_MODELS") ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                try { await TerminalTaskAsync(live.First(m => m.Name == "Venice · " + id)); }
+                catch (Exception ex) { failed.Add(id); Console.WriteLine($"FAIL: LIVE {id}: {ex.GetType().Name}: {ex.Message}"); }
+            Require(failed.Count == 0, "LIVE: every picked model finished the terminal task");
         }
+    }
+
+    static async Task TerminalTaskAsync(LocalModel model)
+    {
+        var folder = Directory.CreateTempSubdirectory("agentdeck-venice-").FullName;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(4));
+        var secret = Random.Shared.Next(100000, 999999).ToString();
+        await File.WriteAllTextAsync(Path.Combine(folder, "input.txt"), secret);
+        const string goal = "Use the terminal to run PowerShell commands. Read input.txt in the current folder, then write a file named output.txt that holds the number from input.txt plus 1. Then read output.txt back and tell me the number in it.";
+        using var session = new WorkspaceSession { Needs = TaskNeeds.Analyze(goal, null, false), Root = folder, ProjectId = "general", Permission = "Ask", Goal = goal, Stop = limit.Token,
+            Invoke = async (name, args, ct) =>
+            {
+                if (name != "terminal_run") return "Error: only terminal_run is wired in this check.";
+                var start = new System.Diagnostics.ProcessStartInfo("powershell.exe") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+                foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-Command", args["command"]!.GetValue<string>() }) start.ArgumentList.Add(a);
+                using var run = System.Diagnostics.Process.Start(start)!;
+                var error = run.StandardError.ReadToEndAsync(ct);
+                var text = await run.StandardOutput.ReadToEndAsync(ct) + await error;
+                await run.WaitForExitAsync(ct);
+                return $"{text}\nExit code {run.ExitCode}";
+            } };
+        Require(session.Allowed.Contains("terminal_run"), $"LIVE: {model.Name} is offered terminal_run");
+        WorkspaceSession.Current.Value = session;
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = await LocalWorkspace.RunAsync(model, goal, [], _ => { }, limit.Token);
+            var want = (int.Parse(secret) + 1).ToString();
+            var made = Path.Combine(folder, "output.txt");
+            Require(File.Exists(made) && (await File.ReadAllTextAsync(made)).Trim() == want && result.Text.Replace(",", "").Contains(want),
+                $"LIVE: {model.Name} did a terminal task in {session.SuccessfulCalls} calls, {watch.Elapsed.TotalSeconds:0}s, {result.InputTokens} in / {result.OutputTokens} out");
+        }
+        finally { WorkspaceSession.Current.Value = null; Directory.Delete(folder, true); }
     }
 }
