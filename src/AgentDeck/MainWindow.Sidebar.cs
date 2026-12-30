@@ -9,6 +9,17 @@ namespace AgentDeck;
 // Left sidebar state the list binds to: a preview of each chat's last message and blue unread dots.
 internal static class SidebarState
 {
+    internal static readonly Dictionary<string, DateTimeOffset?> LastActivity = [];
+
+    internal static string ChatSection(string id, DateTime today)
+    {
+        if (LastActivity.GetValueOrDefault(id) is not { } at) return "Undated";
+        var day = at.LocalDateTime.Date;
+        if (day == today.Date) return "Today";
+        if (day == today.Date.AddDays(-1)) return "Yesterday";
+        return day.ToString(day.Year == today.Year ? "dddd, MMM d" : "MMM d, yyyy");
+    }
+
     public static readonly Dictionary<string, string> Preview = [];
     public static readonly HashSet<string> Unread = [];
     public static readonly HashSet<string> UnreadAgents = [];
@@ -73,6 +84,16 @@ public partial class MainWindow
         ProjectsList.ScrollIntoView(next);
     }
 
+    private DateTime sidebarDate = DateTime.Today;
+    private readonly System.Windows.Threading.DispatcherTimer dateRefresh = new() { Interval = TimeSpan.FromMinutes(1) };
+
+    private void WatchSidebarDate()
+    {
+        dateRefresh.Tick += (_, _) => { if (DateTime.Today != sidebarDate) RefreshSidebar(); };
+        Closed += (_, _) => dateRefresh.Stop();
+        dateRefresh.Start();
+    }
+
     internal void RefreshSidebar()
     {
         Dispatcher.BeginInvoke(SizeSidebar, System.Windows.Threading.DispatcherPriority.Loaded);
@@ -89,10 +110,13 @@ public partial class MainWindow
             renamed = true;
         }
         if (renamed) store.Save("projects", projects);
+        sidebarDate = DateTime.Today;
+        SidebarState.LastActivity.Clear();
         var talked = new HashSet<string>();
         foreach (var p in projects)
         {
             var list = p.Id == project?.Id ? entries : store.Load<List<Entry>>($"entries:{p.Id}", []);
+            SidebarState.LastActivity[p.Id] = list.Max(e => e.At) ?? p.ChatCreatedAt;
             var unreadable = store.Unreadable($"entries:{p.Id}");
             SidebarState.Preview[p.Id] = (p.Archived ? "Archived \u00b7 " : "") + (unreadable ? "Cannot be read on this Windows account" : list.LastOrDefault(e => e.Text.Trim().Length > 0) is { } last ? PreviewOf(last) : p.Root ?? p.Profile);
             if (list.Count > 0 || unreadable) talked.Add(p.Id);
@@ -108,6 +132,7 @@ public partial class MainWindow
         foreach (var folder in SidebarState.Folders) if (Current(folder).ProjectName == null && !talked.Contains(folder) && !projects.Any(c => c.Parent == folder && (showArchived || !c.Archived))) SidebarState.Empty.Add(folder);
         // Codex order: project folders (each followed by its sessions) first, then loose chats.
         var ordered = projects.Where(p => !SidebarState.Sessions.Contains(p.Id)).OrderBy(p => SidebarState.Folders.Contains(p.Id) ? 0 : 1)
+            .ThenByDescending(p => SidebarState.Folders.Contains(p.Id) ? null : SidebarState.LastActivity.GetValueOrDefault(p.Id))
             .SelectMany(top => projects.Where(c => c.Parent == top.Id).Prepend(top)).ToList();
         if (!ordered.SequenceEqual(projects)) { projects.Clear(); projects.AddRange(ordered); }
         ApplySidebarFilter();
@@ -293,7 +318,7 @@ public partial class MainWindow
     internal void NewChat()
     {
         if (preparing || activeRun is not null) return;
-        var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null);
+        var chat = new Project(Guid.NewGuid().ToString("N"), $"Chat {DateTime.Now:MMM d, h:mm tt}", null, "General", Agents: ActiveAgent is { Id: not "model" } a ? [a.Id] : null) { ChatCreatedAt = DateTimeOffset.Now };
         if (GitLinks.FirstOrDefault(r => r.Id == ActiveAgent?.Repository) is { } repository) chat = chat with { Repository = repository.Id, Root = repository.Folder };
         SidebarSearch.Clear();
         projects.Insert(0, chat);
