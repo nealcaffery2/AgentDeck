@@ -232,6 +232,12 @@ internal sealed class WorkspaceSession : IDisposable
     }
     /// <summary>True while a run_code script runs: messages from other agents wait, so they do not end up in what the script parses.</summary>
     internal bool InScript { get; private set; }
+    private int opens;
+    private volatile bool webBlocked;
+    internal static bool Challenge(string result) =>
+        new[] { "Performing security verification", "Verify you are human", "Checking your browser", "Just a moment...", "Just a moment…", "HTTP 429", "HTTP 403", "Too many requests", "Error 1015" }
+            .Any(marker => result.Contains(marker, StringComparison.OrdinalIgnoreCase));
+
     public async Task<string> CallAsync(string name, JsonObject arguments, CancellationToken ct)
     {
         if (!Active || Stop.IsCancellationRequested) throw new InvalidOperationException("This task's tool session has ended. Start a new task.");
@@ -253,6 +259,9 @@ internal sealed class WorkspaceSession : IDisposable
             }
             finally { InScript = false; }
         }
+        var web = name.StartsWith("browser_", StringComparison.Ordinal) || name == "web_read";
+        if (web && (webBlocked || (name is "browser_open" or "web_read" && Interlocked.Increment(ref opens) > 3 && VeniceSearch.Lookup(Goal, Needs))))
+            throw new UnauthorizedAccessException("Automated page requests stopped for this task after a site challenge or the lookup limit.");
         if (DeckTools.CountsAsWork(name)) Calls++;
         // The floor under every per-tool approval prompt: a read-only agent cannot reach a tool that is not read-only, whichever path called it.
         if (IsReadOnly?.Invoke() == true && !DeckTools.AllowedWhenReadOnly(name))
@@ -268,6 +277,11 @@ internal sealed class WorkspaceSession : IDisposable
             var scene = drafts != null && name == "image_generate" ? arguments["prompt"]?.ToString() ?? "" : "";
             if (name == "image_generate" && drafts?.BeforeRender(scene) is { } missing) return missing;
             var result = await Invoke(name, arguments, linked.Token);
+            if (web && Challenge(result))
+            {
+                webBlocked = true;
+                return "Error: The site returned an access challenge or rate limit. Automated browsing stopped. Report the limitation without retrying.";
+            }
             ok = !result.StartsWith("Error:", StringComparison.Ordinal);
             if (ok && drafts != null)
             {

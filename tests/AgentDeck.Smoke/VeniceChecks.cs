@@ -23,6 +23,18 @@ internal static class VeniceChecks
         }
     }
 
+    sealed class SearchReply(HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler
+    {
+        public int Requests;
+        public string? Body;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests++;
+            Body = await request.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(status) { Content = new StringContent("""{"choices":[{"message":{"content":"Answer [source](https://example.org/)"}}]}""") };
+        }
+    }
+
     sealed class Exchange : HttpMessageHandler
     {
         public string? Body;
@@ -44,6 +56,28 @@ internal static class VeniceChecks
     {
         var fake = new Fake(List);
         var models = await Venice.DiscoverAsync("test-key", CancellationToken.None, fake);
+        var goal = "Find a forum that is good for talking about gardening";
+        var needs = TaskNeeds.Analyze(goal, null, false);
+        var calls = 0;
+        using var session = new WorkspaceSession { Goal = goal, Needs = needs,
+            Invoke = (_,_,_) => { calls++; return Task.FromResult("Performing security verification"); } };
+        Require(VeniceSearch.Applies(models[0], session), "A forum recommendation uses native search");
+        Require(VeniceSearch.Lookup("Search Reddit for houseplant tips", TaskNeeds.Analyze("Search Reddit for houseplant tips", null, false)), "Reddit search stays out of the browser");
+        Require(!VeniceSearch.Lookup("Open a browser to Reddit", needs) && !VeniceSearch.Lookup("Search Reddit", needs with { Files=true }), "Interactive browsing and mixed work stay separate");
+        var search = new SearchReply();
+        var answer = await VeniceSearch.Run(models[0], session, CancellationToken.None, search);
+        using var requestBody = JsonDocument.Parse(search.Body!);
+        var parameters = requestBody.RootElement.GetProperty("venice_parameters");
+        Require(parameters.GetProperty("enable_web_search").GetString()=="on" && parameters.GetProperty("enable_web_citations").GetBoolean() &&
+            !parameters.GetProperty("enable_web_scraping").GetBoolean() && !requestBody.RootElement.TryGetProperty("tools",out _), "Request uses Venice search and citations without scraping or local tools");
+        Require(calls == 0 && search.Requests == 1 && answer.Text.Contains("https://example.org/"), "One API request returns links with zero browser calls");
+        var failed = new SearchReply(HttpStatusCode.TooManyRequests);
+        try { await VeniceSearch.Run(models[0],session,CancellationToken.None,failed); throw new Exception("Expected rate limit"); }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("429")) { Require(failed.Requests == 1 && calls == 0, "Rate limit never opens the browser"); }
+        session.Needs = needs with { Browser=true };
+        var blocked = await session.CallAsync("browser_open", new(), CancellationToken.None);
+        try { await session.CallAsync("web_read", new(), CancellationToken.None); throw new Exception("Expected browser block"); }
+        catch (UnauthorizedAccessException) { Require(calls==1 && blocked.StartsWith("Error:"), "Site challenge blocks subsequent page requests"); }
         Require(MainWindow.VenicePrivacyNotice(models[0].Name, true)?.Contains("remote") == true,
             "A local-only chat explains the Venice restriction before model discovery errors");
         Require(MainWindow.VenicePrivacyNotice(models[0].Name, false) == null &&

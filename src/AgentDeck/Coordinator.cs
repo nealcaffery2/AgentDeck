@@ -397,7 +397,9 @@ internal static class Coordinator
                         && await RuntimeAttestation.LocalDispatchBlockerAsync(localModel, OllamaClient.Address, ct) is { } leaves)
                         throw new InvalidOperationException(leaves);
                     dispatched = true;
-                    result = localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Offers: true }
+                    result = schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { } lookup && VeniceSearch.Applies(localModel, lookup)
+                        ? await VeniceSearch.Run(localModel, lookup, ct)
+                        : localModel.Server is not null && schema is null && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalServers.ToolChatAsync)
                         : localModel.GgufPath is not null && schema is null && images.Length == 0 && WorkspaceSession.Current.Value is { Offers: true }
                         ? await LocalWorkspace.RunAsync(localModel, TextSafety.Clean(prompt), images, Delta, ct, LocalInference.ToolChatAsync)
