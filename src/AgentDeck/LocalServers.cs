@@ -216,6 +216,7 @@ internal static class LocalServers
             throw new InvalidOperationException("The existing LM Studio instance has a smaller context limit. Increase its context or choose another model.");
         if (active != null) await UnloadAsync();
         ct.ThrowIfCancellationRequested();
+        LocalMemory.Require(model.Name, model.Bytes);
         var ceiling = OllamaClient.ContextCeiling(model with { ContextTokens = cap }, OllamaClient.FreeVram());
         var want = StudioWindow(tokens, 0, ceiling);
         var alias = "agentdeck-" + Guid.NewGuid().ToString("N");

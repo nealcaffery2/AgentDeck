@@ -132,5 +132,7 @@ internal sealed class ComputeHost : IDisposable
     [StructLayout(LayoutKind.Sequential)] private sealed class MemoryStatus { public uint Length = (uint)Marshal.SizeOf<MemoryStatus>(); public uint Load; public ulong TotalPhysical, AvailablePhysical, TotalPage, AvailablePage, TotalVirtual, AvailableVirtual, Extended; }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus status);
     internal static (double Total, double Available) Memory() { var state = new MemoryStatus(); return GlobalMemoryStatusEx(state) ? (state.TotalPhysical / 1073741824d, state.AvailablePhysical / 1073741824d) : (0, 0); }
+    /// <summary>What Windows can still promise programs, RAM plus page file. It can run out while RAM still reads as free.</summary>
+    internal static double? CommitFreeGb() { var state = new MemoryStatus(); return GlobalMemoryStatusEx(state) ? state.AvailablePage / 1073741824d : null; }
     public void Dispose() { stop.Cancel(); listener.Close(); backend.Dispose(); }
 }

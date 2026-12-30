@@ -416,10 +416,11 @@ internal static class CapabilityRouter
             .OrderByDescending(m => m.Loaded).ThenByDescending(ModelCatalog.Score).FirstOrDefault();
     }
 
-    internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud)
+    internal static Roster FitsGpu(Roster roster, double freeVramGb, bool cloud, double? commitGb = null)
     {
-        if (freeVramGb < 0) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
-        var fits = roster.Models.Where(m => !UsesThisGpu(m) || m.Loaded || m.Bytes == 0 || m.Bytes / 1073741824d + 1.5 <= freeVramGb).ToArray();
+        if (freeVramGb < 0 && commitGb is null) return roster; // no reading (CPU-only or non-NVIDIA): leave the choice alone
+        var fits = roster.Models.Where(m => !UsesThisGpu(m) || m.Loaded || m.Bytes == 0 ||
+            (freeVramGb < 0 || m.Bytes / 1073741824d + 1.5 <= freeVramGb) && !LocalMemory.Short(m.Bytes, commitGb)).ToArray();
         return cloud || fits.Any(m => m.Completion) ? roster with { Models = fits } : roster;
     }
 

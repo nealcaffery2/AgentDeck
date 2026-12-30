@@ -120,7 +120,7 @@ internal static class LocalInference
         const double Gb = 1073741824d;
         long? vram = null;
         try { if (HardwareSampler.Vram() is { Free: >= 0 } v) vram = (long)(v.Free * Gb); } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
-        var ram = ComputeHost.Memory().Available;
+        var ram = Math.Min(ComputeHost.Memory().Available, LocalMemory.FreeGb() ?? double.MaxValue);
         return (vram, ram > 0 ? (long)(ram * Gb) : long.MaxValue / 2);
     }
 
@@ -217,6 +217,7 @@ internal static class LocalInference
     {
         var meta = GgufMetadata.ReadCached(path);
         var fileBytes = new FileInfo(path).Length;
+        LocalMemory.Require(RuntimeAttestation.ModelPrefix + Path.GetFileNameWithoutExtension(path), fileBytes);
         var (freeVram, freeRam) = FreeMemory();
         var requested = ContextOverride;
         var plan = RuntimePlanner.Plan(meta, fileBytes, freeVram, freeRam, requested);

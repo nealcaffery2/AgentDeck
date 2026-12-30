@@ -980,7 +980,7 @@ public partial class MainWindow
                 if (!cloudPick && inventory.Models.Any(m => CapabilityRouter.UsesThisGpu(m) && !m.Loaded && m.Bytes > 0))
                 {
                     currentHardware = await Task.Run(DetectHardware);
-                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.UsableVram, CapabilityRouter.PlanReady(Effective(), inventory, needs));
+                    inventory = CapabilityRouter.FitsGpu(inventory, currentHardware.UsableVram, CapabilityRouter.PlanReady(Effective(), inventory, needs), currentHardware.CommitGb);
                     if (currentHardware.AvailableVram >= 0)
                         routeTrace.Ok($"GPU: {currentHardware.AvailableVram:0.0} GiB free on this PC · {beforeFit.Models.Length - inventory.Models.Length} cold models excluded");
                 }
@@ -1059,10 +1059,10 @@ public partial class MainWindow
                         routeLine = $"{named.Label} · {needs.Work} · {needs.Tier} · direct Ollama, no 64K Hermes load";
                     }
                     else if (named is { } hermesModel
-                        && PlaceModel(hermesModel, prompt, inventory, currentHardware) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
+                        && PlaceModel(hermesModel, prompt, inventory, currentHardware, needs) is var hermesPlace && !ReferenceEquals(hermesPlace, hermesModel))
                     {
-                        if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model is too big for this PC. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
-                        route = (Agent.Ollama, hermesPlace); routeLine = $"{hermesPlace.Label} · Hermes's model is too big for this PC, running on {hermesPlace.Device}";
+                        if (hermesPlace is null) { ComposerStatus.Text = "Not sent: Hermes's model does not fit in free memory. Pick a smaller one in Settings, Hermes, or rent a GPU. " + ComposerStatus.Text; return; }
+                        route = (Agent.Ollama, hermesPlace); routeLine = hermesPlace.Source == "local" ? $"{hermesPlace.Label} · lighter than Hermes's model, which does not fit in free memory" : $"{hermesPlace.Label} · Hermes's model is too big for this PC, running on {hermesPlace.Device}";
                     }
                     else { route = (Agent.Hermes, null); routeLine = "Hermes · " + hermesOptions.Model + (agent.Thinker == "Hermes" ? "" : " · xAI API, billed to your xAI key") + " · task-scoped AgentDeck tools"; }
                 }
@@ -1174,12 +1174,12 @@ public partial class MainWindow
                     routeLine = $"{smallText.Label} · short text, avoiding a larger cold model";
                 }
                 // Compute routing: a local model too big for this PC moves to a device that has it, or the user picks a friend's computer or a rented GPU.
-                if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt, inventory, currentHardware) is var placed && !ReferenceEquals(placed, heavy))
+                if (route is (Agent.Ollama, { } heavy) && PlaceModel(heavy, prompt, inventory, currentHardware, needs) is var placed && !ReferenceEquals(placed, heavy))
                 {
-                    if (placed is null) { ComposerStatus.Text = "Not sent: the model is too big for this PC. " + ComposerStatus.Text; return; }
+                    if (placed is null) { ComposerStatus.Text = "Not sent: the model does not fit in free memory. " + ComposerStatus.Text; return; }
                     if (CapabilityRouter.Exclusion(placed, Effective(), needs) is { } mismatch)
                         throw new InvalidOperationException($"The alternate device cannot run this task ({mismatch}). Nothing was sent.");
-                    route = (Agent.Ollama, placed); routeLine = $"{placed.Label} · too big for this PC, running on {placed.Device}";
+                    route = (Agent.Ollama, placed); routeLine = placed.Source == "local" ? $"{placed.Label} · lighter than {heavy.Label}, which does not fit in free memory" : $"{placed.Label} · too big for this PC, running on {placed.Device}";
                 }
                 if (SettleBrowser() is { } browserLineNote) routeTrace.Skip(browserLineNote);
                 if (browserByDefault) routeLine = routeLine.Replace("Tools: " + ToolTarget.Embedded, "Tools: " + ToolTarget.PersonalBrowser);
