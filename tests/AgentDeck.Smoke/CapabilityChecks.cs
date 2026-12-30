@@ -22,8 +22,12 @@ internal static class CapabilityChecks
                 "Going Dark picks a tool-capable Huihui over warm filtered or text-only alternatives");
             var compact = new LocalModel("huihui_ai/qwen3-abliterated:4b", ["completion","tools"], Parameters: 4, Bytes: 2500000000);
             var busy = CapabilityRouter.FitsGpu(new Roster(false, false, [worker, fast, compact]), 6, false);
-            Check(CapabilityRouter.Select(darkSettings, busy, darkJob, new WorkspaceAccess(Browser:true, Files:true, Terminal:true), [], DateTimeOffset.Now).Model == compact,
-                "A busy GPU can still route Blender work to a smaller local tool model");
+            try
+            {
+                CapabilityRouter.Select(darkSettings, busy, darkJob, new WorkspaceAccess(Browser:true, Files:true, Terminal:true), [], DateTimeOffset.Now);
+                throw new Exception("Smart routing selected a sub-7B tool model");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("7B")) { Check(true, "Busy GPU never forces automatic 4B tool fallback"); }
             var history = LocalServers.OpenAiHistory([new { role = "user", content = "read the file" }]);
             Check(Venice.RequireCall(job, 1, history) && !Venice.RequireCall(job, 3, history) &&
                 !Venice.RequireCall(job with { ExecutionRequired = false }, 1, history), "Venice leaves optional calls and ambiguous selections open");

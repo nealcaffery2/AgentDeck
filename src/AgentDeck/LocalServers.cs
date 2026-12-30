@@ -120,6 +120,9 @@ internal static class LocalServers
     /// Ollama-style history is translated: tool results get the id of the call they answer, images become data URLs.</summary>
     public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
     {
+        if (model.Server is { } endpoint && HostedApi(endpoint) &&
+            (DelegationChain.Current.LocalOnly || GoingDark.Turn.Dark(false)) && !GoingDark.Turn.AllowsVenice(model))
+            throw new UnauthorizedAccessException("Hosted model blocked by this turn's privacy policy.");
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         var input = messages.ToArray();
@@ -263,6 +266,9 @@ internal static class LocalServers
 
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct, object? schema)
     {
+        if (model.Server is { } endpoint && HostedApi(endpoint) &&
+            (DelegationChain.Current.LocalOnly || GoingDark.Turn.Dark(false)) && !GoingDark.Turn.AllowsVenice(model))
+            throw new UnauthorizedAccessException("Hosted model blocked by this turn's privacy policy.");
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");
         if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");

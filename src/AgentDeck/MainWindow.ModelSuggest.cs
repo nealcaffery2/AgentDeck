@@ -17,7 +17,7 @@ internal static class ModelAdvisor
     // ponytail: the search words per kind are a judgment call, not a benchmark. One table; edit here when a family proves better.
     public static ModelIdea? Suggest(TaskNeeds needs, string prompt, IReadOnlyCollection<LocalModel> installed, ICollection<string> declined)
     {
-        var chat = installed.Where(m => m.Completion).ToArray();
+        var chat = installed.Where(m => m.Completion && !CapabilityRouter.BelowChatFloor(m)).ToArray();
         var code = needs.Edits || Regex.IsMatch(prompt, @"\b(code|function|bug|refactor|compile|stack trace|regex|sql|typescript|python|c#|javascript|unit test)\b", RegexOptions.IgnoreCase);
         ModelIdea? idea =
             needs.Vision && !chat.Any(m => m.Vision) ? new("vision", "Want a local model that can read images?", "None of your local models can look at pictures, so image messages need Codex.", "vl")
@@ -57,7 +57,8 @@ public partial class MainWindow
     /// <summary>Called after a reply. Quiet unless something is really missing; never asks twice in a session or within 30 days of a "no".</summary>
     private async Task SuggestModelAsync(TaskNeeds needs, string prompt, bool asked = false)
     {
-        if (settings.LocalPaused && !asked) return;
+        var owner = project?.Id;
+        if (!asked && (settings.LocalPaused || settings.GoingDark || owner is null || ChatLocalOnly(owner) || AskCloud(owner))) return;
         var declined = asked ? [] : SuggestDeclined.Where(d => d.Value > DateTimeOffset.Now.AddDays(-30)).Select(d => d.Key).ToArray();
         var idea = ModelAdvisor.Suggest(needs, prompt, roster.Models.Where(m => m.Source == "local").ToArray(), declined);
         if (idea is null) { if (asked) ShowModelSearch(null); return; }
@@ -67,11 +68,12 @@ public partial class MainWindow
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            var pc = hardware ??= await Task.Run(DetectHardware);
+            var pc = hardware = await Task.Run(DetectHardware);
             var wanted = pc.VramGb > 0 ? "Runs on your GPU" : "Fits in RAM (slower, CPU)";
             var have = roster.Models.Select(m => m.Name).ToArray();
             var pick = (await SearchModels(idea.Query, pc, timeout.Token)).FirstOrDefault(p => p.Quant is not null && p.Fit == wanted
                 && Trusted.Contains(p.Repo.Split('/')[0], StringComparer.OrdinalIgnoreCase) && !have.Any(n => n.Contains(p.Repo, StringComparison.OrdinalIgnoreCase)));
+            if (project?.Id != owner) return;
             if (pick is null) { if (asked) ShowModelSearch(idea.Query); return; }
             ModelSuggestCard(idea, pick, ollamaFolder);
         }
@@ -80,6 +82,25 @@ public partial class MainWindow
     }
 
     /// <summary>An option row with a letter chip, like the agent question cards.</summary>
+    private void OfferModelRecovery(string owner, TaskNeeds needs, string prompt)
+    {
+        if (Conversation.Children.OfType<StackPanel>().Any(x => x.Tag as string == "model-recovery")) return;
+        var panel = new StackPanel { Tag = "model-recovery", Margin = new Thickness(0, 8, 0, 8) };
+        var check = LetterChoice(0, "Refresh model health", "Check installed runtimes again. Your draft stays here.");
+        var find = LetterChoice(1, "Find a compatible model", "Look up model metadata only. Downloads require your approval.");
+        var cancel = LetterChoice(2, "Not now");
+        check.Click += (_, _) => { Conversation.Children.Remove(panel); UpdateHealth(); };
+        find.Click += async (_, _) =>
+        {
+            Conversation.Children.Remove(panel);
+            if (owner == project?.Id) await SuggestModelAsync(needs, prompt, asked: true);
+        };
+        cancel.Click += (_, _) => Conversation.Children.Remove(panel);
+        panel.Children.Add(check); panel.Children.Add(find); panel.Children.Add(cancel);
+        Conversation.Children.Add(panel);
+        ConversationScroll.ScrollToEnd();
+    }
+
     private Button LetterChoice(int index, string text, string? detail = null, bool enabled = true)
     {
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -119,14 +140,17 @@ public partial class MainWindow
 
         void AskDrive(LocalModel? replace)
         {
+            var pc = DetectHardware();
+            var headroom = ComputeHost.RenderHeadroomGb();
             var choices = ModelAdvisor.Drives(NativeTools.Drives(), ollamaFolder, quant.Bytes, LocalInference.RuntimeInstalled, quant.File is not null);
             var rows = choices.Select((c, i) =>
             {
-                var row = LetterChoice(i, $"{c.Drive}   {c.FreeBytes / 1073741824d:N0} GB free of {c.TotalBytes / 1073741824d:N0} GB", c.Note + (c.Enough ? $" · {(c.FreeBytes - quant.Bytes) / 1073741824d:N0} GB left after" : ""), c.Enough);
+                var reason = ModelReadiness.Block(quant.Bytes, pc, headroom, c.FreeBytes);
+                var row = LetterChoice(i, $"{c.Drive}   {c.FreeBytes / 1073741824d:N0} GB free of {c.TotalBytes / 1073741824d:N0} GB", reason ?? c.Note + (c.Enough ? $" · {(c.FreeBytes - quant.Bytes) / 1073741824d:N0} GB left after" : ""), c.Enough && reason == null);
                 row.Click += async (_, _) => await InstallSuggestedAsync(pick, c, replace, Show);
                 return (UIElement)row;
             }).ToArray();
-            Show("Which drive should it go on?", $"The download is {size:0.0} GB." + (replace is null ? "" : $" {replace.Name} is removed only after the new model is ready, which frees {replace.Bytes / 1073741824d:0.0} GB."),
+            Show("Which drive should it go on?", $"Download {size:0.0} GiB · {pc.Gpu} · free VRAM {pc.AvailableVram:0.0} GiB · RAM {pc.AvailableRam:0.0}/{pc.RamGb:0.0} GiB · commit {headroom:0.0} GiB." + (replace is null ? "" : $" {replace.Name} is removed only after the new model is ready, which frees {replace.Bytes / 1073741824d:0.0} GB."),
                 choices.Any(c => c.Enough) ? rows : [.. rows, new TextBlock { Text = "No drive has enough room. Free some space, then ask again with /model.", TextWrapping = TextWrapping.Wrap, Foreground = (Brush)FindResource("Muted") }]);
         }
         void AskKeep()
@@ -163,6 +187,8 @@ public partial class MainWindow
         void Report(string line) => Dispatcher.InvokeAsync(() => progress.Text = line);
         try
         {
+            await ModelReadiness.CheckInstallAsync(drive.Folder, quant.Bytes);
+            timeout.Token.ThrowIfCancellationRequested();
             string wanted;
             if (drive.ViaOllama)
             {
@@ -188,6 +214,16 @@ public partial class MainWindow
             var installed = models.FirstOrDefault(m => m.Name.Equals(wanted, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException("The download finished but the model is not showing yet. Nothing was removed. Refresh local models and pick it once it appears.");
             if (!installed.Completion) throw new InvalidOperationException("The model downloaded but cannot chat in this setup. Nothing was removed.");
+            if (installed.Server != null || drive.ViaOllama != (installed.GgufPath is null) ||
+                await RuntimeAttestation.LocalDispatchBlockerAsync(installed, OllamaClient.Address, timeout.Token) != null)
+                throw new InvalidOperationException("Could not verify the local runtime. The previous model is unchanged.");
+            Report("Testing a short local reply before switching models…");
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+            probe.CancelAfter(TimeSpan.FromMinutes(10));
+            var reply = await LocalInference.RunAsync(installed, "Reply with only the word ready.", [], _ => {}, probe.Token);
+            if (!reply.Text.Trim().TrimEnd('.', '!').Equals("ready", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The downloaded model failed its test reply. The previous model is unchanged.");
+            timeout.Token.ThrowIfCancellationRequested();
             settings = settings with { LocalModel = installed.Id, LocalPaused = false }; store.Save("settings", settings);
             var removed = "";
             if (replace is not null && replace.Id != installed.Id)
@@ -205,7 +241,7 @@ public partial class MainWindow
             show($"{installed.Name} is ready", $"Installed on {drive.Drive}, verified and set as your default local model.{removed}" + (drive.ViaOllama ? "" : " It runs without Ollama, for chat."), []);
             Log($"Model installed: {installed.Name} on {drive.Drive}.{removed}");
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException or IOException)
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException or IOException or UnauthorizedAccessException)
         {
             show(ex is OperationCanceledException ? "Download cancelled" : "The model was not installed",
                 (ex is OperationCanceledException ? "Nothing was changed." : ShortError(ex) + " Nothing was removed.") + " Type /model to try again; a download picks up where it stopped.", []);

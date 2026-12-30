@@ -116,7 +116,6 @@ public partial class MainWindow
     private CancellationTokenSource? setupStop; // Stop for a message that has no run yet
     private bool hermesRepairFailed; // tried once per app run, so a broken install does not hold up every send
     internal (string Id, string Label)[] codexModels = [];
-    readonly HashSet<string> uncensoredChats = []; // chats a model declined in; later turns go straight to an unrestricted model, one on this PC first (until restart)
     private bool largePdf;
     private int healthGeneration;
     private bool closed;
@@ -524,9 +523,21 @@ public partial class MainWindow
         Smart.Current.Value = null; ClaudeClient.Model.Value = null; ClaudeClient.Effort.Value = null; CodexClient.Effort.Value = null; CodexClient.Model.Value = null;
         var prompt = TextSafety.Clean(source.Trim());
         using var darkTurn = new GoingDark.Turn(project.Id, settings.GoingDark);
-        if (settings.GoingDark && !string.IsNullOrEmpty(project.Team))
+        if (!routineRunning && !silentPrompt && !jarvisWorking && answerPrompt is null && PrivacyCommand(project.Id, prompt)) return;
+        if (ModelReadiness.FraudRequest(prompt))
         {
-            ComposerStatus.Text = "Shared chats sync off this PC. Open a private local chat or turn off Going Dark.";
+            ComposerStatus.Text = "Nothing sent. I can help investigate or prevent identity fraud, not carry it out.";
+            return;
+        }
+        var askCloud = AskCloud(project.Id);
+        if (ModelReadiness.Sensitive(prompt) && !ChatLocalOnly(project.Id))
+        {
+            KeepLocal(project.Id, true);
+            if (!routineRunning) Note("Sensitive data detected. This chat now uses local models only, including future turns.");
+        }
+        if ((settings.GoingDark || ChatLocalOnly(project.Id) || askCloud) && !string.IsNullOrEmpty(project.Team))
+        {
+            ComposerStatus.Text = "Shared chats sync off this PC. Open a private chat for this request.";
             return;
         }
         if (answerPrompt is null && !routineRunning && !jarvisWorking && ActiveAgent is { Zephyr: true } bidAgent &&
@@ -544,6 +555,7 @@ public partial class MainWindow
             { Action: RoutingIntent.Delegate or RoutingIntent.Review, Target: { } target } &&
             !ConfirmDarkTurn(darkTurn, project, ProfileFor(target).Thinker, false)) return;
         var routed = screen ? (Stop: false, Prompt: prompt, Pick: (string?)"Ultron", ReadOnly: false) : ApplyRoutingIntent(prompt);
+        if (ModelReadiness.Sensitive(typed) && !ChatLocalOnly(project.Id)) KeepLocal(project.Id, true);
         if (routed.Stop) return;
         prompt = routed.Prompt;
         // Only a message typed to an agent that is still being set up is its setup answer. A routine, a spoken command or a card answer is a task.
@@ -608,12 +620,9 @@ public partial class MainWindow
         {
             var thinker = requestedAgent?.Thinker; // the named or picked agent, or the assigned one a Single agent project sends to
             if (!ConfirmDarkTurn(darkTurn, project, thinker, needs.Connector && !needs.NativeMail || needs.Globe || needs.GitHub)) return;
-            routeTrace.Ok(GoingDark.Turn.Cloud(project.Id) ? "Cloud access approved for this request only" :
+            routeTrace.Ok(GoingDark.Turn.VeniceOnly ? "Venice API · remote · approved once" : GoingDark.Turn.Cloud(project.Id) ? "Cloud access approved for this request only" :
                 DarkRental ? "Selected device approved for this request only" : "Going Dark · local models only");
         }
-        if (uncensoredChats.Contains(project.Id) && !MinorStop(prompt, entries))
-            needs = needs with { Explicit = true, PreferUncensored = !ModelCatalog.Explicit().IsMatch(prompt) &&
-                !System.Text.RegularExpressions.Regex.IsMatch(prompt, @"\b(?:uncensored|abliterated|unrestricted) (?:model|llm)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
         var browserWords = TaskNeeds.Asked(ask, priorGoal);
         var browserFacts = new BrowserFacts(OwnBrowser.Saved(settings.OwnBrowser), settings.BrowserAccess, settings.OwnBrowserFirst,
             ReadOnly: Approvals.Of(requestedAgent) == Approvals.ReadOnly, Dark: settings.GoingDark, BuiltInOnly: routineRunning || LocalOnly);
@@ -659,6 +668,11 @@ public partial class MainWindow
         }
         // A team or lead run takes text only. Handing the pictures to one Smart-routed model instead would change who answers, so nothing
         // is sent and the text and attachments stay in the composer. A one-run lead set by this same message is dropped with it.
+        if ((askCloud || GoingDark.Turn.VeniceOnly) && (orchestrate || swarm || screen))
+        {
+            ComposerStatus.Text = "Choose a single chat model for per-turn approval. Nothing sent.";
+            return;
+        }
         if (ImageBypass(orchestrate || swarm || routineRunning || answerPrompt is not null || routed.Pick is not null || approved is not null, images.Length,
                 led.Orchestrate && mode != "Plan", ActiveAgent is null && !needs.Routines && mode is "Ask" or "Build" or "Full" &&
                 (ProjectRoster(project).Length > 0 || TeamScoped(project.Id)) && StartsProjectPlan(project, RunSettingsFor(project.Id).Execution, ask)) is { } textOnly)
@@ -896,7 +910,7 @@ public partial class MainWindow
                 await RunObjectiveAsync(project, context, mode); // the mode this message settled on: screen control, a read-only route and routines count as Ask
                 return;
             }
-            var turnSettings = Smart.ForTurn(LocalOnly || gpuSelected ? settings with { JevRouting = false } : settings, ask);
+            var turnSettings = Smart.ForTurn(LocalOnly || gpuSelected || askCloud ? settings with { JevRouting = false } : settings, ask);
             var planExhausted = agent is not null && routed.Pick is null && PlanExhausted(agent.Thinker);
             if (planExhausted) routeTrace.Skip($"{agent!.Thinker} reached its plan threshold");
             if (screen)
@@ -1067,8 +1081,7 @@ public partial class MainWindow
                     routeLine = GrokLine(settings.GrokTools, needs);
                 }
                 // Both Grok choices are a named model: say what they cannot do instead of sending the task to another one.
-                // A chat already handed to an unrestricted model after a decline is the exception: it goes on below with a note, instead of failing on every later message.
-                else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")) && !(needs.Explicit && !strict && uncensoredChats.Contains(project.Id)))
+                else if (agent is not null && (agent.Thinker == "Grok Build" || agent.Thinker.StartsWith("Grok · ")))
                     throw new InvalidOperationException(strict ? $"{agent.Thinker} was not used: the mode in Settings is {settings.Mode}."
                         : $"{agent.Thinker} cannot take this task: it needs {needs.Describe()}, which AgentDeck does not give it. Pick another agent, or Smart routing to let AgentDeck choose.");
                 else
@@ -1139,7 +1152,6 @@ public partial class MainWindow
                             var why = strict ? $"the mode in Settings is {settings.Mode}"
                                 : planExhausted ? "it reached its plan threshold"
                                 : asked.Cloud && LocalOnly ? "this chat is set to local models only"
-                                : needs.Explicit && uncensoredChats.Contains(project.Id) ? "an earlier answer in this chat was declined, so the chat stays on an unrestricted model until AgentDeck restarts"
                                 : asked.Agent == Agent.Ollama ? (wanted.Model is { } own ? CapabilityRouter.Exclusion(own, Effective(), needs) : null) ?? "it is not available right now"
                                 : asked.Agent is Agent.Codex or Agent.Claude or Agent.Gemini
                                     ? CapabilityRouter.Consider(Effective(), beforeFit, needs, DateTimeOffset.Now).First(c => c.Name == (asked.Agent == Agent.Gemini ? "Gemini CLI" : asked.Agent.ToString())).Excluded
@@ -1200,6 +1212,17 @@ public partial class MainWindow
                 context += "\nActive task capabilities: " + needs.Describe() + ". Tool target: " + needs.Target + ". Use only the tools supplied for this task.\n" + Intents.Hints(prompt, ownBrowser: needs.Target == ToolTarget.PersonalBrowser);
                 context += browserContext = BrowserChoice.Context(needs, route.Agent);
             }
+            if (!directImage && route.Model is { } candidate && settings.Mode != "Manual assignment" && pinnedModel == null &&
+                CapabilityRouter.BelowChatFloor(candidate))
+                throw new InvalidOperationException("Automatic routing requires at least 7B. Choose a larger model or select the smaller model manually.");
+            if (askCloud && !LocalOnly)
+            {
+                if (swarm || orchestrate || worktreeRun || planOnly || directImage || delegated)
+                    throw new InvalidOperationException("Ask before cloud requires a single chat model. No request sent.");
+                if (!(route.Model is { } localPick && GoingDark.OnPc(localPick)) &&
+                    !AllowCloudOnce(project, route.Model?.Label ?? route.Agent.ToString(), sent.Length))
+                { ComposerStatus.Text = "Remote model not authorized. Nothing sent."; return; }
+            }
             if (SwitchNotice() is { } notice) Log(notice);
             if ((worktreeRun || planOnly) && project.Root is null)
                 throw new InvalidOperationException("Set a project folder in Project tools before using Plan, Build, or Full mode.");
@@ -1234,7 +1257,15 @@ public partial class MainWindow
             catch (Exception ex) { if (this.project?.Id == project.Id) ComposerStatus.Text = setupToken.IsCancellationRequested ? "Stopped. Nothing was sent." : ShortError(ex); }
             return;
         }
-        catch (Exception ex) { ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex); return; }
+        catch (Exception ex)
+        {
+            ComposerStatus.Text = ex.Message.StartsWith("No available agent", StringComparison.Ordinal) ? NoAgentReason() : ShortError(ex);
+            if (!routineRunning && !silentPrompt && !jarvisWorking && this.project?.Id == project.Id &&
+                (ex.Message.Contains("7B") || ex.Message.Contains("not loaded") || ex.Message.Contains("Selected model") ||
+                ex.Message.Contains("No available agent") || ex.Message.Contains("No local model")))
+                OfferModelRecovery(project.Id, needs, prompt);
+            return;
+        }
 
         screenControl.ThrowIfCancellationRequested();
         if (setupToken.IsCancellationRequested) { ComposerStatus.Text = "Stopped. Nothing was sent."; return; }
@@ -1477,7 +1508,7 @@ public partial class MainWindow
                 string? answer = null, partial = null;
                 // External MCP actions are not counted in session.Calls. Once dispatched,
                 // connector work cannot safely be replayed, even when no text streamed.
-                var canReplay = !gpuSelected && !needs.Connector && pinnedModel is null;
+                var canReplay = !askCloud && !GoingDark.Turn.VeniceOnly && session.Calls == 0 && !gpuSelected && !needs.Connector && pinnedModel is null;
                 try
                 {
                     context = translation && route.Agent == Agent.Ollama
@@ -1485,8 +1516,6 @@ public partial class MainWindow
                         : standalone && route is (Agent.Ollama, { Source: "local" })
                         ? $"You are {agent?.Name ?? "AgentDeck"}. Give a direct plain-text answer to this standalone question. Follow the requested format. No markup or other commentary.\n" + prompt
                         : ChatContext(context, route.Agent, prompt, route.Model);
-                    // A provider's safeguard block arrives as an error, not an answer; it is handed off the same way a refusal is.
-                    InvalidOperationException? blocked = null;
                     if (directImage)
                     {
                         var request = new System.Text.Json.Nodes.JsonObject { ["prompt"] = System.Text.RegularExpressions.Regex.Replace(ask, @"^\s*(please\s+)?(can you\s+)?(generate|draw|render|make|create|design)\s+(me\s+)?(an?\s+)?(image|picture|illustration)\s+(of\s+)?", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) };
@@ -1497,42 +1526,12 @@ public partial class MainWindow
                                 ? receipt : "No verified image was returned by the renderer.");
                         answer = "Here's your image.";
                     }
-                    else try { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token,
+                    else { await Coordinator.RunAsync(Workspace, route, context, images, delegated, e => { ShowEvent(e); if (e.Output is not null) { if (e.Final) answer = e.Output; else partial = e.Output; } }, RecordAssignment, cancellation.Token,
                         delegated && agent is not null ? AgentPrelude(agent, project.Id, identityOnly: true) : null); } // the local worker writes the visible reply, so it answers as the agent
-                    catch (InvalidOperationException ex) when (canReplay && answer is null && Coordinator.IsSafeguardBlock(ex.Message)) { blocked = ex; }
-                    // A model's safety refusal is handed to the best unrestricted model so the turn isn't wasted, which is the point of running
-                    // one. Any engine can decline, not only the four CLIs. One on this PC goes first, a paid API takes it only when Settings allow
-                    // that, and a task that ran on this PC never leaves it this way. A model that is already unrestricted, a screen-control run
-                    // and the absolute hard stop (minors) are never re-routed anywhere. With no unrestricted model the refusal stands and a note
-                    // says why. The route trace records the hand-off for "why did you choose that model?".
-                    // After an action ran, a replay would do it twice. After a tool call failed or was declined, the answer is about that call.
-                    if (canReplay && (blocked is not null || Coordinator.LooksLikeRefusal(answer) && session.SuccessfulActions == 0 && session.SuccessfulCalls == session.Calls))
-                    {
-                        (Agent Agent, LocalModel? Model)? unc = null;
-                        string? noStandIn = null; // the router's own reason, kept only when it was asked and found no one
-                        var declinedBy = route.Model?.Label ?? route.Agent.ToString();
-                        var ranHere = route switch { (Agent.Ollama, { } ran) => GoingDark.OnPc(ran), (Agent.Hermes, _) => HermesClient.OnThisPc(hermesOptions), (Agent.Ultron, _) => UltronClient.OnThisPc(ultronOptions), _ => false };
-                        if (!screen && !ModelCatalog.Uncensored(route.Model?.Name ?? (route.Agent == Agent.Hermes ? hermesOptions.Model : route.Agent == Agent.Ultron ? ultronOptions.Model : "")) && !MinorStop(prompt, entries))
-                            try { unc = CapabilityRouter.Select(Effective(), StandIns(Effective(), FittingRoster(), ranHere), (Routing() with { Explicit = true }) with { PreferUncensored = false }, access, usage, DateTimeOffset.Now).Choice; }
-                            catch (InvalidOperationException none) { noStandIn = none.Message; }
-                        if (unc is { Model: not null } u)
-                        {
-                            routeLine = DeclineLine(declinedBy, u.Model);
-                            ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
-                            route = u; Rekit(narrow: true); uncensoredChats.Add(project.Id);
-                            await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false,
-                                e => { ShowEvent(e); if (e.Output is not null && e.Final) answer = e.Output; }, RecordAssignment, cancellation.Token);
-                        }
-                        else
-                        {
-                            if (noStandIn is not null)
-                            {
-                                taskTrace.Fail($"{declinedBy} declined, and no unrestricted model could take it: {noStandIn}");
-                                if (Visible()) Note($"{declinedBy} declined this request, and it was not handed on. {noStandIn}");
-                            }
-                            if (blocked is not null) throw blocked;
-                        }
-                    }
+                }
+                catch (InvalidOperationException ex) when (Coordinator.IsSafeguardBlock(ex.Message))
+                {
+                    throw new InvalidOperationException("Provider declined. No other model was contacted.", ex);
                 }
                 // Choose a nearby supported tier for this turn only.
                 catch (Exception ex) when (canReplay && session.Calls == 0 && !delegated && routed.Pick is null && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex && answer is null && CodexClient.IsUnsupportedModel(ex.Message) &&
@@ -1544,7 +1543,7 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, context, images, delegated, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // Codex or Claude ran out of plan usage mid-run: the other one (or a local model) finishes from where it stopped.
-                catch (InvalidOperationException ex) when (canReplay && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
+                catch (InvalidOperationException ex) when (canReplay && session.Calls == 0 && !cancellation.IsCancellationRequested && route.Agent is Agent.Codex or Agent.Claude &&
                     LimitHandoff.IsUsageLimit(ex.Message) && LimitBackup(route.Agent, capabilityRoster, Routing(), access, session.Calls, routed.Pick is not null || delegated || directImage) is { } backup)
                 {
                     var open = capabilityRoster!; // LimitBackup returns null without it
@@ -1565,7 +1564,7 @@ public partial class MainWindow
                     }
                 }
                 // Ultron leads by default, so when its model fails the usual route takes the task. Only while nothing has run: a retry must not repeat an action.
-                catch (Exception ex) when (canReplay && autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
+                catch (Exception ex) when (canReplay && ModelReadiness.SafeRetry(ex, session.Calls) && autoUltron && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && session.Calls == 0)
                 {
                     if (spokenDesktop) session.Needs = needs = needs with { Desktop = true }; // Ultron led without the screen tools every command to Jarvis gets
                     var fallback = CapabilityRouter.Select(Effective(), capabilityRoster, Routing(), access, usage, DateTimeOffset.Now);
@@ -1578,7 +1577,7 @@ public partial class MainWindow
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
                 // A leader Smart routing picked (Gemini CLI, Grok Build) that fails before answering, often a lapsed sign-in: the next route takes it.
-                catch (Exception ex) when (canReplay && autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
+                catch (Exception ex) when (canReplay && ModelReadiness.SafeRetry(ex, session.Calls) && autoCli && capabilityRoster is not null && !cancellation.IsCancellationRequested && answer is null && partial is null)
                 {
                     var failed = route.Agent;
                     capabilityRoster = capabilityRoster with { Gemini = capabilityRoster.Gemini && failed != Agent.Gemini, Grok = capabilityRoster.Grok && failed != Agent.Grok };
@@ -1591,7 +1590,7 @@ public partial class MainWindow
                     ComposerStatus.Text = routeLine; RefreshOverview(); Log(routeLine); taskTrace.Ok(routeLine);
                     await Coordinator.RunAsync(Workspace, route, ChatContext(context, route.Agent, prompt), images, false, ShowEvent, RecordAssignment, cancellation.Token);
                 }
-                catch (Exception ex) when (canReplay && capabilityRoster is not null && route.Model is not null && (session.Calls == 0 || ex is StalledException) && !delegated && settings.Mode != "Manual assignment" &&
+                catch (Exception ex) when (canReplay && capabilityRoster is not null && route.Model is not null && ModelReadiness.SafeRetry(ex, session.Calls) && !delegated && settings.Mode != "Manual assignment" &&
                     settings.AutoEscalation && routed.Pick is null && RouteFailure.Next(RouteFailure.Classify(ex), 0, 1, settings.MaxFailedAttemptsPerAgent, settings.MaxTotalAttempts) != NextStep.Stop)
                 {
                     // Small local models often say they did something without calling a tool, or cannot take the tools at all. A passing
@@ -1606,7 +1605,7 @@ public partial class MainWindow
                     var tries = 1; // the first try already failed
                     var localSwitches = 0; // LocalFirstRecovery: one other verified local model at most
                     var handoff = context; // a retry repeats what the failed attempt was sent, handoff notes included
-                    bool Retryable(Exception again) => session.Calls == 0 && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
+                    bool Retryable(Exception again) => ModelReadiness.SafeRetry(again, session.Calls) && RouteFailure.Next(RouteFailure.Classify(again), 0) != NextStep.Stop;
                     for (var attempt = 0; ; attempt++)
                     {
                         var failed = route.Model;
@@ -1619,17 +1618,16 @@ public partial class MainWindow
                             taskTrace.Ok("Retrying the same route after a short wait");
                             await Task.Delay(1500, cancellation.Token);
                             try { await Coordinator.RunAsync(Workspace, route, handoff, images, false, ShowEvent, RecordAssignment, cancellation.Token); break; }
-                            catch (Exception again) when (Retryable(again) || again is StalledException) { error = again; attempt--; continue; }
+                            catch (Exception again) when (Retryable(again)) { error = again; attempt--; continue; }
                         }
-                        RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null, needs.Work);
+                        RecordOutcome(RouteStats.Key(route.Agent, failed), needs.Primary, false, false, kind, runClock.Elapsed.TotalSeconds, null, needs.OutcomeWork);
                         var remaining = capabilityRoster with { Models = capabilityRoster.Models.Where(m => !tried.Contains(m.Id) && (error is not System.Net.Http.HttpRequestException || failed?.Source == "local" || m.Source != failed?.Source)).ToArray() };
-                        // A full GPU or a dead local service fails every model on it: go straight to Codex or Claude instead of spending the tries.
-                        var localDown = kind is FailureKind.OutOfMemory or FailureKind.Network && failed?.Source == "local";
+                        if (failed != null && GoingDark.OnPc(failed))
+                            remaining = new Roster(false, false, remaining.Models.Where(GoingDark.OnPc).ToArray());
                         if (kind == FailureKind.OutOfMemory) remaining = remaining with { Models = remaining.Models.Where(m => failed is null || m.Source != failed.Source || m.Bytes < failed.Bytes).ToArray() };
                         if (kind == FailureKind.ContextLimit && failed is not null) remaining = remaining with { Models = CapabilityRouter.LargerWindow(remaining.Models, failed) };
                         var paidOn = CapabilityRouter.PlanReady(Effective(), remaining, Routing());
-                        if (localDown && paidOn) remaining = remaining with { Models = [] };
-                        else if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
+                        if (kind is FailureKind.FalseClaim or FailureKind.MissingTool or FailureKind.Stalled && paidOn)
                         {
                             // Local first: one other local model with verified successes for this kind of task, then the paid route.
                             var keep = LocalFirstRecovery.Keep(kind, remaining.Models, failed, localSwitches, settings.LocalFirstRecovery, limit - runClock.Elapsed,
@@ -1718,7 +1716,7 @@ public partial class MainWindow
                     var finished = completed && !imageMissing && !documentMissing && !downloadMissing && !blenderMissing;
                     var verified = finished && (judged.ImageGeneration ? session.ImageAttached : judged.Download ? session.Downloads.Length > 0 && missing.Length == 0 : judged.Tools && (WorkspaceSession.ChangesState(judged) && !(judged.SkillInstall && StoreCatalog.SearchOnly(ask)) ? session.SuccessfulActions : session.SuccessfulCalls) > 0);
                     var spent = usage.Where(x => x.At >= runStart).Sum(x => (x.Input ?? 0) + (x.Output ?? 0));
-                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.Work);
+                    RecordOutcome(RouteStats.Key(route.Agent, route.Model), needs.Primary, finished, verified, failure, runClock.Elapsed.TotalSeconds, spent, needs.OutcomeWork);
                     if (downloadMissing)
                     {
                         // Not a success: the run asked for a file AgentDeck cannot show it has.
@@ -2061,7 +2059,7 @@ public partial class MainWindow
     // Lets any agent stop and ask; AgentDeck renders the block as a question card.
     internal const string QuestionFormat = "If a decision from the user would change the result, ask before guessing: end your reply with one block\n```question\n{\"question\": \"...\", \"options\": [\"...\", \"...\"], \"multi\": false}\n```\nGive 2 to 5 short options, or an empty list to ask for a typed answer (a name, address, amount). The user may also write their own answer. Do not ask when a sensible default exists.";
 
-    internal const string AdminFormat = "If the task needs an administrator PowerShell command on this Windows PC, put it in one ```powershell-admin block. It does not run automatically: the user reviews it and approves a Windows UAC prompt, then can send you the output.";
+    internal const string AdminFormat = "Never generate an elevated command. Use only registered tools through their tool interface. app_connect is for connectors, never a shell command or model installer.";
     internal const string DeckToolsHint = "AgentDeck supplies tools per task. Only functions actually attached to this turn are available. A missing tool on one turn does not mean the model is text-only. The AgentDeck terminal runs on the Windows PC even when inference runs on a rented GPU. Use the supplied browser, project file, terminal, generation and routine tools when available. The right panel shows their actual activity. Use routine_create to save schedules; describing a schedule does not create it. Never claim a tool action without its successful result. Skills describe workflows but do not grant missing tools.";
     /// <summary>One line for every engine, so "can Jarvis do it?" is not taken for a website. Names only what is on.</summary>
     internal static string DeckNamesHint(bool jarvis, bool ultron) => !jarvis && !ultron ? ""

@@ -9,6 +9,17 @@ internal static class TaskFit
         Regex.IsMatch(text, @"\b(build|create|make|implement|develop|code)\b.{0,50}\bgame\b", RegexOptions.IgnoreCase)
         && !Regex.IsMatch(text, @"\b(?:trailer|footage|logo|poster|cover|review|script|blog|image|illustration|mod|video (?!game\b)|animation|artwork|concept|clip|soundtrack)\b", RegexOptions.IgnoreCase);
 
+    internal static string? Industry(string text)
+    {
+        bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (Has(@"\b(fraud|crime|identity theft|scams?)\b")) return "fraud research";
+        if (Has(@"\b(credit (reports?|scores?|disputes?|bureaus?)|fico)\b")) return "credit";
+        if (Has(@"\b(real estate|property comps|arv|appraisals?|mortgages?)\b")) return "real estate";
+        if (Has(@"\b(seo|aeo|backlinks?|organic search|search console)\b")) return "seo";
+        if (Has(@"\b(finance|money|revenue|cash flow|interest rates?|bank statements?)\b")) return "finance";
+        return null;
+    }
+
     public static string Subject(string text)
     {
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase);
@@ -38,7 +49,10 @@ internal static class TaskFit
             "extraction" when name.Contains("nanbeige") => 3,
             _ => 0
         };
-        var sample = stats.Items.Where(o => o.Executor == m.Id && o.Capability == n.Primary && o.Work == n.Work && o.At >= now.AddDays(-stats.Policy.Days)).ToArray();
+        var sample = stats.Items.Where(o => o.Executor == m.Id && o.Capability == n.Primary && o.Work == n.OutcomeWork && o.At >= now.AddDays(-stats.Policy.Days)).ToArray();
+        // Preserve pre-upgrade task evidence until this model has domain-specific observations.
+        if (sample.Length == 0 && n.Industry is not null)
+            sample = stats.Items.Where(o => o.Executor == m.Id && o.Capability == n.Primary && o.Work == n.Work && o.At >= now.AddDays(-stats.Policy.Days)).ToArray();
         var wins = sample.Where(RouteStats.Succeeded).Select(o => o.Seconds).Order().ToArray();
         var losses = sample.Count(o => !o.Completed && RouteFailure.Blames(o.Failure));
         var reliability = RouteStats.Score(wins.Length, losses, stats.Policy.Prior) - .5;

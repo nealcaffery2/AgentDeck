@@ -316,6 +316,8 @@ public partial class MainWindow
                 cancel.Visibility = Visibility.Visible; cancel.Tag = timeout;
                 try
                 {
+                    await ModelReadiness.CheckInstallAsync(OllamaModelFolder(), quant.Bytes);
+                    timeout.Token.ThrowIfCancellationRequested();
                     await OllamaClient.PullAsync(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line), timeout.Token);
                     var models = await LocalInference.DiscoverAsync(timeout.Token); // the whole list: it replaces the roster's
                     var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
@@ -327,7 +329,7 @@ public partial class MainWindow
                     RefreshAgents("Ollama · " + installed.Label);
                     progress.Text = $"Ready and selected: {installed.Name}. Detected capabilities: {string.Join(", ", installed.Capabilities)}. Set worker/orchestrator choices in Edit agent.";
                 }
-                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException)
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException or System.IO.IOException or UnauthorizedAccessException)
                 { progress.Text = ex is OperationCanceledException ? "Download canceled. Retry to resume cached layers." : ShortError(ex); }
                 finally { get.IsEnabled = true; cancel.Tag = null; cancel.Visibility = Visibility.Collapsed; }
             };

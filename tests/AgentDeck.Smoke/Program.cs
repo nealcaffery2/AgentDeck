@@ -122,6 +122,7 @@ static async Task<int> RunAsync(string[] args)
             }
             return 0;
         }
+        if (args.Contains("--readiness")) { await ReadinessChecks.Run(args.Contains("--live-local")); return 0; }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
