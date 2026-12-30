@@ -60,6 +60,7 @@ public partial class MainWindow : Window
         InitChat();
         StartTeam();
         InitComposer();
+        WatchSidebarDate();
         StartUpdateWatch();
         InitializeRuntime();
         Activated += (_, _) => { if (project is { } shown && SidebarState.Seen(shown.Id)) ProjectsList.Items.Refresh(); }; // back at the window with this chat open
@@ -418,7 +419,7 @@ public partial class MainWindow : Window
         SaveEntries();
         // Someone reading earlier messages stays there: only their own message, or already being at the end, follows the new entry.
         var follow = entry.Author == "You" || AtEnd;
-        if (project.IsDated && entry.Author == "You") RefreshSidebar(); // the first message names the chat
+        if (entry.Author == "You") RefreshSidebar(); // name the first message and move returning chats to Today
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
         if (follow) ConversationScroll.ScrollToEnd();

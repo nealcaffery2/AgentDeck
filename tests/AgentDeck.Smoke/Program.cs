@@ -144,6 +144,7 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
         if (args.Contains("--browser-gate")) { TrayChecks.BrowserGate(); return 0; }
         if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
+        if (args.Contains("--chat-dates")) { ChatDateChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-live")) { ReleaseBrowserChecks.Run(); return 0; }
