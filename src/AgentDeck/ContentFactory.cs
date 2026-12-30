@@ -12,7 +12,7 @@ internal sealed record FactoryCharacter(string Id, string Name, string Look, str
 /// Engine: auto, light, comfy, "comfy|" and a model, "vast|" and a model (a rented GPU), or kling (paid). Closeness is how far a picture may move from its start picture, 0 to 1.</summary>
 internal sealed record FactoryItem(string Id, string Kind, string Prompt, string Shape, int Seconds, string Engine, DateTimeOffset At, string State = "waiting", string? Note = null, string? File = null,
     string? Character = null, string? From = null, double Closeness = 0.6, long Seed = 0, bool Keep = false, DateTimeOffset? After = null, DateTimeOffset? Started = null, int Took = 0, string? Maker = null, string? Cost = null,
-    string? Look = null, string? Camera = null, string? Light = null)
+    string? Look = null, string? Camera = null, string? Light = null, FactoryReel? Reel = null)
 {
     public bool Paid => Engine == "kling";
     /// <summary>Made on a rented GPU. It may start over after a restart: the limit agreed for the list still holds.</summary>
@@ -49,6 +49,7 @@ internal sealed class ContentFactory
         items = store.Load("factory-items", new List<FactoryItem>()).ConvertAll(i => i.State != "working" ? i
             : i.Paid ? i with { State = "failed", Note = "AgentDeck closed while this was being made. Check your Higgsfield account before you make it again, as it may already be paid for." }
             : i with { State = "waiting", Started = null });
+        SweepFootage();
     }
 
     internal FactoryItem? Find(string? id) => items.FirstOrDefault(i => i.Id == id);
@@ -120,6 +121,7 @@ internal sealed class ContentFactory
         if (item.State == "working") stop?.Cancel();
         items.RemoveAll(i => i.Id == id);
         if (item.File is { } file) Drop(file);
+        foreach (var clip in item.Reel?.Clips ?? []) if (!Uses(clip)) DropClip(clip);
         Save();
     }
 
@@ -159,6 +161,25 @@ internal sealed class ContentFactory
 
     /// <summary>AgentDeck is closing: ends the render and leaves its shot saved as unfinished, to start over next time.</summary>
     internal void Close() { closed = true; Paused = true; stop?.Cancel(); }
+
+    /// <summary>The footage with this id, or null. Ids come from the page, so anything that is not one of ours finds nothing.</summary>
+    internal string? Clip(string? id) => id is not null && System.Text.RegularExpressions.Regex.IsMatch(id, "^clip-[0-9a-f]{32}$") ? ReelEditor.Kinds.Select(k => Path.Combine(Folder, id + k)).FirstOrDefault(File.Exists) : null;
+    private bool Uses(string clip) => items.Any(i => i.Reel?.Clips.Contains(clip, StringComparer.OrdinalIgnoreCase) == true);
+    private void DropClip(string clip) { Drop(clip); Drop(clip + ".jpg"); Drop(clip + ".json"); }
+
+    /// <summary>Footage added but never made into a reel, and half-made reels, go after two days. A finished reel keeps its footage so it can be changed.</summary>
+    private void SweepFootage()
+    {
+        if (!Directory.Exists(Folder)) return;
+        var old = DateTime.UtcNow.AddDays(-2);
+        try
+        {
+            foreach (var file in Directory.GetFiles(Folder, "clip-*").Where(f => File.GetLastWriteTimeUtc(f) < old))
+                if (!items.Any(i => i.Reel?.Clips.Any(c => file.StartsWith(c, StringComparison.OrdinalIgnoreCase)) == true)) Drop(file);
+            foreach (var work in Directory.GetDirectories(Folder, "reel-*").Where(d => Directory.GetLastWriteTimeUtc(d) < old)) Directory.Delete(work, true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
 
     // Only files the factory made.
     private void Drop(string file)

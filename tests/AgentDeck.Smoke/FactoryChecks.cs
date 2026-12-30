@@ -18,6 +18,24 @@ internal static class FactoryChecks
 
     public static void Run(bool live = false) => TestWindow.Run(Path.Combine(Path.GetTempPath(), "AgentDeck-factory", Guid.NewGuid().ToString("N")), live ? LiveAsync : ChecksAsync, limit: live ? TimeSpan.FromMinutes(40) : null);
 
+    /// <summary>--reel and a video: makes a real reel from it in three caption styles, in the temp folder's agentdeck-reel, and says what was kept.</summary>
+    public static async Task ReelAsync(string video)
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "agentdeck-reel")).FullName;
+        var clip = Path.Combine(folder, "clip-" + Guid.NewGuid().ToString("N") + Path.GetExtension(video).ToLowerInvariant());
+        File.Copy(video, clip);
+        foreach (var (captions, pace, shape, frame) in new[] { ("bold", "natural", "tall", "fill"), ("box", "tight", "tall", "whole"), ("clean", "whole", "wide", "whole") })
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var (file, _) = await ReelEditor.MakeAsync(new([clip], captions, pace, frame, "Stop guessing your ARV"), shape, File.ReadAllBytes("src/AgentDeck/Fonts/Inter-SemiBold.ttf"), folder, _ => { }, default);
+            var named = Path.Combine(folder, Path.GetFileNameWithoutExtension(video) + "-" + captions + ".mp4");
+            File.Move(file, named, true);
+            var heard = ReelEditor.Heard(clip)!;
+            Console.WriteLine($"{named} in {watch.Elapsed.TotalSeconds:0} s, from {heard.Seconds:0.0} s, keeps {string.Join(" ", ReelEditor.Keep(heard, pace, new HashSet<int>()).Select(k => $"{k.Start:0.00}-{k.End:0.00}"))}");
+            if (captions == "bold") Console.WriteLine(string.Join(" ", heard.Words.Select(w => $"{w.Text}@{w.Start:0.00}-{w.End:0.00}")));
+        }
+    }
+
     private static string Picture(string folder, int width = 300, int height = 200)
     {
         Directory.CreateDirectory(folder);
@@ -66,11 +84,25 @@ internal static class FactoryChecks
         var priced = ""; var hf = new FakeServer(r => { priced = r.RequestUri!.AbsoluteUri; return "{\"usd\":\"0.985\"}"; });
         Check(await Higgsfield.EstimateAsync("id", "secret", new("a cat"), default, hf) == 0.985m && priced.StartsWith("https://api.higgsfield.ai/estimate/kling-video/") && hf.Auth == "Key id:secret", "The Kling price comes from Higgsfield's estimate, which makes nothing");
 
+        // ---------- a reel from footage ----------
+        // Two sentences with a second of quiet between them, then a door 2 s after the last word.
+        var sound = Enumerable.Range(0, 800).Select(i => i is (>= 50 and < 200) or (>= 300 and < 420) or (>= 620 and < 640) ? -20f : -60f).ToArray();
+        ReelWord[] spoken = [new("You", 0.5, 0.9), new("missed", 0.9, 1.4), new("it.", 1.4, 1.6), new("Gone", 3, 3.4), new("now.", 3.4, 3.8)];
+        var take = new ReelClip(8, 1080, 1920, 30, null, true, spoken, sound);
+        var none = new HashSet<int>();
+        Check(ReelEditor.Keep(take, "natural", none) is [var one, var two] && one is { Start: < 0.4, End: > 2.1 and < 2.4 } && two is { Start: > 2.7 and < 2.95, End: > 4.3 and < 4.6 }, "Dead air goes, a word that rings on past its written end stays whole, and a door is not speech");
+        Check(ReelEditor.Keep(take, "whole", none) is [(0, 8)] && ReelEditor.Keep(take with { Words = [] }, "tight", none) is [(0, 8)], "Keep all, and a clip nobody talks in, lose nothing");
+        Check(ReelEditor.Lines(spoken).Count == 2 && ReelEditor.Keep(take, "natural", new HashSet<int> { 0 }) is [{ Start: > 2 }] && ReelEditor.Keep(take, "whole", new HashSet<int> { 0, 1 }).Count == 0, "Leaving out a line cuts it from the video");
+        Check(ReelEditor.Retype(spoken[..3], "He missed it.") is [{ Text: "He", Start: 0.5 }, _, _] && ReelEditor.Retype(spoken[..3], "Compr") is [{ Text: "Compr", Start: 0.5, End: > 1.59 }], "A retyped caption keeps the time of what was said");
+        var subs = ReelEditor.Subtitles(spoken, [2.5], "bold", "tall", "Stop {\\b1} guessing", 4.5);
+        Check(subs.Split("Dialogue:").Length == 7 && subs.Contains("Stop (/b1) guessing") && subs.Contains("0:00:03.00,0:00:03.40,Say") && subs.Contains("\\pos(500,1390)"), "Captions light up word by word inside the safe area, and a title cannot carry commands");
+        Check(ReelEditor.Tidy([("[MUSIC", 0, 1), ("PLAYING]", 1, 2), ("Hi", 2, 9), (",", 2.1, 2.2), ("there", 2.5, 3)], 4) is [{ Text: "Hi,", End: 2.5 }, { Text: "there" }], "Described sounds are not captions, and words never overlap");
+
         // ---------- the line ----------
         var gates = new Dictionary<string, TaskCompletionSource>(); var making = 0; var most = 0; var sent = new List<string>();
         async Task<(string, string)> Make(FactoryItem item, FactoryCharacter? who, Action<string> say, CancellationToken ct)
         {
-            if (item.Rented) return await window.MakeShotAsync(item, who, say, ct);
+            if (item.Rented || item.Reel is not null) return await window.MakeShotAsync(item, who, say, ct);
             sent.Add(item.Prompt); most = Math.Max(most, ++making);
             try
             {
@@ -167,6 +199,37 @@ internal static class FactoryChecks
             Check(await Status(new { action = "add", kind = "image", prompts = Enumerable.Repeat("x", ContentFactory.MaxShots + 1) }) != "", "A list too long is refused with the reason");
             Check(await Status(new { action = "edit", ids = Array.Empty<string>(), ask = "cut it" }) != "", "Editing needs a finished shot");
 
+            // ---------- footage ----------
+            if (ReelEditor.Ready)
+            {
+                var clipFile = Path.Combine(folder, "take.mp4");
+                var (made, _) = await LightEngine.StartAsync(ToolPath.Find("ffmpeg")!, ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", clipFile], _ => { }, default);
+                var whole = await File.ReadAllBytesAsync(clipFile);
+                async Task<JsonElement> Send(string name, byte[] part, long at, string id = "", string login = Owner)
+                {
+                    var r = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{MainWindow.RemotePort}/factory/footage?name={name}&size={whole.Length}&at={at}&id={id}") { Content = new ByteArrayContent(part) };
+                    r.Headers.Add("Tailscale-User-Login", login); r.Headers.Add("X-AgentDeck", "1");
+                    using var reply = await http.SendAsync(r);
+                    return reply.IsSuccessStatusCode ? JsonDocument.Parse(await reply.Content.ReadAsStringAsync()).RootElement : default;
+                }
+                var half = whole.Length / 2;
+                var begun = (await Send("take.mp4", whole[..half], 0)).GetProperty("id").GetString()!;
+                Check((await Send("take.mp4", whole[half..], half + 1, begun)).GetProperty("status").GetString() != "" && (await Send("take.mp4", whole[half..], half, "../../window")).GetProperty("status").GetString() != "" && (await Send("take.exe", whole, 0)).GetProperty("status").GetString() != "" && (await Send("take.mp4", whole, 0, login: "guest@example.com")).ValueKind == JsonValueKind.Undefined, "A part out of place, a path, a file that is not a video and a stranger are all refused");
+                var whole1 = await Send("take.mp4", whole[half..], half, begun);
+                Check(made == 0 && whole1.GetProperty("width").GetInt32() == 640 && Math.Abs(whole1.GetProperty("seconds").GetDouble() - 2) < 0.1, "Footage arrives in parts and is read");
+                using (var reply = await http.SendAsync(Request("/factory/file?clip=" + begun))) Check(reply.Content.Headers.ContentType?.MediaType == "image/jpeg", "The page can show the footage's first frame");
+                Check(await Status(new { action = "reel", clips = Array.Empty<string>() }) != "" && await Status(new { action = "reel", clips = new[] { "clip-" + new string('0', 32) } }) != "", "A reel needs footage that is here");
+                Check(await Status(new { action = "reel", clips = new[] { begun, begun }, captions = "box", shape = "square", frame = "whole", title = "Two takes" }) == "", "The page can order a reel");
+                await Until(() => window.Factory.Items[^1].State is "done" or "failed", "reel");
+                var reel = window.Factory.Items[^1];
+                Check(reel is { State: "done", File: { } finished } && await ReelEditor.ProbeAsync(finished, default) is { Width: 1080, Height: 1080, HasSound: true, Seconds: > 3.9 and < 4.2 }, "Two silent clips become one square reel of the right length" + (reel.Note is { } why ? ": " + why : ""));
+                Check(!(await Page()).GetRawText().Contains(".mp4"), "A reel never shows a path on the PC either");
+                var footage = window.Factory.Clip(begun)!;
+                await Status(new { action = "remove", id = reel.Id });
+                Check(!File.Exists(footage) && !File.Exists(footage + ".jpg"), "Deleting the last reel that uses a clip deletes the clip");
+            }
+            using (var reply = await http.SendAsync(Request("/factory/file?look=film"))) Check(reply.IsSuccessStatusCode && FactoryDirection.Looks.All(l => System.Windows.Application.GetResourceStream(new Uri($"pack://application:,,,/AgentDeck;component/Phone/looks/{l.Id}.jpg")) is not null), "Every look has an example picture");
+
             // ---------- the skill's direction ----------
             if (Environment.GetEnvironmentVariable("AGENTDECK_CHECK_LOCAL_CATALOG") == "1")
             {
@@ -193,6 +256,9 @@ internal static class FactoryChecks
             var web = await window.OpenFactoryAsync() ?? throw new InvalidOperationException("The Content Factory window did not open.");
             async Task<string> Js(string script) => await web.CoreWebView2.ExecuteScriptAsync(script);
             var drawn = "false";
+            for (var i = 0; i < 200 && drawn != "true"; i++) { drawn = await Js("!!document.querySelector('.drop')"); await Task.Delay(50); }
+            Check(drawn == "true", "The PC window opens on your footage");
+            await Js("location.hash = '/factory/shots'"); drawn = "false";
             for (var i = 0; i < 200 && drawn != "true"; i++) { drawn = await Js("!!document.querySelector('#f-prompt') && !!document.querySelector('.tile video')"); await Task.Delay(50); }
             Check(drawn == "true" && await Js("getComputedStyle(document.getElementById('tabs')).display") == "\"none\"" && await Js("document.getElementById('title').textContent") == "\"Content Factory\"", "The PC window shows the same page without the phone's tabs");
             var before = window.Factory.Items.Count;

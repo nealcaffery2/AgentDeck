@@ -104,7 +104,7 @@ select option{background:var(--panel);color:var(--text)}
 
 /* Content Factory: a wall of finished shots with the composer docked under it */
 .pair{display:flex;gap:4px;background:var(--panel);border-radius:16px;padding:4px;margin:0 0 14px}
-.pair button{flex:1 1 auto;min-height:44px;border-radius:12px;color:var(--muted);font-weight:600;font-size:15px;padding:0 8px}
+.pair button{flex:1 1 auto;min-height:44px;border-radius:12px;color:var(--muted);font-weight:600;font-size:15px;padding:0 8px}nav.pair{overflow-x:auto;scrollbar-width:none}
 .pair [aria-pressed=true],.pair [aria-current]{background:var(--control);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
 .form .sub{margin-top:6px}.form>div:not(.acts){margin-bottom:14px}
 .chip{display:flex;align-items:center;gap:10px;width:100%;min-height:44px;border-radius:12px;background:var(--control);padding:6px 12px;text-align:left}
@@ -136,6 +136,31 @@ select option{background:var(--panel);color:var(--text)}
 .menu h2{margin:8px 10px 6px}.menu .way{display:flex;align-items:center;gap:12px;width:100%;min-height:52px;border-radius:13px;padding:6px 10px;text-align:left}.menu .way:disabled{opacity:1;color:var(--muted)}
 .menu .way .art{width:40px;height:40px;border-radius:11px;overflow:hidden;flex:none;display:grid;place-items:center;background:var(--control);color:var(--muted)}.menu .way .art img{width:100%;height:100%;object-fit:cover}
 .menu .way .t{flex:1;min-width:0;font-weight:500}.menu .way .sub{font-weight:400}.menu .way>svg{color:var(--mint);flex:none}
+.menu.pics{width:min(560px,calc(100vw - 24px));grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:4px}.menu.pics:popover-open{display:grid}.menu.pics h2{grid-column:1/-1}
+.menu.pics .way{display:block;align-self:start;padding:5px 5px 8px;position:relative}.menu.pics .way .art{width:100%;height:auto;aspect-ratio:4/5;margin-bottom:6px}.menu.pics .way .t{display:block;padding:0 3px;line-height:1.3}.menu.pics .way .sub{font-size:13px}.menu.pics .way[aria-pressed=true] .art{box-shadow:0 0 0 3px var(--mint)}.menu.pics .way>svg{display:none}.menu .art svg{width:20px;height:20px}
+/* A reel from your own footage: what it will look like on the left, what you choose on the right */
+.cut{display:grid;gap:20px;padding-bottom:20px}#list:has(.make){scroll-padding-bottom:96px}
+.frame{position:relative;container-type:inline-size;overflow:hidden;background:var(--panel);border-radius:18px;aspect-ratio:var(--r);width:min(100%,calc(var(--r)*56dvh));margin:0 auto;color:#fff}
+.frame img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.frame .back{filter:blur(5cqw) brightness(.8);transform:scale(1.15)}.frame .whole{object-fit:contain}
+.said{position:absolute;left:var(--x,50%);top:var(--y,83%);translate:-50% -50%;width:max-content;max-width:88%;text-align:center;font-size:calc(var(--k,6.15cqw)*var(--s,1));line-height:1.15}
+.said b{font-weight:inherit}
+.said.bold,.frame .top{font-family:"Segoe UI Black","Arial Black",var(--font),system-ui;font-weight:900;letter-spacing:-.01em}.said.bold{-webkit-text-stroke:.16em #000;paint-order:stroke fill}.said.bold b{color:#fd3}
+.said.box{--s:.82;font-weight:600;background:#171a20;padding:.22em .3em}.said.box b{color:#5ab4ff}
+.said.clean{--s:.73;font-weight:600;text-shadow:0 0 .1em #000,0 .05em .12em #000}
+.frame .top{position:absolute;left:var(--x,50%);top:var(--t,8%);translate:-50% 0;width:max-content;max-width:82%;background:#fff;color:#171a20;padding:.18em .26em;font-size:calc(var(--k,6.15cqw)*.9);line-height:1.2;text-align:center;overflow-wrap:anywhere}
+.drop{display:grid;place-content:center;justify-items:center;gap:6px;width:100%;height:100%;position:absolute;inset:0;padding:24px;text-align:center;color:var(--text);border-radius:18px;box-shadow:inset 0 0 0 2px var(--line)}.drop:active{transform:none}
+.drop svg{width:34px;height:34px;stroke-width:1.6;color:var(--mint);margin-bottom:6px}.drop b{font-size:21px;line-height:1.2;letter-spacing:-.01em;text-wrap:balance}.drop span{color:var(--muted);max-width:26ch;text-wrap:pretty}
+.over .frame{outline:3px solid var(--mint);outline-offset:3px}
+.picks{display:grid;gap:22px;align-content:start;min-width:0}.picks h2,.lines h2{color:var(--text);font-size:16px;margin:0 0 8px}.picks .pair{margin:0}.picks section>div>.sub{margin-top:7px}
+.clips{display:flex;flex-wrap:wrap;gap:8px}.clips>*{width:84px;height:112px;border-radius:12px;overflow:hidden;position:relative;background:var(--panel);flex:none}
+.clips img{width:100%;height:100%;object-fit:cover}.clips .long{position:absolute;left:5px;bottom:5px;background:rgba(0,0,0,.74);color:#fff;border-radius:7px;padding:1px 6px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.clips .more-clips{display:grid;place-items:center;color:var(--muted);box-shadow:inset 0 0 0 1px var(--line)}
+.clips .off,.clips .first{position:absolute;top:0;width:44px;height:44px;display:grid;place-items:center;color:#fff}.clips .off{right:0}.clips .first{left:0}.clips :is(.off,.first) svg{width:26px;height:26px;padding:6px;border-radius:8px;background:rgba(0,0,0,.74);stroke-width:3}
+.clips .coming{display:grid;place-items:center;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}.clips .coming i{position:absolute;inset:auto 0 0;height:5px;background:var(--mint);transform-origin:left}
+.styles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.styles button{text-align:left;font-weight:600;font-size:14.5px}.styles .frame{aspect-ratio:6/5;width:100%;border-radius:12px;margin-bottom:6px;background:#3a4549;--k:14cqw;--y:80%;--x:50%}.styles .frame img{object-position:50% 30%}.styles [aria-pressed=true] .frame{box-shadow:0 0 0 3px var(--mint)}
+.make{display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:sticky;bottom:0;padding:12px 4px 14px;margin:-8px -4px 0;background:linear-gradient(transparent,var(--canvas) 14px);z-index:1}.make:has(.pill:disabled){position:static}.make .pill{flex:0 1 220px;min-height:52px;border-radius:16px;font-size:17px}.make .sub{margin:0;flex:1 1 180px;min-height:0}
+.lines{margin-bottom:14px}.lines>.sub{margin-top:8px}.lines ol{list-style:none;margin:0;padding:0;background:var(--panel);border-radius:18px;overflow:hidden}.lines li{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;padding:2px 6px 2px 4px}.lines li+li{border-top:1px solid var(--line)}
+.lines textarea{border:0;background:none;width:100%;min-height:44px;padding:10px 12px;border-radius:12px;resize:none;display:block;field-sizing:content;line-height:1.4}.lines .gone textarea{text-decoration:line-through;color:var(--muted)}.lines li button{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--muted)}
 .under .line>.pill{align-self:center}.rest{margin-top:8px}
 .more{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.more span{flex:1 1 110px}.more .pill{flex:none;padding:0 16px}
 .form #f-edit{min-height:96px}
@@ -153,12 +178,14 @@ select option{background:var(--panel);color:var(--text)}
 a.item{color:inherit;text-decoration:none}
 .solo #app{max-width:none}.solo #tabs,.solo #link{display:none}.solo #home header,.solo #page{width:100%;max-width:1480px;margin:0 auto;padding-left:24px;padding-right:24px}.solo .titles{padding-right:0}
 @media (min-width:900px){
-.solo #page>.pair,.solo .studio>.pair{width:420px}.solo .tiles{--high:250px;gap:8px}.solo .narrow{max-width:560px}
+.solo #page>.pair{width:min(620px,100%)}.solo .tiles{--high:250px;gap:8px}.solo .narrow{max-width:560px}
 .solo .dock{width:min(960px,100%);margin-left:auto;margin-right:auto;padding-bottom:18px}.solo .says textarea{height:76px}.solo .bulk .says textarea{height:170px}.solo .wide-go{width:124px;height:76px}
 .solo .start h2{font-size:34px}.solo .people{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px}
+.solo .picks{gap:16px}.solo .picks>[data-k],.solo .picks>[data-t]{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:start}.solo .picks>:is([data-k],[data-t]) h2{margin:14px 0 0}.solo .picks>[data-t] h2{margin-top:11px}.solo .cut{padding-bottom:0}.solo .cut{grid-template-columns:fit-content(38%) minmax(0,680px);gap:36px;align-items:start}.solo .cut .frame{--high:calc(100dvh - 190px)}.solo .cut>.frame{width:min(36vw,calc(var(--r)*var(--high)));position:sticky;top:4px;margin:0}
+.solo .studio>.pair{width:min(620px,100%)}
 .solo .item-view{display:grid;grid-template-columns:fit-content(900px) 380px;gap:0 28px;align-items:start}.solo .shot{margin-left:0}
 }
-@media (hover:hover){.pair button:hover,.two button:hover,.item:is(button,a):hover{color:var(--text)}button.item:hover,a.item:hover{background:var(--control)}.set:hover,.opt:hover,.step button:not(:disabled):hover,.start .ideas button:hover{box-shadow:inset 0 0 0 1px var(--muted)}.menu .way:not(:disabled):hover{background:var(--control)}
+@media (hover:hover){.drop:hover,.more-clips:hover{box-shadow:inset 0 0 0 2px var(--muted)}.styles button:not([aria-pressed=true]):hover .frame{box-shadow:0 0 0 2px var(--muted)}.lines li button:hover{background:var(--control);color:var(--text)}.pair button:hover,.two button:hover,.item:is(button,a):hover{color:var(--text)}button.item:hover,a.item:hover{background:var(--control)}.set:hover,.opt:hover,.step button:not(:disabled):hover,.start .ideas button:hover{box-shadow:inset 0 0 0 1px var(--muted)}.menu .way:not(:disabled):hover{background:var(--control)}
 .tile:hover .quick,.tile:focus-within .quick{opacity:1;translate:-50% 0;pointer-events:auto}.tile .quick button:hover{background:#34383d}.people button:hover .art{box-shadow:0 0 0 2px var(--line)}}
 @media (hover:none){.tile .quick{display:none}}
 
@@ -470,12 +497,13 @@ function drawSettings(d) {
 }
 // Content Factory. The form is built once and keeps what was typed; only the line and the pictures change as your PC works.
 const SOLO = document.documentElement.classList.contains('solo');
-const PARTS = [['', 'Create'], ['bulk', 'Bulk'], ['characters', 'Characters'], ['gallery', 'Gallery']];
+const PARTS = [['', 'Reel'], ['shots', 'Shots'], ['bulk', 'Bulk'], ['characters', 'Characters'], ['gallery', 'Gallery']];
 const RATIO = { image: { tall: 832 / 1216, wide: 1216 / 832, square: 1 }, video: { tall: 9 / 16, wide: 16 / 9, square: 1 } };
 const want = { kind: 'image', prompt: '', bulk: '', character: '', shape: 'tall', seconds: '5', engine: 'auto', count: '1', when: 'now', closeness: '0.6', look: '', frame: '', move: '', light: '', from: null };
 let factoryView = null, keptOnly = false;
 const factoryFile = (i, more) => '/factory/file?id=' + i.id + (more || '');
 const act = (body, problem) => change('/factory', body, problem);
+const clock = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
 const long = s => s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
 const shots = s => (/\n\s*\n/.test(s.trim()) ? s.trim().split(/\n\s*\n/) : s.trim().split('\n')).map(x => x.replace(/^\s*(?:\d+[.)]|[-*•])\s+/, '').replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
 const named = (label, input, help) => { const l = el('label', '', label); l.htmlFor = input.id; return el('div', '', l, input, help || null); };
@@ -483,14 +511,13 @@ const ICON = { plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400"/>', who: TABS.agents[1], picture: '<rect x="3.500" y="4.500" width="17" height="15" rx="2.500"/><circle cx="9" cy="10" r="1.600"/><path d="M4.500 17.500l5-4.500 3.500 3 3-2.500 4 3.500"/>', model: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/>', time: TABS.routines[1],
   pen: '<path d="M4 20l1-4.500L16 4.500l3.500 3.500L8.500 19z"/>', keep: '<path d="M6 4h12v16l-6-4.500L6 20z"/>', again: '<path d="M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500V8H15"/>', bin: '<path d="M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13"/>', tall: '<rect x="7.500" y="3.500" width="9" height="17" rx="2"/>', wide: '<rect x="3.500" y="7.500" width="17" height="9" rx="2"/>', square: '<rect x="5" y="5" width="14" height="14" rx="2"/>' };
 const SHAPES = [['tall', 'Tall', 'Phones, reels and shorts'], ['wide', 'Wide', 'YouTube and websites'], ['square', 'Square', 'Feed posts']];
-const toneArt = tones => { const t = el('span', 'tones', ...tones.map(() => el('i'))); tones.forEach((c, i) => t.children[i].style.background = c); return t; };
 const photo = src => { const i = el('img'); i.alt = ''; i.src = src; return i; };
 // A picture just picked on this device, drawn straight from the file: the page may only load images from the PC.
 const picked = file => { const c = el('canvas'); c.width = c.height = 88; createImageBitmap(file).then(b => { const k = Math.max(88 / b.width, 88 / b.height); c.getContext('2d').drawImage(b, (88 - b.width * k) / 2, (88 - b.height * k) / 2, b.width * k, b.height * k); }).catch(() => {}); return c; };
 const art = inside => { const a = el('span', 'art', typeof inside === 'string' ? svg(inside) : inside); a.setAttribute('aria-hidden', 'true'); return a; };
 // A menu over the button that opened it. Each way is { id, name, note, art, off }. The browser closes it on Escape or a tap outside.
-function openMenu(anchor, title, ways, now, pick) {
-  const m = el('div', 'menu', el('h2', '', title)), id = anchor.id; m.popover = 'auto'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', title);
+function openMenu(anchor, title, ways, now, pick, pics) {
+  const m = el('div', pics ? 'menu pics' : 'menu', el('h2', '', title)), id = anchor.id; m.popover = 'auto'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', title);
   for (const w of ways) {
     const b = el('button', 'way', w.art ? art(w.art) : null, el('span', 't', el('div', '', w.name), w.off || w.note ? el('div', 'sub', w.off || w.note) : null), w.id === now ? svg(ICON.tick) : null);
     b.type = 'button'; b.disabled = !!w.off; b.setAttribute('aria-pressed', w.id === now); b.onclick = () => { m.hidePopover(); pick(w.id); $(id)?.focus({ preventScroll: true }); }; m.append(b);
@@ -524,7 +551,7 @@ function tile(i) {
   let m;
   if (i.kind === 'video') { m = el('video'); m.muted = true; m.loop = true; m.playsInline = true; m.preload = 'metadata'; m.src = factoryFile(i) + '#t=0.1'; m.tabIndex = -1; b.onmouseenter = () => m.play().catch(() => {}); b.onmouseleave = () => m.pause(); }
   else { m = el('img'); m.alt = ''; m.loading = 'lazy'; m.src = factoryFile(i, '&small=1'); }
-  see.append(m, el('div', 'on', i.keep ? el('span', '', 'Kept') : null, i.kind === 'video' ? el('span', '', i.seconds + ' s') : null));
+  see.append(m, el('div', 'on', i.keep ? el('span', '', 'Kept') : null, i.reel ? el('span', '', 'Reel') : i.kind === 'video' ? el('span', '', i.seconds + ' s') : null));
   // The three things done most, on a PC. Anything that costs money or fails is settled on the shot's own page.
   const quick = (icon, name, body, ask) => { const q = el('button', '', svg(icon)); q.type = 'button'; q.title = name; q.setAttribute('aria-label', name); q.onclick = async () => { if (ask && !confirm(ask)) return; q.disabled = true; const r = await act(body, trouble()); q.disabled = false; if (!r || r.warning) location.hash = '/factory/item/' + i.id; else load(); }; return q; };
   const keep = quick(ICON.keep, i.keep ? 'Stop keeping' : 'Keep', { action: 'keep', id: i.id }); keep.setAttribute('aria-pressed', i.keep);
@@ -555,7 +582,7 @@ function lineUp() {
     if (key === shown) return;
     shown = key; box.replaceChildren(); if (!now && !next.length) return;
     const problem = trouble(), go = body => async () => { if (await act(body, problem)) load(); }, later = next[0]?.after;
-    const step = /step (\d+) of (\d+)/.exec(d.step), bar = step && el('i'); if (bar) bar.style.width = 100 * step[1] / step[2] + '%';
+    const step = /step (\d+) of (\d+)/.exec(d.step) || /(\d+)(%)/.exec(d.step), bar = step && el('i'); if (bar) bar.style.width = (step[2] === '%' ? step[1] : 100 * step[1] / step[2]) + '%';
     const stop = now && pillButton('Stop', false, go({ action: 'stop', id: now.id })); if (stop) stop.style.flex = 'none';
     box.append(list(...[
       now && el('div', 'under', el('div', 'line', el('div', '', el('div', 'words', now.prompt.length > 110 ? now.prompt.slice(0, 110) + '…' : now.prompt), el('div', 'sub', (d.step || 'Starting') + '. ' + long(Math.max(1, Math.round((Date.now() - new Date(now.started)) / 1000))) + ' so far')), stop), bar && el('div', 'meter', bar)),
@@ -589,8 +616,9 @@ function makeForm(bulk) {
   words.oninput = () => { want[key] = words.value; label(); };
   const card = (id, name, value, inside, act) => { const b = el('button', 'set', art(inside), el('span', 't', el('small', '', name), el('b', '', value))); b.type = 'button'; b.id = id; b.setAttribute('aria-haspopup', 'dialog'); b.onclick = () => act(b); return b; };
   const chip = (id, icon, value, name, act) => { const b = el('button', 'opt', svg(icon), el('span', '', value)); b.type = 'button'; b.id = id; b.setAttribute('aria-label', name + ': ' + value); b.setAttribute('aria-haspopup', 'dialog'); b.onclick = () => act(b); return b; };
-  const choose = (title, ways, k) => b => openMenu(b, title, ways, want[k], v => { want[k] = v; fill(); });
-  const looks = (id, name, k, from, icon) => { const now = from.find(x => x.id === want[k]); if (!now) want[k] = ''; return card(id, name, now?.name || 'Auto', now?.tones ? toneArt(now.tones) : icon, choose(name, [{ id: '', name: 'Auto', note: 'Leave it to your words', art: icon }, ...from.map(x => ({ ...x, art: x.tones ? toneArt(x.tones) : icon }))], k)); };
+  const lookArt = x => photo('/factory/file?look=' + x.id);
+  const choose = (title, ways, k, pics) => b => openMenu(b, title, ways, want[k], v => { want[k] = v; fill(); }, pics);
+  const looks = (id, name, k, from, icon) => { const now = from.find(x => x.id === want[k]); if (!now) want[k] = ''; return card(id, name, now?.name || 'Auto', now && k === 'look' ? lookArt(now) : icon, choose(name, [{ id: '', name: 'Auto', note: 'Leave it to your words', art: icon }, ...from.map(x => ({ ...x, art: k === 'look' ? lookArt(x) : icon }))], k, k === 'look')); };
   const options = () => {
     const can = d.engines.filter(e => e.kinds.includes(want.kind)), video = want.kind === 'video', who = d.characters.find(c => c.id === want.character);
     if (!who) want.character = '';
@@ -635,7 +663,7 @@ function makeForm(bulk) {
     const r = await act(body, problem); label();
     if (r?.warning) {
       problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, fill), pillButton(r.yes || 'Pay ' + r.price, true, () => { price = r.price; send(); }))); problem.hidden = false;
-    } else if (r) { fill(); if (bulk) { want.bulk = words.value = ''; location.hash = '/factory'; } load(); $('list').scrollTop = 0; }
+    } else if (r) { fill(); if (bulk) { want.bulk = words.value = ''; location.hash = '/factory/shots'; } load(); $('list').scrollTop = 0; }
   };
   const box = el('div', 'dock' + (bulk ? ' bulk' : ''), problem, told, el('div', 'composer', cards, el('div', 'says', words, go), chips));
   box.idea = text => { want[key] = words.value = text; label(); words.focus(); };
@@ -678,6 +706,101 @@ function gallery() {
   const update = d => { last = d; const n = kept().length; cut.hidden = !keptOnly || !n; go.textContent = 'Edit ' + n + (n === 1 ? ' shot' : ' shots'); draw(d); };
   return [[partsNav(), el('div', 'narrow', pair('Show', [['all', 'All'], ['kept', 'Kept']], keptOnly ? 'kept' : 'all', v => { keptOnly = v === 'kept'; update(last); })), cut, box], update];
 }
+// What is said in a finished reel. A line can be retyped or left out, then the reel is made again from the same footage.
+function reelLines(i) {
+  const box = el('div', 'lines'), drop = new Set(i.reel.drop), fix = { ...i.reel.fix }, problem = trouble(); box.hidden = true;
+  const go = pillButton('Make it again', true, async () => { go.disabled = true; const r = await act({ action: 'reel', ...i.reel, shape: i.shape, drop: [...drop], fix }, problem); if (r) { cutting.watch = r.id; location.hash = '/factory'; } else go.disabled = false; }); go.disabled = true;
+  call('/factory/lines?id=' + i.id).then(r => {
+    if (!r.lines?.length) return;
+    box.append(el('h2', '', 'What is said'), el('ol', '', ...r.lines.map((said, n) => {
+      const t = el('textarea'), b = el('button'), row = el('li', '', t, b); t.value = fix[n] ?? said; t.rows = 1; t.maxLength = 600; t.setAttribute('aria-label', 'Line ' + (n + 1)); b.type = 'button';
+      const show = () => { const off = drop.has(n); row.className = off ? 'gone' : ''; b.replaceChildren(svg(off ? ICON.again : ICON.x)); b.title = off ? 'Put back' : 'Leave out'; b.setAttribute('aria-label', b.title + ' line ' + (n + 1)); };
+      t.oninput = () => { if (t.value.trim() === said || !t.value.trim()) delete fix[n]; else fix[n] = t.value.trim(); go.disabled = false; };
+      b.onclick = () => { drop.has(n) ? drop.delete(n) : drop.add(n); go.disabled = false; show(); }; show(); return row;
+    })), el('div', 'sub', 'Fix a caption by typing over it. Leaving a line out cuts it from the video.'), problem, el('div', 'acts', go)); box.hidden = false;
+  }).catch(() => {});
+  return box;
+}
+// The finished reel and its raw footage go to an agent for what needs judgment.
+function reelMore(i) {
+  const ask = el('textarea', 'field'), problem = trouble(); ask.id = 'f-more-ask'; ask.maxLength = 2000; ask.placeholder = 'Show the house when I say it. Add music and an end card.';
+  const go = pillButton('Send to an agent', false, async () => { go.disabled = true; const r = await act({ action: 'edit', ids: [i.id], ask: ask.value }, problem); go.disabled = false; if (!r) return; if (SOLO) { problem.textContent = 'Started in a new chat in AgentDeck.'; problem.hidden = false; } else if (r.chat) location.hash = r.chat; });
+  return el('div', 'form', named('Add footage, music or graphics', ask, el('div', 'sub', 'An agent works on it in a new chat, with this reel and your raw footage.')), problem, el('div', 'acts', go));
+}
+// ---------- your footage into a reel ----------
+const cutting = { clips: [], captions: 'bold', shape: 'tall', pace: 'natural', frame: 'fill', title: '', drop: [], fix: {} };
+const CAPTIONS = [['bold', 'Bold'], ['box', 'Box'], ['clean', 'Clean'], ['none', 'None']];
+const PACES = { natural: 'Cuts long pauses and dead air. Never cuts into a word.', tight: 'Cuts shorter pauses too, for a faster reel.', whole: 'Keeps every second you filmed.' };
+const FITS = { fill: 'Fills the screen and trims the edges that do not fit.', whole: 'Shows all of your video, with a soft blur behind it.' };
+const caption = style => { const p = el('div', 'said ' + style, 'say it ', el('b', '', 'once')); p.setAttribute('aria-hidden', 'true'); return p; };
+// Parts of 8 MB, so a phone video of any length gets through. Adding goes one clip at a time and lives outside the page: leaving the tab does not stop it.
+const PART = 8 * 1024 * 1024; let adding = Promise.resolve(), redrawCut = () => {};
+function addClips(files) {
+  for (const file of files) {
+    if (cutting.clips.length >= 12) break;
+    const c = { name: file.name, part: 0 }; cutting.clips.push(c); cutting.drop = []; cutting.fix = {};
+    adding = adding.then(async () => {
+      try {
+        for (let at = 0; at < file.size || !at; at += PART) {
+          if (!cutting.clips.includes(c)) return;
+          const q = new URLSearchParams({ name: file.name, size: file.size, at, id: c.coming || '' }), r = await fetch('/factory/footage?' + q, { method: 'POST', headers: { 'X-AgentDeck': '1', 'Content-Type': 'application/octet-stream' }, body: await file.slice(at, at + PART).arrayBuffer() }).then(r => { if (!r.ok) throw 0; return r.json(); });
+          if (r.status) throw r.status;
+          c.coming = r.id; c.part = Math.min(1, (at + PART) / file.size); if (r.seconds) Object.assign(c, { id: r.id, seconds: r.seconds, wide: r.width > r.height }); redrawCut();
+        }
+        // Wide video in a tall reel loses most of the picture when it fills the screen, so it starts out shown whole.
+        if (cutting.clips[0] === c) { if (c.wide !== (cutting.shape === 'wide')) cutting.frame = 'whole'; redrawCut(); }
+      } catch (e) { cutting.clips = cutting.clips.filter(x => x !== c); cutting.problem = file.name + ': ' + (typeof e === 'string' ? e : 'It did not reach your PC. Try again.'); redrawCut(); }
+    });
+  }
+  redrawCut();
+}
+function reelPage() {
+  const stage = el('div', 'frame'), clips = el('div', 'clips'), styles = el('div', 'styles'), shape = el('div'), pace = el('div'), fit = el('div'), title = el('input', 'field'), problem = trouble(), told = el('div', 'sub'), box = el('div', 'cut'); let off = null;
+  const pick = () => { const f = el('input'); f.type = 'file'; f.multiple = true; f.accept = 'video/*,.mkv,.mov'; f.onchange = () => addClips(f.files); f.click(); };
+  const poster = c => '/factory/file?clip=' + c.id, first = () => cutting.clips.find(c => c.id);
+  const go = pillButton('Make reel', true, async () => {
+    go.disabled = true; const r = await act({ action: 'reel', clips: cutting.clips.map(c => c.id), captions: cutting.captions, shape: cutting.shape, pace: cutting.pace, frame: cutting.frame, title: cutting.title, drop: cutting.drop, fix: cutting.fix }, problem);
+    if (r) { Object.assign(cutting, { clips: [], title: '', drop: [], fix: {} }); title.value = ''; cutting.watch = r.id; await load(); } show();
+  });
+  title.id = 'r-title'; title.maxLength = 80; title.autocomplete = 'off'; title.placeholder = 'Shown for the first 3 seconds'; title.value = cutting.title; title.oninput = () => { cutting.title = title.value; look(); };
+  // The left side: the first frame, dressed the way the reel will be.
+  const look = () => {
+    const c = first(), at = { tall: [9 / 16, '46.3%', '72.4%', '15.6%', '6.15cqw'], square: [1, '50%', '83.3%', '7.4%', '6.15cqw'], wide: [16 / 9, '50%', '86.1%', '8.3%', '3.45cqw'] }[cutting.shape];
+    ['--r', '--x', '--y', '--t', '--k'].forEach((k, n) => stage.style.setProperty(k, at[n]));
+    if (!c) {
+      if (stage.querySelector('.drop')) return;
+      const b = el('button', 'drop', svg('<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.200v5.600l5-2.800z"/>'), el('b', '', off || (SOLO ? 'Drop your footage here' : 'Add your footage')), el('span', '', off ? '' : SOLO ? 'Or click to choose. Your PC cuts it, captions it and evens out the sound.' : 'Your PC cuts it, captions it and evens out the sound.')); b.type = 'button'; b.disabled = !!off; b.onclick = pick;
+      return stage.replaceChildren(b);
+    }
+    const whole = cutting.frame === 'whole', front = photo(poster(c)), back = whole ? photo(poster(c)) : null; front.className = whole ? 'whole' : ''; if (back) back.className = 'back';
+    stage.replaceChildren(...[back, front, cutting.title.trim() ? el('div', 'top', cutting.title.trim()) : null, cutting.captions === 'none' ? null : caption(cutting.captions)].filter(Boolean));
+  };
+  const small = (cls, name, icon, act) => { const b = el('button', cls, svg(icon)); b.type = 'button'; b.title = name; b.setAttribute('aria-label', name); b.onclick = act; return b; };
+  const show = () => {
+    const c = first(), coming = cutting.clips.some(c => !c.id), seconds = cutting.clips.reduce((a, c) => a + (c.seconds || 0), 0), choice = (k, options) => pair({ shape: 'Shape', pace: 'Pauses', frame: 'Fit' }[k], options, cutting[k], v => { cutting[k] = v; show(); box.querySelector('[data-k=' + k + '] [aria-pressed=true]')?.focus(); });
+    look();
+    clips.replaceChildren(...cutting.clips.map((c, n) => {
+      const out = small('off', 'Remove clip ' + (n + 1), ICON.x, () => { cutting.clips = cutting.clips.filter(x => x !== c); cutting.drop = []; cutting.fix = {}; show(); });
+      if (!c.id) { const bar = el('i'); bar.style.transform = 'scaleX(' + c.part + ')'; return el('div', 'coming', c.part < 1 ? Math.round(c.part * 100) + '%' : 'Checking', bar, out); }
+      return el('div', '', photo(poster(c)), c.seconds ? el('span', 'long', clock(c.seconds)) : null, n ? small('first', 'Move clip ' + (n + 1) + ' earlier', '<path d="M15 5l-7 7 7 7"/>', () => { cutting.clips.splice(n - 1, 0, cutting.clips.splice(n, 1)[0]); cutting.drop = []; cutting.fix = {}; show(); }) : null, out);
+    }), ...(cutting.clips.length < 12 ? [small('more-clips', 'Add clips', ICON.plus, pick)] : []));
+    clips.parentNode.hidden = !cutting.clips.length;
+    styles.replaceChildren(...CAPTIONS.map(([id, name]) => { const f = el('div', 'frame', photo(c ? poster(c) : '/factory/file?look=film'), id === 'none' ? null : caption(id)), b = el('button', '', f, name); b.type = 'button'; b.id = 'r-' + id; b.setAttribute('aria-pressed', id === cutting.captions); b.onclick = () => { cutting.captions = id; show(); $('r-' + id).focus(); }; return b; }));
+    shape.replaceChildren(choice('shape', SHAPES.map(([id, name]) => [id, name])));
+    pace.replaceChildren(choice('pace', [['natural', 'Natural'], ['tight', 'Tight'], ['whole', 'Keep all']]), el('div', 'sub', PACES[cutting.pace]));
+    fit.replaceChildren(choice('frame', [['fill', 'Fill the screen'], ['whole', 'Show it all']]), el('div', 'sub', FITS[cutting.frame]));
+    go.disabled = !!off || !c || coming;
+    told.textContent = off ? '' : coming ? 'Adding your footage' : !c ? 'Add your footage first.' : (seconds ? clock(seconds) + ' of footage. ' : '') + 'Free, and nothing leaves this PC.';
+    if (cutting.problem) { problem.textContent = cutting.problem; problem.hidden = false; cutting.problem = null; }
+  };
+  const part = (name, inside, k) => { const p = el('section', '', el('h2', '', name), inside); if (k) p.dataset[k === 't' ? 't' : 'k'] = k; p.setAttribute('aria-label', name); return p; };
+  title.setAttribute('aria-label', 'Title for the first seconds'); told.setAttribute('role', 'status');
+  box.append(stage, el('div', 'picks', part('Your clips, in order', clips), part('Captions', styles), part('Shape', shape, 'shape'), part('Pauses', pace, 'pace'), part('Fit', fit, 'frame'), part('Title', title, 't'), problem, el('div', 'make', go, told)));
+  box.ondragover = e => { e.preventDefault(); box.classList.add('over'); }; box.ondragleave = e => { if (!box.contains(e.relatedTarget)) box.classList.remove('over'); };
+  box.ondrop = e => { e.preventDefault(); box.classList.remove('over'); if (!off) addClips(e.dataTransfer.files); };
+  redrawCut = () => { if (box.isConnected) show(); }; show();
+  return [box, d => { if (d.reels !== off) { off = d.reels; stage.replaceChildren(); show(); } }];
+}
 function oneShot(id) {
   const media = el('div', 'shot'), side = el('div'), box = el('div', 'item-view', media, side); let file = null, shown = '';
   return [[box], d => {
@@ -689,16 +812,17 @@ function oneShot(id) {
       else media.replaceChildren(el('div', 'under', el('div', '', { stopped: 'This one was stopped.', failed: 'This could not be made.', working: 'Being made now.', waiting: 'Waiting its turn.' }[i.state]), i.note ? el('div', 'sub', i.note) : null));
     }
     const problem = trouble(), row = (name, detail, go) => link(name, detail, go), doIt = (body, after) => async () => { if (await act(body, problem)) after ? after() : load(); };
-    const remake = (price) => async () => { const r = await act({ action: 'again', id, price }, problem); if (r?.warning) { problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, () => problem.hidden = true), pillButton(r.yes || 'Pay ' + r.price, true, remake(r.price)))); problem.hidden = false; } else if (r) location.hash = '/factory'; };
+    const remake = (price) => async () => { const r = await act({ action: 'again', id, price }, problem); if (r?.warning) { problem.replaceChildren(el('div', '', r.warning), el('div', 'acts', pillButton('Cancel', false, () => problem.hidden = true), pillButton(r.yes || 'Pay ' + r.price, true, remake(r.price)))); problem.hidden = false; } else if (r) location.hash = i.reel ? '/factory' : '/factory/shots'; };
     const called = (from, id) => from.find(x => x.id === id)?.name.toLowerCase(), who = d.characters.find(c => c.id === i.character), done = i.state !== 'waiting' && i.state !== 'working';
     const save = i.file && !SOLO ? el('a', 'item', el('span', 'mid', 'Save to this phone'), svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>')) : null; if (save) { save.href = factoryFile(i, '&save=1'); save.download = ''; }
     const copyIt = pillButton('Copy words', false, () => copy(i.prompt, copyIt));
-    side.replaceChildren(...[list(el('div', 'under', el('div', 'words', i.prompt), el('div', 'sub', [i.maker, who?.name, called(d.looks, i.look), called(i.kind === 'video' ? d.moves : d.frames, i.camera), called(d.lights, i.light), i.kind === 'video' ? i.seconds + ' seconds' : null, i.took ? 'took ' + long(i.took) : null, i.cost ? 'cost ' + i.cost : null, i.seed ? 'seed ' + i.seed : null].filter(Boolean).join(', ')),
-        el('div', 'acts', i.file ? pillButton(i.keep ? 'Kept' : 'Keep', !i.keep, doIt({ action: 'keep', id })) : null, copyIt)), problem),
-      done ? list(...[row('Make another', 'Same words, new try', remake()), row('Change the words', '', () => { Object.assign(want, { kind: i.kind, prompt: i.prompt, character: who ? i.character : '', shape: i.shape, seconds: String(i.seconds), engine: i.engine, closeness: String(i.closeness), look: i.look || '', [i.kind === 'video' ? 'move' : 'frame']: i.camera || '', light: i.light || '', count: '1', from: null }); location.hash = '/factory'; }),
-        i.file && i.kind === 'image' ? row('Turn into a video', 'This picture is the first frame', () => { Object.assign(want, { kind: 'video', prompt: '', from: { id: i.id }, character: '', shape: i.shape, engine: 'auto', count: '1' }); location.hash = '/factory'; }) : null,
+    side.replaceChildren(...[list(el('div', 'under', el('div', 'words', i.prompt), el('div', 'sub', [i.maker, who?.name, called(d.looks, i.look), called(i.kind === 'video' ? d.moves : d.frames, i.camera), called(d.lights, i.light), i.seconds ? i.seconds + ' seconds' : null, i.took ? 'took ' + long(i.took) : null, i.cost ? 'cost ' + i.cost : null, i.seed && !i.reel ? 'seed ' + i.seed : null].filter(Boolean).join(', ')),
+        el('div', 'acts', i.file ? pillButton(i.keep ? 'Kept' : 'Keep', !i.keep, doIt({ action: 'keep', id })) : null, i.reel ? null : copyIt)), problem),
+      done ? list(...[i.reel ? row('Change the style', 'Captions, shape, pauses and title', () => { Object.assign(cutting, { clips: i.reel.clips.map(id => ({ id })), captions: i.reel.captions, pace: i.reel.pace, frame: i.reel.frame, title: i.reel.title, shape: i.shape, drop: i.reel.drop, fix: i.reel.fix }); location.hash = '/factory'; }) : row('Make another', 'Same words, new try', remake()), i.reel ? i.state === 'done' ? null : row('Make it again', '', remake()) : row('Change the words', '', () => { Object.assign(want, { kind: i.kind, prompt: i.prompt, character: who ? i.character : '', shape: i.shape, seconds: String(i.seconds), engine: i.engine, closeness: String(i.closeness), look: i.look || '', [i.kind === 'video' ? 'move' : 'frame']: i.camera || '', light: i.light || '', count: '1', from: null }); location.hash = '/factory/shots'; }),
+        i.file && i.kind === 'image' ? row('Turn into a video', 'This picture is the first frame', () => { Object.assign(want, { kind: 'video', prompt: '', from: { id: i.id }, character: '', shape: i.shape, engine: 'auto', count: '1' }); location.hash = '/factory/shots'; }) : null,
         i.file && i.kind === 'image' ? row('Save as a character', '', () => { want.newFrom = { id: i.id }; location.hash = '/factory/characters/new'; }) : null,
         save, i.file && d.onPc ? row('Show in folder', '', doIt({ action: 'show', id })) : null].filter(Boolean)) : null,
+      i.reel && i.file ? reelLines(i) : null, i.reel && i.file ? reelMore(i) : null,
       list(row(done ? 'Delete' : 'Take off the list', '', () => { if (!done || confirm('Delete this ' + (i.kind === 'video' ? 'clip' : 'picture') + ' from your PC?')) doIt({ action: 'remove', id }, () => location.hash = '/factory/gallery')(); }))].filter(Boolean));
   }];
 }
@@ -708,6 +832,12 @@ function drawFactory(d) {
     if (part === 'item') [nodes, update] = oneShot(id);
     else if (part === 'characters') [nodes, update] = id ? characterForm(id === 'new' ? undefined : id) : characterList();
     else if (part === 'gallery') [nodes, update] = gallery();
+    else if (!part) {
+      const cut = reelPage(), line = lineUp(), made = wall(12, i => i.reel), done = el('section', 'reels', el('h2', '', 'Your reels'), made[0]);
+      nodes = [partsNav(), line[0], cut[0], done]; update = x => { const own = x.items.find(i => i.id === cutting.watch); // the reel just asked for opens itself, unless the next one is already being put together
+        if (own && own.state !== 'waiting' && own.state !== 'working') { cutting.watch = null; if (!cutting.clips.length) { location.hash = '/factory/item/' + own.id; return; } }
+        cut[1](x); line[1](x); done.hidden = !x.items.some(i => i.reel && i.state !== 'waiting' && i.state !== 'working'); made[1](x); };
+    }
     else { const bulk = part === 'bulk', form = makeForm(bulk), rent = rentalCard(), line = lineUp(), made = wall(24, null, form[0].idea), parts = [form, rent, line, made]; nodes = [el('div', 'studio', partsNav(), el('div', 'canvas', rent[0], line[0], made[0]), form[0])]; update = x => { for (const p of parts) p[1](x); }; }
     $('page').replaceChildren(...nodes); factoryView = update;
   }
@@ -715,7 +845,7 @@ function drawFactory(d) {
 }
 const DRAW = { agents: drawAgents, routines: drawRoutines, usage: drawUsage, settings: drawSettings };
 function pageTitle(d) {
-  if (tab === 'factory') { const [part, id] = sub.split('/'); return part === 'item' ? 'Shot' : part === 'characters' && id ? d?.characters.find(c => c.id === id)?.name || 'New character' : 'Content Factory'; }
+  if (tab === 'factory') { const [part, id] = sub.split('/'); return part === 'item' ? (d?.items.find(i => i.id === id)?.reel ? 'Reel' : 'Shot') : part === 'characters' && id ? d?.characters.find(c => c.id === id)?.name || 'New character' : 'Content Factory'; }
   if (!sub) return TABS[tab][0];
   if (tab === 'settings') return sub === 'connections' ? 'Connections' : d?.groups[+sub]?.title || 'Settings';
   if (sub === 'new') return 'New routine';
