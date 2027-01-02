@@ -8,7 +8,8 @@ using AgentDeck;
 /// <summary>The phone app's API: who may change things, what it shows, and that an answer from the phone settles the card on the PC.</summary>
 internal static class PhoneChecks
 {
-    private const string Owner = "you@example.com";
+    private const string Owner = "you@example.com", Site = "https://pc.tail1.ts.net";
+    private static string? cookie;
     private static void Check(bool pass, string text) { if (!pass) throw new InvalidOperationException(text); Console.WriteLine("PASS: " + text); }
     private static WorkspaceSession Session(string chat) => new() { ProjectId = chat, Goal = "Test", Permission = "Ask", Needs = new(false, false, false, false, false, false, false, Tier.Light, ToolTarget.Embedded, Speech: true), Invoke = (_, _, _) => Task.FromResult("") };
 
@@ -18,11 +19,26 @@ internal static class PhoneChecks
     private static HttpRequestMessage Request(string path, object? body = null, string login = Owner, bool header = true)
     {
         var r = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, $"http://127.0.0.1:{MainWindow.RemotePort}{path}");
+        r.Headers.Host = new Uri(Site).Host;
         r.Headers.Add("Tailscale-User-Login", login);
+        r.Headers.Add("X-Forwarded-For", "100.99.1.2");
+        r.Headers.Add("Sec-Fetch-Site", "same-origin");
+        if (cookie is not null) r.Headers.Add("Cookie", $"{MainWindow.PhoneCookie}={cookie}");
         if (body is null) return r;
+        r.Headers.Add("Origin", Site);
         r.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, header ? "application/json" : "text/plain");
         if (header) r.Headers.Add("X-AgentDeck", "1");
         return r;
+    }
+
+    private static async Task Pair(MainWindow window, HttpClient http)
+    {
+        window.RemoteAddress = Site + "/";
+        window.OwnAddresses = () => [System.Net.IPAddress.Loopback, System.Net.IPAddress.Parse("100.99.1.1")];
+        window.Invoke("OpenPairing");
+        var code = window.Field<(string Code, DateTime Until, int Tries)?>("pairing")!.Value.Code;
+        using var paired = await http.SendAsync(Request("/pair", new { code }));
+        cookie = paired.Headers.GetValues("Set-Cookie").Single().Split(';')[0].Split('=')[1];
     }
 
     private static async Task ChecksAsync(MainWindow window, DeckStore store)
@@ -35,6 +51,7 @@ internal static class PhoneChecks
         window.RemotePeerTrusted = (_, _) => true; // stand in for the Tailscale service
         window.StartRemote();
         using var http = new HttpClient();
+        await Pair(window, http);
         async Task<(HttpStatusCode Code, JsonElement Json)> Call(HttpRequestMessage r)
         {
             using var reply = await http.SendAsync(r);
@@ -62,7 +79,7 @@ internal static class PhoneChecks
             Task<bool> Ask(string detail)
             {
                 WorkspaceSession.Current.Value = Session("a");
-                try { return window.AskInChatAsync("Run a command", detail, null, "key"); }
+                try { return window.AskInChatAsync("Run a command", detail, null, "key", phone: true); }
                 finally { WorkspaceSession.Current.Value = null; }
             }
             async Task<JsonElement> Waiting() => (await Call(Request("/chats"))).Json.GetProperty("asks").EnumerateArray().Single();
@@ -81,7 +98,7 @@ internal static class PhoneChecks
             card = await Waiting();
             id = card.GetProperty("id").GetString()!;
             Check(!card.GetProperty("canAllow").GetBoolean() && await Status("/answer", new { id, choice = "allow" }) != "" && !asked.IsCompleted, "An action too long to show in full cannot be allowed from the phone");
-            await Status("/answer", new { id, choice = "deny" });
+            window.Dispatcher.Invoke(() => { foreach (var b in FindButtons((System.Windows.Controls.StackPanel)window.FindName("Conversation"))) if ((b.Content as string) == "Deny") b.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); });
             await asked;
 
             Vault.Add(store, "site", "example.com", "me", "Saved-pass-7788");
@@ -236,10 +253,13 @@ internal static class PhoneChecks
         window.RemoteOwner = Owner;
         window.RemotePeerTrusted = (_, _) => true;
         window.StartRemote();
+        window.RemoteAddress = Site + "/";
+        window.OwnAddresses = () => [System.Net.IPAddress.Loopback, System.Net.IPAddress.Parse("100.99.1.1")];
+        window.Invoke("OpenPairing");
         var site = window.Field<List<Project>>("projects").Single(p => p.Id == "site");
         window.Invoke("BeginRun", site, store.Load<List<Entry>>("entries:site", []), new CancellationTokenSource(), false);
         WorkspaceSession.Current.Value = Session("site");
-        _ = window.AskInChatAsync("Run a command", "git push origin pricing-speed", "Publishes 3 commits to GitHub.", "key");
+        _ = window.AskInChatAsync("Run a command", "git push origin pricing-speed", "Publishes 3 commits to GitHub.", "key", phone: true);
         WorkspaceSession.Current.Value = null;
         var trip = window.Field<List<Project>>("projects").Single(p => p.Id == "trip");
         window.Invoke("BeginRun", trip, store.Load<List<Entry>>("entries:trip", []), new CancellationTokenSource(), false);
@@ -250,5 +270,12 @@ internal static class PhoneChecks
         var stop = Environment.GetEnvironmentVariable("AGENTDECK_PHONE_STOP")!;
         for (var i = 0; i < 1200 && !File.Exists(stop); i++) await Task.Delay(250);
         window.StopRemote();
+    }
+
+    private static IEnumerable<System.Windows.Controls.Button> FindButtons(System.Windows.DependencyObject root)
+    {
+        if (root is System.Windows.Controls.Button button) yield return button;
+        foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(root).OfType<System.Windows.DependencyObject>())
+            foreach (var nested in FindButtons(child)) yield return nested;
     }
 }

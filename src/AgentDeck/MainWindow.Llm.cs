@@ -176,6 +176,7 @@ public partial class MainWindow
             .Select(m => m.ViaOllama ? "Ollama · " + m.Label : m.Label))
         .Concat(settings.GoingDark && !ChatLocalOnly(TurnChat) ? roster.Models.Where(m => m.Completion &&
             GoingDark.Turn.IsVenice(m) && settings.OffModels?.Contains(m.Id) != true && settings.OffModels?.Contains(m.Name) != true).Select(m => m.Label) : [])
+        .Concat(AddedAgents().Select(a => AcpClient.Prefix + a.Name))
         .Distinct().ToArray();
 
     private void NewTeam(object sender, RoutedEventArgs e)
@@ -185,7 +186,7 @@ public partial class MainWindow
         body.Children.Clear();
         ComboBox Pick(string[] items, string selected) => new() { ItemsSource = items, SelectedItem = selected, Style = (Style)FindResource("DeckComboBox"), Margin = new Thickness(0, 4, 0, 4) };
         TextBlock Hint(string text) => new() { Text = text, Foreground = (Brush)FindResource("Muted"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
-        var choices = ModelChoices().Prepend(AgentKit.Auto).ToArray();
+        var choices = ModelChoices().Where(c => !AcpClient.IsPick(c)).Prepend(AgentKit.Auto).ToArray();
         var local = EffectiveRoster().Models.Where(m => m.Completion).Select(m => m.Label).ToArray();
         var planner = Pick(choices, AgentKit.Auto);
         var worker = Pick(local.Prepend(AgentKit.Auto).Prepend("None").ToArray(), AgentKit.Auto);

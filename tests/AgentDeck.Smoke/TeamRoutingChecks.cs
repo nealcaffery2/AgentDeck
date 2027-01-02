@@ -49,6 +49,31 @@ internal static class TeamRoutingChecks
         finally { Coordinator.Transport = null; }
     }
 
+    /// <summary>--team-live model: three saved agents on one real local model. One leads, one reads a file with its tool, one reviews. Nothing leaves this PC.</summary>
+    public static void Live(string name)
+    {
+        var folder = Directory.CreateTempSubdirectory("AgentDeck-team-live-").FullName;
+        var work = Directory.CreateDirectory(Path.Combine(folder, "work")).FullName;
+        File.WriteAllText(Path.Combine(work, "facts.txt"), "The Harbour Lamp opens at 06:40.\nIts keeper is called Oda.\n");
+        TestWindow.Run(folder, async (window, store) =>
+        {
+            var model = (await OllamaClient.DiscoverAsync(default)).First(m => m.Name == name);
+            var thinker = "Ollama · " + model.Name;
+            Use(window, new(false, false, [model]), Profile("d", "Director", thinker, "Plans and checks the work"), Profile("r", "Reader", thinker, "Reads files in the project folder"), Profile("i", "Inspector", thinker, "Checks results against the evidence"));
+            store.Save("project-run:live", new ProjectRunSettings("Automatic", 14, 100000, 0));
+            window.Invoke("SaveLeadership", "live", new ProjectLeadership(LeadershipMode.LeadDirected, Lead: "Director", Reviewer: "Inspector", Local: LocalPolicy.Strict));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var (status, notes) = await Send(window, store, new Project("live", "Live team", work, "", Agents: ["d", "r", "i"]), "Read the file facts.txt in the project folder and report the opening time and the keeper's name. Use one task.", []);
+            var run = store.Load<ObjectiveRun?>("objective:live", null);
+            Console.WriteLine($"{status} after {clock.Elapsed.TotalSeconds:0} s\n{notes}");
+            foreach (var s in run?.Steps ?? []) Console.WriteLine($"TASK {s.Task.Id} by {s.Assigned}: {s.Task.Status}; tools: {s.Tools}; {s.Task.Result?.ReplaceLineEndings(" ")}");
+            foreach (var e in run?.Events ?? []) Console.WriteLine($"  {e.Stage} | {e.Name} | {e.Detail[..Math.Min(150, e.Detail.Length)]}");
+            Console.WriteLine("ANSWER " + run?.Answer);
+            Check(run is { Status: "Completed", CloudCalls: 0 } && run.AuthorName == "Director" && run.Steps.All(s => s.Assigned != "Director" && s.Tools is not null and not "none") && run.Answer!.Contains("6:40") && run.Answer.Contains("Oda"),
+                "LIVE: the lead planned, another agent read the file with its tool, and the result came back to the lead for the answer");
+        }, new Settings(CodexPaused: true, ClaudePaused: true, SetupComplete: true, UpdateNotify: false, AutoSkills: false, PermissionMode: "Ask"), limit: TimeSpan.FromMinutes(4));
+    }
+
     // A real Swarm run with scripted models: who is called, as whom, in which session, and what each one has read.
     private static async Task SwarmAsync(MainWindow window, DeckStore store, List<Sent> sent)
     {
@@ -263,6 +288,17 @@ internal static class TeamRoutingChecks
         window.Field("roster", new Roster(true, false, [Qwen, Gemma]));
         (status, notes) = await Send(window, store, Team("t2", "q", "g"), ask, sent);
         Check(sent.Count == 0 && (status + notes).Contains("Opus"), "SCRIPTED: an unavailable named lead stops the run before anything is sent: " + status);
+
+        // One of the project's own agents in the lead seat, as itself.
+        Use(window, new(true, true, [Qwen, Gemma]), Profile("q", "Quill", "Ollama · qwen3.5:9b", "Writes short texts"), Profile("d", "Project Director", "Ollama · gemma:12b", "Plans"));
+        window.SetProjectsForTests(Team("t5", "q", "d"));
+        Check(window.PlanTeam(["q", "d"], new(), window.Effective(), false, "t5").Notes.Any(n => n.Contains("Project Director is on this team but does not lead it")), "An agent called Director is not the lead until it is chosen, and the person is told");
+        window.Invoke("SaveLeadership", "t5", new ProjectLeadership(LeadershipMode.LeadDirected, Lead: "Project Director", Reviewer: "Quill"));
+        (status, notes) = await Send(window, store, Team("t5", "q", "d"), ask, sent);
+        Check(sent.Where(s => s.Kind is "plan" or "synthesis").All(s => s.Model == "gemma:12b") && sent.Where(s => s.Kind is "task" or "review").All(s => s.Model == "qwen3.5:9b") && sent.Count(s => s.Kind == "task") == 2,
+            "SCRIPTED: a project agent chosen as lead plans and writes up, and the other agent does the tasks and the review (" + Who() + ") " + status + notes);
+        var kit = window.KitText(Profile("q", "Quill", "Ollama · qwen3.5:9b", "Writes short texts"), Team("t5", "q", "d"));
+        Check(kit.Contains("qwen3.5:9b") && kit.Contains("Can run now: yes") && kit.Contains("Left out: nothing") && kit.Contains("Writes short texts"), "The inspector shows an agent's model, tools, what was left out and its real instructions");
 
         // Same name twice, and a name a seat already has.
         Use(window, new(true, true, [Qwen, Gemma]), Profile("a", "Codex", "Ollama · qwen3.5:9b"), Profile("b", "Twin", "Ollama · qwen3.5:9b"), Profile("c", "Twin", "Ollama · gemma:12b"));

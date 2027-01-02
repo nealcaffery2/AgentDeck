@@ -77,7 +77,7 @@ def main():
     def asked(events):
         return [e["title"] for e in events if e["type"] == "ask" and e["ask"]]
 
-    send(type="init", source=sys.argv[1], home=home, endpoint=f"http://127.0.0.1:{server.server_port}/v1", model="m", api_key="k-test", ollama=False)
+    send(type="init", source=sys.argv[1], home=home, endpoint=f"http://127.0.0.1:{server.server_port}/v1", model="m", api_key="k-test", ollama=False, desktop=True)
     check(read()["type"] == "ready", "host loads the pinned Ultron source")
 
     ev = run("hello there", "Hi!", context="BACKGROUND-MARK")
@@ -89,6 +89,12 @@ def main():
     names = {t["function"]["name"] for t in body["tools"]}
     check({"open_app", "web_search", "find_files", "browser_open"} <= names and not names & {"check_email", "draft_email", "bugbounty_recon", "desktop_type", "sentinel_mode", "read_screen"},
           "only supported tools are offered; desktop control and bug bounty are off")
+    source = HOST.read_text(encoding="utf-8")
+    check(not any(n.startswith("desktop_") for n in names) and not any(w in source for w in ("desktop_control", "guard_input", "DRIVES_APP", "desktop_click")),
+          "with desktop work allowed there is still no desktop_* tool or driver: AgentDeck's computer_* tools are the only way")
+    deck = [{"name": "computer_action", "description": "d", "inputSchema": {"type": "object", "properties": {"action": {"type": "string"}}}}]
+    ev = run("click it", ("computer_action", {"action": "click"}), "Done.", tools=deck)
+    check(any(e["type"] == "call" and e["name"] == "computer_action" for e in ev) and not any(e["type"] == "ask" for e in ev), "computer use goes back to AgentDeck, which asks for itself")
 
     ev = run("say hi in Spanish", "Hola. Let me know if you want more!")
     check(len(seen) == 1 and ev[-1]["text"].count("Hola") == 1, "a closing 'let me know' does not make the model answer twice")
@@ -111,6 +117,7 @@ def main():
 
     ev = run("tidy up", ("open_app", {"name": "powershell"}), "ok", allow=False)
     check(asked(ev) == ["Open the app powershell?"], "an app the user did not name asks first")
+    check([e["phone"] for e in ev if e["type"] == "ask"] == [True], "opening an app is one small step, so the paired phone may allow it too")
     ev = run("open facebook in edge", ("open_app", {"name": "Microsoft Edge"}), "ok")
     check(not asked(ev) and [e["ok"] for e in ev if e.get("phase") == "end"] == [False] and "Browser tab" in json.dumps(seen[-1][1]),
           "an outside browser is never launched: websites go to AgentDeck's Browser tab")
@@ -118,8 +125,9 @@ def main():
     check(not any(e["type"] == "tool" for e in ev) and "unknown tool" in json.dumps(seen[-1][1]), "a tool that was not offered is refused")
 
     ev = run("please restart", ("power", {"action": "restart"}), "Fine.", allow=False)
-    check(asked(ev) == ["Ultron: power?"] and "restart the PC" in [e for e in ev if e["type"] == "ask" and e["ask"]][0]["detail"]
+    check(asked(ev) == ["Watts: power?"] and "restart the PC" in [e for e in ev if e["type"] == "ask" and e["ask"]][0]["detail"]
           and ev[-1]["text"] == "Fine." and not any(e.get("ok") for e in ev if e["type"] == "tool"), "restart waits for Allow and a decline does nothing")
+    check([e["phone"] for e in ev if e["type"] == "ask"] == [False], "only this PC may allow a restart")
 
     ev = run("remember that I like tea", ("remember", {"fact": "likes tea"}), "Saved.")
     check([e["ok"] for e in ev if e.get("phase") == "end"] == [True] and not asked(ev), "memory the user asked for is saved without a card")
@@ -143,12 +151,8 @@ def main():
     skyrim = {"skyrim_find", "skyrim_tool_help", "skyrim_call"}
     offered = lambda: {t["function"]["name"] for t in seen[0][1]["tools"]}
     system = lambda: seen[0][1]["messages"][0]["content"]
-    ev = run("patch my skyrim", ("skyrim_call", {"tool": "hc_write", "args": {"x": 1}}), "ok", speaker="Jarvis")
-    check(not offered() & skyrim and "skyrim" not in system().lower() and "open_app" in offered(), "Jarvis gets Ultron's tools without the Skyrim ones or their guide text")
-    check(not any(e["type"] == "tool" for e in ev) and "unknown tool" in json.dumps(seen[-1][1]) and "WROTE" not in json.dumps(seen[-1][1]), "a Skyrim call made for Jarvis is refused")
-    check("You are Jarvis, the user's primary agent" in system() and "You are Ultron" not in system(), "Jarvis keeps his name in the worker's guide")
     run("hi", "Hello")
-    check(skyrim <= offered() and "You are Ultron, the user's primary agent" in system() and "You are Jarvis" not in system(), "the next message to Ultron has his name and his Skyrim tools again")
+    check(skyrim <= offered() and "You are Watts, the user's primary agent" in system() and "Jarvis" not in system() and "You are Ultron" not in system(), "one assistant: Watts, with every tool of the engine")
 
     # Subscription bridge: no endpoint; every model turn comes back to AgentDeck as a "complete" event.
     bridged = subprocess.Popen([sys.executable, str(HOST)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
@@ -193,6 +197,22 @@ def main():
                                   ("a.evil.example", "open a page", False), ("youtube.evil.example", "open youtube", False),
                                   ("youtube.com.evil.example", "open youtube.com", False), ("notpython.org", "open python.org", False), ("", "open", False)]:
         check(module.named(host_name, said) is want, f"named({host_name!r}, {said!r}) is {want}")
+
+    import httpx
+
+    asked_body = {"messages": [], "reasoning_effort": "none"}
+    for size, able, want in [(35e9, True, None), (9e9, True, "none"), (35e9, False, "none"), (None, False, "none")]:
+        shown = {"capabilities": ["tools", *(["thinking"] if able else [])], "model_info": {"general.parameter_count": size}} if size else ValueError("no answer")
+
+        def respond(request, shown=shown):
+            if isinstance(shown, Exception):
+                raise shown
+            check(request.url.path == "/api/show", "the model is looked up in Ollama")
+            return httpx.Response(200, json=shown)
+
+        fake = type("H", (), {"Client": lambda **k: httpx.Client(transport=httpx.MockTransport(respond)), "Timeout": httpx.Timeout})
+        body = module.Model(fake, "http://127.0.0.1:1/v1", "m", None, True)._body(asked_body)
+        check(body.get("reasoning_effort") == want and body["max_tokens"] == (4096 if want else 12000), f"size {size}, can think {able}: effort {want or 'left to the model'}")
 
     host.stdin.close()
     check(host.wait(15) == 0, "host exits when AgentDeck closes its input")

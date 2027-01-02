@@ -60,12 +60,12 @@ public partial class MainWindow
             ComposerStatus.Text = $"{agent.Name} uses a cloud model. Choose a local model or select Venice for one-time approval.";
     }
 
-    private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps)
+    private bool ConfirmDarkTurn(GoingDark.Turn turn, Project chat, string? thinker, bool apps, AgentProfile? agent = null)
     {
         if (!GoingDark.Turn.Dark(settings.GoingDark) || GoingDark.Turn.Cloud(chat.Id)) return true;
         var selected = Thinker.Parse(thinker);
         var remote = selected?.Cloud == true || thinker == "Hermes" && !HermesClient.OnThisPc(HermesSettings)
-            || thinker == "Ultron" && !UltronClient.OnThisPc(UltronSettings);
+            || thinker == "Ultron" && !UltronClient.OnThisPc(UltronFor(agent));
         var named = selected?.Model is { } model ? roster.Models.FirstOrDefault(m => m.Name == model || m.Label == model || m.Id == model) : null;
         if (named != null && GoingDark.Turn.IsVenice(named))
         {

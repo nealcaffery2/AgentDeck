@@ -16,6 +16,9 @@ internal sealed record LocalModel(string Name, string[] Capabilities, string? Fa
     public string? Digest { get; init; }
     internal int ResidentContext { get; init; }
     internal long ResidentVram { get; init; }
+    /// <summary>The model's own shape, for ModelMemory: cache bytes per token and number of layers. 0 when it does not say.</summary>
+    internal long KvBytesPerToken { get; init; }
+    internal int Layers { get; init; }
     internal long SampledAt { get; init; }
     /// <summary>Set for a model served by an OpenAI-compatible server on this PC (LocalServers).</summary>
     public OpenAiServer? Server { get; init; }

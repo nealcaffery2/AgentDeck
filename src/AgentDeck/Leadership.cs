@@ -27,7 +27,7 @@ internal enum LeadRole { Lead, Worker, Advisor, Verifier }
 internal sealed record ModelCandidate(string Choice, Agent Harness, string? ModelId, string Label, bool Cloud,
     PickStatus Status = PickStatus.Available, string? Reason = null, double Parameters = 0, bool Premium = false)
 {
-    /// <summary>Provider family used for "stop using Claude" style rules: claude, codex, gemini, grok, droid, ultron, hermes, local.</summary>
+    /// <summary>Provider family used for "stop using Claude" style rules: claude, codex, gemini, grok, droid, ultron, hermes, added agents, local.</summary>
     public string Family => Leadership.FamilyOf(Harness);
     public bool Usable => Status == PickStatus.Available;
 }
@@ -50,13 +50,15 @@ internal sealed record OrchestrationDirective(
     DirectiveScope Scope = DirectiveScope.Project,
     string Task = "",               // new work to run after applying, if the message also carried some; never a piece of a consumed clause
     string[]? Allow = null,         // provider families to allow again (Mission Control); never from untrusted text
-    string ReviewOf = "");          // with Reviewer: what to review ("what Claude wrote", "the parser changes"); empty means the latest answer
+    string ReviewOf = "",           // with Reviewer: what to review ("what Claude wrote", "the parser changes"); empty means the latest answer
+    string[]? Escalate = null);     // Mission Control only: the subscriptions the lead may hand a task to while local models come first; empty clears it
 
 /// <summary>A project's leadership policy, saved per project family under project-lead:{family}.</summary>
 internal sealed record ProjectLeadership(
     LeadershipMode Mode = LeadershipMode.Automatic, string? Lead = null, string[]? Workers = null, string? Advisor = null,
     string? Reviewer = null, LocalPolicy Local = LocalPolicy.Any, string[]? Stopped = null, int AdvisorCalls = Leadership.DefaultAdvisorCalls,
-    bool Headroom = false, DirectiveScope Scope = DirectiveScope.Project, int Version = 0, DateTimeOffset? Changed = null, string? Why = null)
+    bool Headroom = false, DirectiveScope Scope = DirectiveScope.Project, int Version = 0, DateTimeOffset? Changed = null, string? Why = null,
+    string[]? Escalate = null) // with LocalPolicy.Prefer: provider families a planned task may go to at once, inside the cloud call limit
 {
     public bool Stops(string family) => Stopped?.Contains(family, StringComparer.OrdinalIgnoreCase) == true;
 }
@@ -72,7 +74,7 @@ internal static partial class Leadership
     public static string FamilyOf(Agent harness) => harness switch
     {
         Agent.Claude => "claude", Agent.Codex => "codex", Agent.Gemini => "gemini", Agent.Grok => "grok", Agent.Droid => "droid",
-        Agent.Ultron => "ultron", Agent.Hermes => "hermes", _ => "local",
+        Agent.Ultron => "ultron", Agent.Hermes => "hermes", Agent.Acp => "added agents", _ => "local",
     };
 
     /// <summary>Maps a family word the user typed ("Claude", "anthropic", "GPT", "OpenAI", "cloud") to provider families.</summary>
@@ -82,7 +84,7 @@ internal static partial class Leadership
         "codex" or "gpt" or "openai" or "chatgpt" => ["codex"],
         "gemini" or "google" => ["gemini"],
         "grok" or "xai" => ["grok"],
-        "cloud" or "cloud models" or "paid" or "premium" => ["claude", "codex", "gemini", "grok", "droid"],
+        "cloud" or "cloud models" or "paid" or "premium" => ["claude", "codex", "gemini", "grok", "droid", "added agents"],
         _ => [],
     };
 
@@ -95,13 +97,14 @@ internal static partial class Leadership
         if (name.Length < 2) return null;
         var alias = name.ToLowerInvariant() switch
         {
-            "gpt" or "openai" or "chatgpt" => "codex", "gemini" => "gemini cli", "grok" => "grok build", "claude code" => "claude",
+            "gpt" or "openai" or "chatgpt" => "codex", "gemini" => "gemini cli", "grok" => "grok build", "claude code" => "claude", "watts" or "jarvis" => "ultron",
             var n => n,
         };
         bool Has(string? text, string word) => text is not null && Regex.IsMatch(text, @"(?<![a-z0-9])" + Regex.Escape(word) + @"(?![a-z])", RegexOptions.IgnoreCase);
         // A usable candidate wins over an unusable one with the same name, so a paused duplicate never hides a ready one.
         IEnumerable<ModelCandidate> Ordered(IEnumerable<ModelCandidate> found) => found.OrderByDescending(c => c.Usable).ThenByDescending(c => c.Parameters);
-        return Ordered(catalog.Where(c => c.Choice.Equals(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Equals(alias, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
+        return Ordered(catalog.Where(c => c.Choice.Equals(name, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
+            ?? Ordered(catalog.Where(c => c.Choice.Equals(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Equals(alias, StringComparison.OrdinalIgnoreCase))).FirstOrDefault()
             ?? Ordered(catalog.Where(c => c.Cloud && (Has(c.Choice, alias) || Has(c.ModelId, alias) || Has(c.Label, alias)))).FirstOrDefault()
             ?? Ordered(catalog.Where(c => !c.Cloud && (c.Choice.Contains(alias, StringComparison.OrdinalIgnoreCase) || c.Label.Contains(alias, StringComparison.OrdinalIgnoreCase)))).FirstOrDefault();
     }
@@ -148,6 +151,7 @@ internal static partial class Leadership
         if (d.Allow is { Length: > 0 } allow)
             next = next with { Stopped = (next.Stopped ?? []).Except(allow, StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } rest ? rest : null };
         if (d.Headroom) next = next with { Headroom = true };
+        if (d.Escalate is { } escalate) next = next with { Escalate = escalate.Length > 0 ? escalate.Distinct().ToArray() : null };
 
         ModelCandidate? Pick(string? typed, LeadRole role)
         {
@@ -243,7 +247,7 @@ internal static partial class Leadership
         var claude = named.Select(Find).OfType<ModelCandidate>().Where(c => c is { Harness: Agent.Claude, ModelId: not null } && Fits(c)).ToArray();
         if (claude.Length > 0 && list.Any(p => p.Agent == Agent.Claude))
         {
-            list.RemoveAll(p => p.Agent == Agent.Claude && p.CloudModel is null && !named.Contains(p.Name));
+            list.RemoveAll(p => p.Agent == Agent.Claude && p.AgentId is null && p.CloudModel is null && !named.Contains(p.Name));
             list.AddRange(claude.Select(c => new ObjectiveProvider(Agent.Claude, c.Choice, null, c.ModelId)));
         }
         foreach (var name in named.Where(n => list.All(p => p.Name != n)))
@@ -266,7 +270,7 @@ internal static partial class Leadership
         foreach (var worker in (policy.Workers ?? []).Where(w => list.All(p => p.Name != w)))
             notes.Add($"{worker} is not available as a worker ({Why(worker).TrimEnd('.')}); other eligible workers take its tasks.");
         return (list.ToArray(), new RunLeadership(policy.Mode, policy.Lead, policy.Workers, policy.Advisor, policy.Reviewer, policy.Stopped,
-            localOnly ? LocalPolicy.Strict : policy.Local, policy.AdvisorCalls), null, notes.ToArray());
+            localOnly ? LocalPolicy.Strict : policy.Local, policy.AdvisorCalls, localOnly ? null : policy.Escalate), null, notes.ToArray());
     }
 
     /// <summary>One plain paragraph: who leads, advises, works and reviews, and the spending and locality rules.</summary>
@@ -280,13 +284,13 @@ internal static partial class Leadership
                 LeadershipMode.LeadDirected => $"{Name(p.Lead)} leads: it plans, checks the workers' results and writes the final answer.",
                 LeadershipMode.Advisor => $"{Name(p.Advisor)} advises at planning and final review only (at most {Math.Clamp(p.AdvisorCalls, 0, MaxAdvisorCalls)} calls per run); " +
                     (p.Lead is null ? "a cheaper model chosen by AgentDeck does the work." : $"{Name(p.Lead)} does the work."),
-                _ => "Automatic: AgentDeck (Ultron when it is on) picks the lead and the workers for each part.",
+                _ => "Automatic: AgentDeck (Watts when it is on) picks the lead and the workers for each part.",
             },
         };
         if (p.Workers is { Length: > 0 } w) parts.Add($"Preferred workers: {string.Join(", ", w.Select(Name))}.");
         if (p.Reviewer is not null) parts.Add($"{Name(p.Reviewer)} reviews independently and read-only.");
         if (p.Local == LocalPolicy.Strict) parts.Add("Local only: nothing leaves this PC.");
-        else if (p.Local == LocalPolicy.Prefer) parts.Add("Local models first; cloud only after a local attempt fails.");
+        else if (p.Local == LocalPolicy.Prefer) parts.Add("Local models first; cloud only after a local attempt fails." + (p.Escalate is { Length: > 0 } e ? $" The lead may also give a task straight to {string.Join(" or ", e)}, on your subscription and inside the cloud call limit." : ""));
         if (p.Stopped is { Length: > 0 } s) parts.Add($"No new calls to: {string.Join(", ", s)}.");
         if (p.Headroom) parts.Add("You said you have usage to spare; AgentDeck still keeps premium models off routine work and does not treat that as a measured quota.");
         parts.Add(p.Scope switch { DirectiveScope.Task => "For this request only.", DirectiveScope.Standing => "Saved as your standing preference.", _ => "For this project." });

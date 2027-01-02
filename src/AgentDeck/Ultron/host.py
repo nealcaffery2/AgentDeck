@@ -39,19 +39,10 @@ DROP = {
 }
 READS = {
     "get_weather", "web_search", "recall", "system_status", "startup_apps", "find_files", "browser_read",
-    "desktop_elements", "read_clipboard",
+    "read_clipboard",
 }
 DRIVES_PAGE = {"browser_click", "browser_type", "browser_key"}
-DRIVES_APP = {"desktop_click", "desktop_type", "desktop_keys"}
-# Keys and clicks here could run any command, change the system, or press Allow on AgentDeck's own approval card.
-NEVER_DRIVE = {
-    "agentdeck", "cmd", "powershell", "pwsh", "powershell_ise", "windowsterminal", "wt", "conhost", "openconsole", "wsl", "bash",
-    "mintty", "alacritty", "wezterm-gui", "explorer", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost",
-    "regedit", "taskmgr", "mmc", "consent", "credentialuibroker", "systemsettings", "code", "cursor", "devenv", "claude", "codex",
-    "python", "pythonw", "node",
-}
-
-
+PHONE = {"open_website", "browser_open", "open_app", "media_control"}  # one small step each, shown in full: the user's paired phone may allow it too
 def send(**event):
     _out.write(json.dumps(event, ensure_ascii=False) + "\n")
     _out.flush()
@@ -75,47 +66,6 @@ def named(host, said):
         return True
     labels = base.split(".")
     return len(labels) == 2 and labels[1] == "com" and len(labels[0]) > 2 and labels[0] in words
-
-
-def guard_input(desktop):
-    """Last check on the real mouse and keyboard, at the moment they act.
-
-    Windows can refuse to bring the target window to the front (for one, right after the user clicked Allow in AgentDeck). The
-    click or keys would then land in whatever is on top, so each one looks at the window that would receive it.
-    """
-    import ctypes
-    from ctypes import wintypes
-
-    import psutil
-
-    user32 = ctypes.WinDLL("user32")
-    user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
-    user32.GetForegroundWindow.restype = wintypes.HWND
-    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-
-    def check(hwnd):
-        pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        app = psutil.Process(pid.value).name().lower().removesuffix(".exe") if pid.value else "an unknown window"
-        if not pid.value or app in NEVER_DRIVE:
-            raise RuntimeError(f"Stopped: {app} was in front, so nothing was clicked or typed. Ask the user to bring the right window forward.")
-
-    click, press, type_text = desktop.click_at, desktop.press, desktop.type_text
-
-    def click_at(x, y, **kwargs):
-        check(user32.WindowFromPoint(wintypes.POINT(int(x), int(y))))
-        click(x, y, **kwargs)
-
-    def guarded_press(combo):
-        check(user32.GetForegroundWindow())
-        press(combo)
-
-    def guarded_type(text):
-        for line in re.split(r"(\n)", text):  # checked again on every line: Enter can open another window
-            check(user32.GetForegroundWindow())
-            type_text(line)
-
-    desktop.click_at, desktop.press, desktop.type_text = click_at, guarded_press, guarded_type
 
 
 def startup_entries():
@@ -162,7 +112,7 @@ class Model:
     """
 
     def __init__(self, httpx, endpoint, name, key, ollama, bridge=None):
-        self._httpx, self._name, self._ollama, self._bridge = httpx, name, ollama, bridge
+        self._httpx, self._name, self._ollama, self._bridge, self._thinks = httpx, name, ollama, bridge, None
         self.connect(endpoint, key)
         self.reset()
 
@@ -178,12 +128,32 @@ class Model:
     def __getattr__(self, name):
         return getattr(self._httpx, name)
 
+    def _thinking(self):
+        """True for a local model that can think and is big enough to gain from it. Asked once.
+
+        shortcut: 20B is where our job tests split (a 35B went from 15 of 22 right to 22 of 24; a 9B gained nothing and sometimes
+        returned an empty answer). Make it a setting if a smaller model proves otherwise.
+        """
+        if self._thinks is None:
+            self._thinks = False
+            try:
+                with self._client() as client:
+                    shown = client.post(self._url.removesuffix("/v1/chat/completions") + "/api/show", json={"model": self._name}, timeout=15).json()
+                self._thinks = "thinking" in (shown.get("capabilities") or []) and (shown.get("model_info") or {}).get("general.parameter_count", 0) >= 20e9
+            except Exception:
+                pass  # an unknown model answers without thinking, as before
+        return self._thinks
+
     def _body(self, body):
         body = {**body, "model": self._name, "max_tokens": 4096}
         if body.get("stream"):
             body["stream_options"] = {"include_usage": True}
         if not self._ollama:
             body.pop("reasoning_effort", None)  # only some providers know it, and others refuse the request
+        elif self._thinking():
+            # Upstream sends "none". No level at all means the model's own default: templates refuse different names (Holo4 has no "high").
+            body.pop("reasoning_effort", None)
+            body["max_tokens"] = 12000  # covers thinking and answer
         # Some chat templates refuse a system message that is not first.
         system = [m["content"] for m in body["messages"] if m.get("role") == "system"]
         rest = [m for m in body["messages"] if m.get("role") != "system"]
@@ -259,7 +229,6 @@ class Host:
     def __init__(self, brain, browser, config):
         self.brain, self.browser, self.config = brain, browser, config
         self.task, self.offered, self.deck = {}, [], {}
-        self.speaker = "Ultron"
         self.agreed, self.refused, self.declined, self.calls = set(), set(), False, 0
         self._run_tool = brain._run_tool
         import httpx
@@ -290,11 +259,6 @@ class Host:
             pc_control._startup_entries = startup_entries
             pc_control._PROTECTED.add("agentdeck")
             found = [pc_control, browser_control, assistant_tools]
-            if self.config.get("desktop"):
-                from ultron.server import desktop_control
-
-                guard_input(desktop_control)
-                found.append(desktop_control)
             if self.carl:
                 found.append(SimpleNamespace(__name__="housecarl", NAMES=housecarl.NAMES, TOOLS=housecarl.TOOLS, run=self.skyrim))
             self._upstream_modules = found
@@ -315,7 +279,7 @@ class Host:
     def guide(self):
         names = {t["function"]["name"] for t in self.offered}
         return (
-            f"You are {self.speaker}, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
+            "You are Watts, the user's primary agent inside AgentDeck on their Windows PC. Do what the user asks with your tools, every step, "
             "in order, then say briefly what happened. Never claim something was done, opened, saved or found unless a tool result says so. "
             "When no tool is needed, answer directly from what you know. Use web_search for anything current and get_weather for weather. "
             "The tools offered to you now are the ones you have. If earlier replies in this chat said a tool was missing or something could not be "
@@ -351,13 +315,13 @@ class Host:
             self.model.connect(answer["endpoint"], answer["api_key"])
         return answer
 
-    def ask(self, title, detail="", ask=True):
+    def ask(self, title, detail="", ask=True, phone=False):
         """(allowed, why not). ask=False still lets a read-only agent refuse the action."""
         if title in self.agreed:
             return True, ""
         if (title, detail) in self.refused:  # small models try again; the user should not have to say no twice
             return False, "Error: the user already declined this. Stop and tell the user it was not done."
-        send(type="ask", title=title, detail=detail[:2000], ask=ask)
+        send(type="ask", title=title, detail=detail[:2000], ask=ask, phone=phone and len(detail) <= 2000)
         answer = self.reply()
         if answer.get("ok"):
             return True, ""
@@ -370,16 +334,6 @@ class Host:
         text = self.reply().get("text") or ""
         return text if text.startswith("Error:") else {"untrusted": f"AgentDeck's {name}", "data": text}
 
-    def _app(self, args):
-        """Process name of the window a desktop tool would act on."""
-        import psutil
-        import uiautomation as auto
-        from ultron.server import desktop_control
-
-        with auto.UIAutomationInitializerInThread():
-            window = desktop_control._window(str(args.get("app") or ""))
-            return psutil.Process(window.ProcessId).name().lower().removesuffix(".exe") if window else ""
-
     def _site(self):
         worker = self.browser._worker
         return (urlparse(worker.call(lambda w: w._page().url)).hostname or "") if worker else ""
@@ -388,15 +342,6 @@ class Host:
         """Why this call must not run, or None. Asks AgentDeck where the user's own words do not cover the action."""
         if name in READS or name in self.deck:
             return None  # AgentDeck's own tools ask for themselves
-        if name in DRIVES_APP:
-            app = self._app(args)
-            if not app:
-                return "Error: no window found for that app. Is it open?"
-            if app in NEVER_DRIVE:
-                return f"Error: AgentDeck does not let {self.speaker} click or type in {app}. Tell the user what to do there instead."
-            if "win" in re.split(r"[+\s]+", str(args.get("keys") or "").lower()):
-                return "Error: Windows-key shortcuts are not allowed."
-            return self._once(f"Use the app {app} on this PC?", said)
         if name in DRIVES_PAGE:
             site = self._site()
             # Naming the site is the permission, as for AgentDeck's own browser. Buying, sending and deleting still ask below.
@@ -409,7 +354,7 @@ class Host:
                 return None  # unknown names get their error from skyrim()
             ok, why = self.ask(f"houseCARL: {tool.removeprefix('housecarl_').replace('_', ' ')}?", json.dumps(args.get("args") or {}, ensure_ascii=False))
             return None if ok else why
-        ask, title = False, f"Ultron: {name.replace('_', ' ')}"
+        ask, title = False, f"Watts: {name.replace('_', ' ')}"
         if name in ("open_website", "browser_open"):
             raw = str(args.get("url_or_search") or args.get("url") or "").strip()
             if name == "browser_open" or ("." in raw.split(" ")[0] and " " not in raw):
@@ -421,7 +366,7 @@ class Host:
                 return ("Error: websites open in AgentDeck's own Browser tab, not an outside browser. "
                         + ("Use browser_open." if "browser_open" in self.deck else "Tell the user to ask again naming the site, e.g. 'open facebook.com in the browser'."))
             ask, title = app.lower().strip() not in said.lower(), f"Open the app {app}?"
-        ok, why = self.ask(title, json.dumps(args, ensure_ascii=False), ask)
+        ok, why = self.ask(title, json.dumps(args, ensure_ascii=False), ask, phone=name in PHONE)
         return None if ok else why
 
     def _once(self, title, said, ask=True):
@@ -445,7 +390,7 @@ class Host:
                 if held is not None:  # upstream prepared it and waits for a spoken yes: ask on a card instead
                     detail = re.sub(r"\s*Say yes[^.]*\.?\s*$", "", held.get("say", ""))
                     ok = held["action"] in ("browser_goto", "open_url")  # refuse() has just asked about this very site
-                    ok, why = (True, "") if ok else self.ask(f"Ultron: {held['action'].replace('_', ' ')}?", detail)
+                    ok, why = (True, "") if ok else self.ask(f"Watts: {held['action'].replace('_', ' ')}?", detail)
                     result = self.brain._approved(conv, held, "yes") if ok else why
         except Exception as exc:
             result = f"Error: {exc}"
@@ -462,9 +407,6 @@ class Host:
         self.brain._FINAL.clear()
         self.deck = {t["name"]: t for t in task.get("tools") or []}
         drop = DROP | set(self.deck) | set(task.get("drop") or [])
-        self.speaker = "Jarvis" if task.get("speaker") == "Jarvis" else "Ultron"  # set on every message: both share this worker
-        if self.speaker == "Jarvis":
-            drop |= housecarl.NAMES  # Skyrim modding stays with Ultron; gated() refuses what is not offered
         upstream = [*self.brain.TOOLS, *(t for m in self.modules()[1:] for t in m.TOOLS)]
         if task.get("screen_only"):
             upstream = [t for t in upstream if t["function"]["name"] == "open_app"]
@@ -492,7 +434,7 @@ def load(config):
     logging.basicConfig(level=logging.CRITICAL)  # upstream logs prompts and tool results at WARNING
     os.environ["OPENJARVIS_HOME"] = config["home"]  # upstream's name for its data folder, kept from OpenJarvis
     os.environ["ULTRON_DISABLE_BUGBOUNTY"] = "1"
-    os.environ["ULTRON_DISABLE_DESKTOP_CONTROL"] = "" if config.get("desktop") else "1"
+    os.environ["ULTRON_DISABLE_DESKTOP_CONTROL"] = "1"  # the only desktop driver is AgentDeck's computer_* tools
     sys.path.insert(0, os.path.join(config["source"], "src"))
     from ultron.server import browser_control, ultron_brain
 
