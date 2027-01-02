@@ -15,6 +15,7 @@ public partial class MainWindow
 {
     // Tests and a second copy set AGENTDECK_REMOTE_PORT so they do not fight the installed app for the port.
     internal static readonly int RemotePort = int.TryParse(Environment.GetEnvironmentVariable("AGENTDECK_REMOTE_PORT"), out var port) && port is > 1024 and < 65536 ? port : 47821;
+    private const string PhonePolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     private HttpListener? remote;
 
     // Only the tailnet account that turned phone access on: a tailnet can hold other people, and shared machines reach it too.
@@ -160,11 +161,10 @@ public partial class MainWindow
             var (status, type, body) = await RemoteReply(context.Request, response);
             response.StatusCode = status;
             response.ContentType = type;
-            response.Headers["Cache-Control"] = "no-store";
+            response.Headers["Content-Security-Policy"] = PhonePolicy;
             response.Headers["X-Content-Type-Options"] = "nosniff";
             response.Headers["Referrer-Policy"] = "no-referrer";
-            // The page runs only its own script and talks only to this address. No other site may show it inside its own and borrow a tap.
-            response.Headers["Content-Security-Policy"] = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'";
+            response.Headers["Cache-Control"] ??= "no-store"; // a finished picture or clip never changes, so its route lets the phone keep it
             await response.OutputStream.WriteAsync(body);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or HttpListenerException or IOException) { }

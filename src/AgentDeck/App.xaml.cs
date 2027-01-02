@@ -78,6 +78,7 @@ public partial class App : Application
             store = new DeckStore(Path.Combine(data, "agentdeck.db"));
             try { store.TrimJournal(); } catch (InvalidOperationException ex) { LogError(ex); } // a busy database trims at the next start
             BrowserTool.Own = OwnBrowser.Saved(store.Load("settings", new Settings()).OwnBrowser);
+            ShutdownMode = ShutdownMode.OnMainWindowClose;
             MainWindow = new MainWindow(store, data);
             MainWindow.Show();
             _ = ((MainWindow)MainWindow).SetUpSecondBrainAsync();

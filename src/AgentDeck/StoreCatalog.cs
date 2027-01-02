@@ -44,7 +44,7 @@ internal static partial class StoreCatalog
         var text = prompt[..Math.Min(prompt.Length, 500)];
         bool Has(string pattern) => Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (Has(@"\b(rea[ -]?video|video production|reference video|shot breakdown)\b")) return "Video production";
-        if (Has(@"\b(compr|home pros|clozr|buyr)\b") && Has(@"\b(video|reel|demo|content|ad|thumbnail|explainer)s?\b")) return "Compr content";
+        if (Has(@"\b(compr|home pros|clozr|buyr)\b") && Has(@"\b(video|reel|demo|content|ad|thumbnail|explainer)s?\b")) return "Content factory";
         if (Has(@"\b(seo|aeo|serp|backlinks?|search console|ai citations?)\b")) return "Searchlight";
         if (Has(@"\b(elevenlabs|voice agents?|voiceovers?|text.to.speech|transcrib\w*)\b")) return "Voice studio";
         if (Has(@"\b(video|thumbnail|reel|comfyui)s?\b")) return "Content creator";
@@ -70,8 +70,8 @@ internal static partial class StoreCatalog
         new("Video production", "Media", "Analyze a local reference with REA Video, plan original shots and edit with Remotion.",
             ["rea-video", "remotion-video-creation", "video-editing", "video-shotcraft"], ["elevenlabs", "higgsfield"],
             "Use REA Video on attached references. Ask for an MP4 if missing. Use original assets and local tools first. Ask before paid renders."),
-        new("Compr content", "Media", "Product demos, reels and explainers. Use local ComfyUI and speech first.",
-            ["compr-content", "rea-video", "remotion-video-creation", "video-editing"], ["elevenlabs", "higgsfield"],
+        new("Content factory", "Media", "Product demos, reels and explainers. Use local ComfyUI and speech first.",
+            ["content-factory", "rea-video", "remotion-video-creation", "video-editing"], ["elevenlabs", "higgsfield"],
             "Create Compr and Home Pros content. Use local speech and ComfyUI for images and video first. Ask before using a paid service."),
         new("Real estate investor", "Real estate", "Comps, deal analysis, seller outreach, contracts and follow-ups.", ["real estate", "property", "contract", "crm", "lead"], ["composio"],
             "Acquisitions assistant. Pulls comps, runs the numbers, drafts seller messages and keeps every lead followed up."),

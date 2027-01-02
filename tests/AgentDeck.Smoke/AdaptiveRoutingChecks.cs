@@ -61,7 +61,7 @@ internal static class AdaptiveRoutingChecks
         Check(TaskNeeds.Analyze("Write an SEO article with competitor rankings", null, false).Seo, "Ranking evidence still needs SEO tools");
         Check(Smart.Decide(new Settings(Effort: "Medium"), study.Tier, "rules", false, false).CodexEffort == "medium", "Explicit effort still wins");
         Check(ClaudeClient.EffortArgs("sonnet", "medium") is ["--effort", "medium"] && ClaudeClient.EffortArgs("haiku", "low").Length == 0, "Claude gets supported effort for the selected model");
-        Check(StoreCatalog.SuggestPack("Audit my SEO") == "Searchlight" && StoreCatalog.SuggestPack("make a Compr video") == "Compr content" && StoreCatalog.SuggestPack("voice agent") == "Voice studio", "Draft suggestions match specialist packs");
+        Check(StoreCatalog.SuggestPack("Audit my SEO") == "Searchlight" && StoreCatalog.SuggestPack("make a Compr video") == "Content factory" && StoreCatalog.SuggestPack("voice agent") == "Voice studio", "Draft suggestions match specialist packs");
         Check(ImageGeneration.UsesComfy(new(), "draw a cat", null, false, true, true, true) && !ImageGeneration.UsesComfy(new(), "use Codex", null, false, true, true, true), "Local image preference respects explicit Codex");
         Check(Smart.ForTurn(new Settings(), "Use medium effort for this SEO blog").Effort == "Medium"
             && Smart.ForTurn(new Settings(Effort: "Low"), "Use maximum effort").Effort == "Low", "Spoken effort applies to Auto for one turn and respects fixed settings");

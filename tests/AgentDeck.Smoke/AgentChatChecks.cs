@@ -8,6 +8,7 @@ internal static class AgentChatChecks
 {
     public static void Run()
     {
+        RoutineCards();
         var folder = Directory.CreateTempSubdirectory("agentdeck-chats-").FullName;
         TestWindow.Run(folder, async (w, store) =>
         {
@@ -161,5 +162,41 @@ internal static class AgentChatChecks
                 !fit.Contains("copy-editing") || loaded.Skills.Length != 3) throw new Exception($"Profile budgeting failed: {all.Length} -> {fit.Length}");
             Console.WriteLine($"PASS oversized profile {all.Length} -> {fit.Length} characters");
         }, new Settings(SetupComplete: true, UpdateNotify: false, LocalPaused: true, ClaudePaused: true, CodexPaused: true));
+    }
+
+    private static void RoutineCards()
+    {
+        TestWindow.Run(Directory.CreateTempSubdirectory("deck-routine-cards-").FullName, (w, store) =>
+        {
+            TextBox Render(string text) => (TextBox)w.Invoke("RenderEntry", new Entry("Felix", text, []))!;
+            if (Render("April  \r\n```text\r\nApril").Text != "April" ||
+                !Render("First\n```text\nSecond").Text.Contains("Second") ||
+                Render("First\n```text\nFirst\n```").Text == "First")
+                throw new Exception("Lost reply content or kept the broken echo");
+            Console.WriteLine("PASS Only identical short echoes inside unfinished text fences collapse");
+            Project owner = new("cards", "Cards", null, "");
+            w.SetProjectsForTests(owner);
+            using var stop = new CancellationTokenSource();
+            var chat = w.Invoke("BeginRun", owner, new List<Entry>(), stop, false)!;
+            var changes = (List<RoutineChange>)chat.GetType().GetProperty("RoutineChanges")!.GetValue(chat)!;
+            w.Invoke("RoutineTool", "routine_create", new System.Text.Json.Nodes.JsonObject
+                { ["title"] = "Organic research", ["prompt"] = "Review rankings", ["time"] = "06:26" });
+            if (changes is not [{ Action: "Created" }] || !changes[0].Schedule.Contains("06:26")) throw new Exception("Missing receipt");
+            var entry = new Entry("AgentDeck", "## Weekly report\n\n| Agent | Schedule |\n| --- | --- |\n| Research | Daily |", [], RoutineChanges: changes.ToArray());
+            store.Save("receipt", entry);
+            w.Invoke("RoutineTool", "routine_update", new System.Text.Json.Nodes.JsonObject
+                { ["id"] = changes[0].Id, ["action"] = "edit", ["title"] = "Current title" });
+            if (changes is not [{ Action: "Updated" }]) throw new Exception("Duplicate receipt");
+            var box = (TextBox)w.Invoke("RenderEntry", store.Load("receipt", entry with { RoutineChanges = null }))!;
+            var line = (StackPanel)((Border)((Panel)box.Parent).Parent).Parent;
+            var card = (Border)line.Children[1];
+            var body = (DockPanel)card.Child;
+            if (((TextBlock)((StackPanel)body.Children[2]).Children[0]).Text != "Organic research") throw new Exception("History changed");
+            ((Button)body.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (w.SettingsTitle.Text != "Current title") throw new Exception("Wrong routine");
+            Console.WriteLine("PASS Routine creation, update, saved history and Open");
+            w.Invoke("EndRun", owner.Id);
+            return Task.CompletedTask;
+        });
     }
 }

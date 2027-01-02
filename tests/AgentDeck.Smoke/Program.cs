@@ -39,6 +39,10 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--phone-live")) { PhoneChecks.Run(live: true); return 0; }
         if (args.Contains("--phone-approvals")) { PhoneApprovalChecks.Run(); return 0; }
         if (args.Contains("--phone-approvals-live")) { PhoneApprovalChecks.Run(live: true); return 0; }
+        if (args.Contains("--factory")) { FactoryChecks.Run(); return 0; }
+        if (args.Contains("--reel")) { FactoryChecks.ReelAsync(args[^1]).GetAwaiter().GetResult(); return 0; }
+        if (args.Contains("--captions")) { FactoryChecks.CaptionsAsync().GetAwaiter().GetResult(); return 0; }
+        if (args.Contains("--factory-live")) { FactoryChecks.Run(live: true); return 0; }
         if (args.Contains("--agent-chats")) { AgentChatChecks.Run(); return 0; }
         // Live check against this PC: static init order once left Ollama with no address and nothing else caught it.
         if (args.Contains("--discover")) { var watch = System.Diagnostics.Stopwatch.StartNew(); try { using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25)); foreach (var m in await LocalInference.DiscoverAsync(limit.Token)) Console.WriteLine(m.Name); } catch (Exception ex) { Console.WriteLine("FAILED: " + ex); } Console.WriteLine($"{watch.ElapsedMilliseconds} ms"); return 0; }
@@ -103,11 +107,29 @@ static async Task<int> RunAsync(string[] args)
             var vaultSkills = CapabilityRegistry.VaultSkills(args[vi + 1]);
             foreach (var group in vaultSkills.GroupBy(s => s.Compatibility)) Console.WriteLine($"{group.Key}: {group.Count()}");
             foreach (var vaultSkill in vaultSkills.Where(s => s.Portable)) _ = CapabilityRegistry.Instructions(vaultSkill);
-            foreach (var vaultSkill in vaultSkills.Where(s => AutoSkills.DefaultNames.Contains(s.Name) || s.Name is "compr-content" or "seo-audit" || s.Name.Contains("video")))
+            foreach (var vaultSkill in vaultSkills.Where(s => AutoSkills.DefaultNames.Contains(s.Name) || s.Name is "content-factory" or "seo-audit" || s.Name.Contains("video")))
                 Console.WriteLine($"{vaultSkill.Name}: {vaultSkill.Compatibility}");
             Require(vaultSkills.Length > 0 && vaultSkills.Any(s => s.Portable), "Vault skills read and portable instructions validated");
             return 0;
         }
+        if (args.Contains("--live-reply-routing"))
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            var dir = Directory.CreateTempSubdirectory("deck-reply-routing-").FullName;
+            using var client = new CodexClient(dir, useTools: false);
+            await client.InitializeAsync(deadline.Token);
+            var pool = new Roster(true, false, [new LocalModel("nemotron-3-nano:4b", ["completion"], Parameters: 4, Loaded: true)]);
+            foreach (var (question, expected) in new[] { ("Which month follows April?", "May"), ("What is the capital of Japan?", "Tokyo"), ("Which weekday comes immediately before Friday?", "Thursday") })
+            {
+                var ask = question + " Answer in one word.";
+                var route = CapabilityRouter.Select(new Settings(), pool, TaskNeeds.Analyze(ask, null, false), new WorkspaceAccess(), [], DateTimeOffset.Now);
+                Require(route.Agent == Agent.Codex, "Automatic route skips the warm 4B fixture for " + question);
+                var answer = await client.RunAsync(ask, [], null, _ => { }, deadline.Token);
+                Require(answer.Text.Trim().TrimEnd('.') == expected, "Live Codex response: " + answer.Text.Trim());
+            }
+            return 0;
+        }
+        if (args.Contains("--readiness")) { await ReadinessChecks.Run(args.Contains("--live-local")); return 0; }
         if (args.Contains("--routing"))
         {
             CapabilityChecks.Run();
@@ -134,7 +156,9 @@ static async Task<int> RunAsync(string[] args)
         if (args.Contains("--builder")) { BuilderChecks.Run(); return 0; }
         if (args.Contains("--board")) { BoardChecks.Run(); return 0; }
         if (args.Contains("--builder-live")) { await BuilderChecks.Live(); return 0; }
+        if (args.Contains("--browser-gate")) { TrayChecks.BrowserGate(); return 0; }
         if (args.Contains("--tray")) { TrayChecks.Run(); return 0; }
+        if (args.Contains("--chat-dates")) { ChatDateChecks.Run(); return 0; }
         if (args.Contains("--sidebar")) { WorkspaceUiChecks.Run(sidebarOnly: true); return 0; }
         if (args.Contains("--browser")) { BrowserControlChecks.Run(); return 0; }
         if (args.Contains("--browser-find") || args.Contains("--browser-find-live")) { BrowserFindChecks.Run(live: args.Contains("--browser-find-live")); return 0; } // the finder as a backup in the Browser tab

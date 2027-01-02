@@ -116,6 +116,9 @@ internal static class LocalServers
     /// Ollama-style history is translated: tool results get the id of the call they answer, images become data URLs.</summary>
     public static async Task<(JsonElement, int?, int?)> ToolChatAsync(LocalModel model, IEnumerable<object> messages, object[] tools, CancellationToken ct)
     {
+        if (model.Server is { } endpoint && HostedApi(endpoint) &&
+            (DelegationChain.Current.LocalOnly || GoingDark.Turn.Dark(false)) && !GoingDark.Turn.AllowsVenice(model))
+            throw new UnauthorizedAccessException("Hosted model blocked by this turn's privacy policy.");
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (!HostedApi(server) && Parse(server.Base.AbsoluteUri) is null) throw new UnauthorizedAccessException("Local servers must be on this PC.");
         var input = messages.ToArray();
@@ -223,6 +226,7 @@ internal static class LocalServers
             throw new InvalidOperationException("The existing LM Studio instance has a smaller context limit. Increase its context or choose another model.");
         if (active != null) await UnloadAsync();
         ct.ThrowIfCancellationRequested();
+        LocalMemory.Require(model.Name, model.Bytes);
         var ceiling = OllamaClient.ContextCeiling(model with { ContextTokens = cap }, OllamaClient.FreeVram());
         var want = StudioWindow(tokens, 0, ceiling);
         var alias = "agentdeck-" + Guid.NewGuid().ToString("N");
@@ -270,6 +274,9 @@ internal static class LocalServers
 
     public static async Task<AgentResult> RunAsync(LocalModel model, string prompt, Attachment[] images, Action<string> delta, CancellationToken ct, object? schema, Attachment[]? audio = null)
     {
+        if (model.Server is { } endpoint && HostedApi(endpoint) &&
+            (DelegationChain.Current.LocalOnly || GoingDark.Turn.Dark(false)) && !GoingDark.Turn.AllowsVenice(model))
+            throw new UnauthorizedAccessException("Hosted model blocked by this turn's privacy policy.");
         var server = model.Server ?? throw new InvalidOperationException("This model is not served by a local server.");
         if (OpenRouter.Hosted(server)) return await OpenRouter.RunAsync(model, prompt, images, delta, ct, schema, audio);
         if (images.Length != 0) throw new InvalidOperationException("This local server route supports text input.");

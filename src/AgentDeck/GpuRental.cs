@@ -10,7 +10,8 @@ internal sealed record GpuOffer(string Provider, string Id, string Gpu, double V
 {
     public override string ToString() => $"{Gpu} · {VramGb:0} GB VRAM · ${PerHour:0.00}/hr · {Provider}{(Note.Length > 0 ? " · " + Note : "")}";
 }
-internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "", string ProtectedToken = "", double VramGb = 0);
+internal sealed record RentedGpu(string Provider, string Id, string NodeId, string Gpu, double PerHour, DateTimeOffset Started, string Url = "", string ProtectedToken = "", double VramGb = 0,
+    string Use = "", string Pin = "", string[]? Packs = null, DateTimeOffset? Until = null); // Use "factory": Content Factory's ComfyUI machine, which ends itself at Until
 internal sealed record VastInstance(string Id, string Gpu, double VramGb, string Location, string Status, double PerHour, string? Url, double? Utilization = null, int SshPort = 0, string? ProxyHost = null, int ProxyPort = 0);
 
 // Rent a GPU machine that runs Ollama, with the user's own RunPod or Vast.ai key. Billing runs until Stop; AgentDeck never holds money.
@@ -21,7 +22,8 @@ internal static class GpuRental
     public const string Image = "ollama/ollama";
     // Vast.ai maintains this image (Ollama + Caddy auth proxy). Pinned to a tag so a Vast change cannot silently drop the auth layer.
     public const string VastImage = "vastai/openwebui:v0.14.0";
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>Tests put a stand-in for the provider here.</summary>
+    internal static HttpClient Http { get; set; } = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
     private static async Task<JsonNode?> Send(HttpMethod method, string url, string key, object? body, CancellationToken ct)
     {
@@ -73,9 +75,13 @@ internal static class GpuRental
             ["gpu_ram"] = new { gte = minVramGb * 1024 }, ["order"] = new[] { new[] { "dph_total", "asc" } }, ["type"] = "ondemand", ["limit"] = 100
         };
         if (usOnly) query["geolocation"] = new { @in = new[] { "US" } };
-        if (gpuSearch.Trim().Length > 0) query["gpu_name"] = new { eq = gpuSearch.Trim().Replace(' ', '_') };
+        if (gpuSearch.Trim().Length > 0) query["gpu_name"] = new { eq = gpuSearch.Trim().Replace('_', ' ') }; // the market lists "RTX 5090"; an underscore finds nothing
         return query;
     }
+
+    /// <summary>RTX 5090s that can run Content Factory's models, with download speed and price.</summary>
+    internal static async Task<VastOffer[]> StudioOffersAsync(string key, string[] packs, CancellationToken ct) =>
+        VastStudio.ParseOffers(await Send(HttpMethod.Post, "https://console.vast.ai/api/v0/bundles/", key, VastStudio.OfferQuery(packs), ct));
 
     public static async Task<VastInstance[]> InstancesAsync(string key, CancellationToken ct) => ParseInstances(await Send(HttpMethod.Get, "https://console.vast.ai/api/v1/instances/?owner=me", key, null, ct));
     internal static VastInstance[] Unpaired(IEnumerable<VastInstance> instances, IEnumerable<ComputeNode> nodes, IEnumerable<RentedGpu> rentals) =>
@@ -138,10 +144,10 @@ internal static class GpuRental
     }
 
     /// <summary>Starts the machine and returns its id. Billing starts now. Vast.ai machines only answer requests that carry <paramref name="token"/>.</summary>
-    public static async Task<string> LaunchAsync(GpuOffer offer, string key, string token, CancellationToken ct)
+    public static async Task<string> LaunchAsync(GpuOffer offer, string key, string token, CancellationToken ct, Func<string, object>? machine = null)
     {
-        var label = "agentdeck-ollama-" + Guid.NewGuid().ToString("N")[..8];
-        try { return await CreateAsync(offer, key, token, label, ct); }
+        var label = (machine is null ? "agentdeck-ollama-" : "agentdeck-factory-") + Guid.NewGuid().ToString("N")[..8];
+        try { return await CreateAsync(offer, key, token, label, machine, ct); }
         catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or JsonException
             or HttpRequestException { HttpRequestError: not (HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError) })
         {
@@ -163,7 +169,7 @@ internal static class GpuRental
     internal static string? LaunchedId(JsonNode? machines, string label) => (machines as JsonArray)?.OfType<JsonObject>()
         .FirstOrDefault(x => x["name"]?.ToString() == label || x["label"]?.ToString() == label)?["id"]?.ToString();
 
-    private static async Task<string> CreateAsync(GpuOffer offer, string key, string token, string label, CancellationToken ct)
+    private static async Task<string> CreateAsync(GpuOffer offer, string key, string token, string label, Func<string, object>? machine, CancellationToken ct)
     {
         if (offer.Provider == "RunPod")
         {
@@ -172,7 +178,7 @@ internal static class GpuRental
             return data?["data"]?["podFindAndDeployOnDemand"]?["id"]?.ToString() ?? throw new InvalidOperationException("RunPod has no machine of that type free right now. Pick another.");
         }
         var made = await Send(HttpMethod.Put, $"https://console.vast.ai/api/v0/asks/{Uri.EscapeDataString(offer.Id)}/", key,
-            new { image = VastImage, disk = 80, label, runtype = "args", env = VastEnv(token) }, ct);
+            machine?.Invoke(label) ?? new { image = VastImage, disk = 80, label, runtype = "args", env = VastEnv(token) }, ct);
         return made?["new_contract"]?.ToString() ?? throw new InvalidOperationException("Vast.ai did not start the machine. Pick another offer.");
     }
 
@@ -194,22 +200,22 @@ internal static class GpuRental
         }
         var info = (await Send(HttpMethod.Get, $"https://console.vast.ai/api/v0/instances/{Uri.EscapeDataString(rental.Id)}/", key, null, ct))?["instances"];
         if (info?["actual_status"]?.ToString() is "exited" or "offline" or "unknown") throw new InvalidOperationException("The Vast.ai machine stopped while starting. Stop it and pick another offer.");
-        if (info?["actual_status"]?.ToString() != "running" || info["public_ipaddr"]?.ToString() is not { Length: > 0 } ip || info["ports"]?["11434/tcp"]?[0]?["HostPort"]?.ToString() is not { Length: > 0 } port) return null;
+        if (info?["actual_status"]?.ToString() != "running" || info["public_ipaddr"]?.ToString() is not { Length: > 0 } ip || info["ports"]?[rental.Use == "factory" ? "8188/tcp" : "11434/tcp"]?[0]?["HostPort"]?.ToString() is not { Length: > 0 } port) return null;
         var url = $"https://{ip.Trim()}:{port}/";
         // First contact: accept the self-signed certificate, remember it, then require the same one for the life of the rental.
         var pin = await ComputeDevices.FirstCertificateAsync(new Uri(url), ct);
         if (pin is null) return null;
         ComputeDevices.PinCertificate(new Uri(url).Host, pin);
-        return await AnswersAsync(new ComputeNode(rental.NodeId, rental.Gpu, url, Connectors.Protect(token), true, "ollama", Pin: pin), ct) ? (url, pin) : null;
+        return await AnswersAsync(new ComputeNode(rental.NodeId, rental.Gpu, url, Connectors.Protect(token), true, "ollama", Pin: pin), ct, rental.Use == "factory" ? "system_stats" : "api/tags") ? (url, pin) : null;
     }
 
-    private static async Task<bool> AnswersAsync(ComputeNode node, CancellationToken ct)
+    internal static async Task<bool> AnswersAsync(ComputeNode node, CancellationToken ct, string path = "api/tags")
     {
         try
         {
             using var client = ComputeDevices.Client(node);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(8));
-            using var response = await client.GetAsync("api/tags", timeout.Token);
+            using var response = await client.GetAsync(path, timeout.Token);
             if ((int)response.StatusCode is 401 or 403) throw new UnauthorizedAccessException("The rented machine is up but refused AgentDeck's access token.");
             return response.IsSuccessStatusCode;
         }

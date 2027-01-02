@@ -3,6 +3,7 @@ namespace AgentDeck;
 internal sealed record Project(string Id, string Name, string? Root, string Profile, string? Validation = null, string[]? Agents = null, string? Team = null, string? Background = null, string? Repository = null, bool Archived = false, string? Parent = null, string[]? Tags = null, bool Hidden = false)
 {
     public string? ProjectName { get; init; }
+    public DateTimeOffset? ChatCreatedAt { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public string SidebarTitle => ProjectName ?? ShownName;
     // A chat is named by its first message; until there is one it is a new chat, never a date.
     [System.Text.Json.Serialization.JsonIgnore] public string ShownName => IsDated ? "New chat" : Name;
@@ -22,7 +23,7 @@ internal sealed record Project(string Id, string Name, string? Root, string Prof
     private bool Marked(HashSet<string> ids) => ids.Contains(Id) || SidebarState.Collapsed.Contains(Id) && SidebarState.ParentOf.Any(s => s.Value == Id && ids.Contains(s.Key));
     [System.Text.Json.Serialization.JsonIgnore] public string WorkingWord => Marked(SidebarState.Waiting) || Marked(SidebarState.Asking) ? "Needs you" : "Working";
     [System.Text.Json.Serialization.JsonIgnore] public System.Windows.Visibility Broken => Marked(SidebarState.Failed) ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
-    [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : "Chats";
+    [System.Text.Json.Serialization.JsonIgnore] public string Section => SidebarState.Folders.Contains(Id) || SidebarState.Sessions.Contains(Id) ? "Projects" : SidebarState.ChatSection(Id, DateTime.Today);
     // Read by the sidebar list; not stored.
     [System.Text.Json.Serialization.JsonIgnore] public string Preview => SidebarState.Preview.GetValueOrDefault(Id, Root ?? Profile);
     [System.Text.Json.Serialization.JsonIgnore] public string Initial => Name.Length > 0 ? Name[..1].ToUpperInvariant() : "?";
@@ -40,7 +41,7 @@ internal sealed record Attachment(string Name, string Path, long Bytes, int Widt
     public bool IsVideo => Media.VideoType(System.IO.Path.GetExtension(Path));
     public string Detail => IsImage ? $"{Width} × {Height} px" : IsVideo ? $"Video · {(Bytes < 1048576 ? $"{Bytes / 1024d:0.#} KB" : $"{Bytes / 1048576d:0.#} MB")} · speech transcribed on send" : $"{Bytes:N0} bytes";
 }
-internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false, ToolProgress[]? Steps = null, WorkItem[]? Checklist = null, Proof? Proof = null, bool Phone = false); // Phone: written on the phone page
+internal sealed record Entry(string Author, string Text, Attachment[] Attachments, DateTimeOffset? At = null, bool Pinned = false, string? Id = null, string? Origin = null, string? Sender = null, string? Route = null, int Rating = 0, bool Answer = false, ToolProgress[]? Steps = null, WorkItem[]? Checklist = null, Proof? Proof = null, bool Phone = false, RoutineChange[]? RoutineChanges = null); // Phone: written on the phone page
 internal sealed record Settings(bool ClaudePaused = true, bool CodexPaused = false, string Mode = "Automatic balanced",
     string? LocalModel = null, bool SetupComplete = false, bool LocalPaused = false, Agent ManualAgent = Agent.Codex, bool ClaudeCreditsOff = false, string PermissionMode = "Ask", int ObjectiveConcurrency = 2, bool BrowserAccess = false, string? LibraryPath = null, int SwitchAtPercent = 90, string[]? OffModels = null,
     bool JevRouting = false, string OutputStyle = "Auto", bool AutoSkills = true, bool BrowserControl = true,

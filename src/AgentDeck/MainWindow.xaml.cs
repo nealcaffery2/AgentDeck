@@ -26,6 +26,7 @@ public partial class MainWindow : Window
         this.store = store;
         this.data = data;
         settings = store.Load("settings", new Settings());
+        LocalMemory.Checking = store.Load("compute-fit-check", true);
         CapabilityProbe.Load(store);
         CapabilityProbe.QuickCheck = () => settings.VerifyToolCalls;
         CapabilityProbe.Enabled = () => settings.ProbeLocalModels;
@@ -60,6 +61,7 @@ public partial class MainWindow : Window
         InitChat();
         StartTeam();
         InitComposer();
+        WatchSidebarDate();
         StartUpdateWatch();
         InitializeRuntime();
         Activated += (_, _) => { if (project is { } shown && SidebarState.Seen(shown.Id)) ProjectsList.Items.Refresh(); }; // back at the window with this chat open
@@ -85,6 +87,7 @@ public partial class MainWindow : Window
         UpdateHealth();
         StartModelUpdates();
         StartSync();
+        ResumeFactory();
         // First run: the setup window. Older installs that finished the tour but never setup see it once too.
         Dispatcher.BeginInvoke(() =>
         {
@@ -417,7 +420,7 @@ public partial class MainWindow : Window
         SaveEntries();
         // Someone reading earlier messages stays there: only their own message, or already being at the end, follows the new entry.
         var follow = entry.Author == "You" || AtEnd;
-        if (project.IsDated && entry.Author == "You") RefreshSidebar(); // the first message names the chat
+        if (entry.Author == "You") RefreshSidebar(); // name the first message and move returning chats to Today
         RenderEntry(entry);
         Motion.Enter(Conversation.Children[^1]);
         if (follow) ConversationScroll.ScrollToEnd();
@@ -536,7 +539,15 @@ public partial class MainWindow : Window
 
     private void ShowAnswer(TextBox content, string raw, Reveal? reveal = null, bool human = false)
     {
-        if (!human) raw = WorkspaceSession.DisplayReply(raw);
+        if (!human)
+        {
+            raw = WorkspaceSession.DisplayReply(raw);
+            // Some local models echo a short answer in an unfinished text fence. Keep history intact.
+            if (reveal is null && raw.Length <= 512 && raw.Contains("```text", StringComparison.Ordinal)
+                && raw.Trim().Split('\n') is [var first, var fence, var echo] && fence.Trim() == "```text"
+                && first.Trim().Length > 0 && first.Trim() == echo.Trim())
+                raw = first.Trim();
+        }
         // While a reply streams, an opened code fence is held back until it closes, so raw backticks never flash and then jump into a card.
         if (reveal is not null && raw.Split("```").Length % 2 == 0) raw = raw[..raw.LastIndexOf("```", StringComparison.Ordinal)];
         var plan = ReadPlan(raw);
@@ -710,7 +721,7 @@ public partial class MainWindow : Window
         if (reveal is null && !card.Children.OfType<FrameworkElement>().Any(x => x.Tag as string == "visuals"))
             foreach (var visual in visuals.AsEnumerable().Reverse())
                 card.Children.Insert(card.Children.IndexOf((UIElement?)(content.Tag as RichTextBox) ?? content) + 1, VisualPanel(visual));
-        foreach (var command in admin.Where(x => x.Length > 0))
+        foreach (var command in admin.Where(x => x.Length > 0).DistinctBy(AdminNotice))
             card.Children.Add(AdminCard(command));
         if (learned.Length > 0)
             card.Children.Add(LearnedCard(learned));
@@ -730,55 +741,18 @@ public partial class MainWindow : Window
             Background = (Brush)FindResource("Canvas"), BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1) };
     }
 
-    // Admin commands never run on their own: the user reads the exact script, clicks, and approves Windows UAC.
-    private Border AdminCard(string command)
+    // A model's Markdown is untrusted display text, never a privileged operation.
+    internal static string AdminNotice(string command) =>
+        command.Contains("app_connect", StringComparison.OrdinalIgnoreCase)
+        ? "Nothing ran. app_connect opens a connector card inside AgentDeck. For a model, open Models or type /model. Administrator access is unnecessary."
+        : "Nothing ran. AgentDeck blocks administrator commands in generated messages. Use a supported action in Settings.";
+
+    private Border AdminCard(string command) => new()
     {
-        var body = new StackPanel();
-        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        head.Children.Add(new System.Windows.Shapes.Path { Data = Geometry.Parse("M 7,0 L 14,3 14,8 C 14,12 11,15 7,16 C 3,15 0,12 0,8 L 0,3 Z"), Stroke = (Brush)FindResource("Mint"), StrokeThickness = 1.4, Width = 14, Height = 16, Margin = new Thickness(0, 0, 10, 0) });
-        head.Children.Add(new TextBlock { Text = "Administrator command", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        body.Children.Add(head);
-        body.Children.Add(new TextBox { Text = command, IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10),
-            Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
-        body.Children.Add(new TextBlock { Text = "Runs in an elevated PowerShell only after you approve the Windows prompt. Read it first.", Foreground = (Brush)FindResource("Muted"),
-            FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) });
-        var status = new TextBlock { Foreground = (Brush)FindResource("Muted"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        var run = new Button { Content = "Run as administrator", BorderBrush = (Brush)FindResource("Mint"), Foreground = (Brush)FindResource("Mint"), Background = Brushes.Transparent, Margin = new Thickness(0) };
-        var output = new TextBox { IsReadOnly = true, FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 12, Padding = new Thickness(12, 10, 12, 10), Visibility = Visibility.Collapsed,
-            Background = (Brush)FindResource("Canvas"), BorderThickness = new Thickness(0), MaxHeight = 260, Margin = new Thickness(0, 10, 0, 0),
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var share = new Button { Content = "Send output to agent", Style = (Style)FindResource("QuietButton"), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Left };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal };
-        actions.Children.Add(run);
-        actions.Children.Add(status);
-        body.Children.Add(actions);
-        body.Children.Add(output);
-        body.Children.Add(share);
-        var exitCode = 0;
-        run.Click += async (_, _) =>
-        {
-            run.IsEnabled = false;
-            status.Text = "Waiting for Windows approval…";
-            try
-            {
-                (exitCode, var text) = await AdminShell.RunAsync(command, Path.Combine(data, "admin"));
-                output.Text = text.Length > 0 ? text : "(no output)";
-                output.Visibility = share.Visibility = Visibility.Visible;
-                status.Text = exitCode == 0 ? "Finished" : $"Finished with exit code {exitCode}";
-            }
-            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { status.Text = "Cancelled at the Windows prompt"; }
-            catch (Exception ex) { status.Text = ex.Message; }
-            run.IsEnabled = true;
-        };
-        share.Click += (_, _) =>
-        {
-            Prompt.Text = $"Output of the administrator command (exit code {exitCode}):\n```\n{TextSafety.Clean(output.Text)}\n```";
-            Prompt.Focus();
-            Prompt.CaretIndex = Prompt.Text.Length;
-        };
-        return new Border { Tag = "admin", Child = body, MinWidth = 380, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
-            BorderBrush = (Brush)FindResource("Line"), BorderThickness = new Thickness(1), Background = (Brush)FindResource("Control") };
-    }
+        Tag = "admin", Padding = new Thickness(12), Margin = new Thickness(0, 8, 0, 0),
+        Background = (Brush)FindResource("Control"), CornerRadius = new CornerRadius(10),
+        Child = new TextBlock { Text = AdminNotice(command), TextWrapping = TextWrapping.Wrap }
+    };
 
     private Border? lastQuestion;
 
@@ -1059,6 +1033,7 @@ public partial class MainWindow : Window
         Conversation.Children.Add(row);
         ShowAnswer(content, entry.Text, human: human);
         ShowWhenText(content);
+        if (!human) AttachRoutineCards(content, entry.RoutineChanges);
         AttachPlanCard(entry, card);
         return content;
     }

@@ -120,8 +120,8 @@ internal static class LocalInference
         const double Gb = 1073741824d;
         long? vram = null;
         try { if (HardwareSampler.Vram() is { Free: >= 0 } v) vram = (long)(v.Free * Gb); } catch (Exception ex) when (ex is InvalidOperationException or IOException or System.Runtime.InteropServices.COMException or DllNotFoundException) { }
-        var ram = ComputeHost.Memory().Available;
-        return (vram, ram > 0 ? (long)(ram * Gb) : long.MaxValue / 2);
+        var ram = ComputeHost.RenderHeadroomGb() ?? ComputeHost.Memory().Available;
+        return (vram, (long)(ram * Gb));
     }
 
     /// <summary>True when a server that exited before it answered should be started again on a new port.</summary>
@@ -189,7 +189,9 @@ internal static class LocalInference
         if (model.GgufPath is { } path && current is { } running &&
             running.Key.Model == Path.GetFullPath(path).ToUpperInvariant() && running.Alive)
             return running.Key.Context;
-        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, 32768);
+        // A hosted API has no GPU memory to protect. shortcut: 131072 keeps a long paid task affordable, raise it if tasks still run out of room.
+        var cap = model.Server is { } server && LocalServers.HostedApi(server) ? 131072 : 32768;
+        return Math.Min(model.ContextTokens > 0 ? model.ContextTokens : 8192, cap);
     }
 
     /// <summary>The warm server for this model, started (or restarted when the model or settings changed) if needed. Dispose the result when the request ends.</summary>
@@ -203,7 +205,12 @@ internal static class LocalInference
         {
             // Free GPU memory shrinks once the server is loaded, so a running server is reused on model and override alone; replanning would restart it.
             if (current is { } running && running.Key.Model == modelKey && running.RequestedContext == ContextOverride && running.Alive)
-                return running.Enter();
+            {
+                if (running.Users != 0 || await ModelReadiness.HealthyAsync(running.Http, ct)) return running.Enter();
+                ct.ThrowIfCancellationRequested();
+                // Only a worker launched by this instance, with no active lease, can be recycled.
+                if (running.Users != 0) throw new InvalidOperationException("Worker is busy. Retry once it finishes.");
+            }
             await StopWhenFreeAsync(force: true, ct); // a different model or settings: waits for an Ultron lease, which the slot alone does not cover
             var started = await StartAsync(path, ct);
             current = started;
@@ -217,6 +224,7 @@ internal static class LocalInference
     {
         var meta = GgufMetadata.ReadCached(path);
         var fileBytes = new FileInfo(path).Length;
+        LocalMemory.Require(RuntimeAttestation.ModelPrefix + Path.GetFileNameWithoutExtension(path), fileBytes);
         var (freeVram, freeRam) = FreeMemory();
         var requested = ContextOverride;
         var plan = RuntimePlanner.Plan(meta, fileBytes, freeVram, freeRam, requested);

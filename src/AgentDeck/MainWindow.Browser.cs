@@ -207,6 +207,7 @@ public partial class MainWindow
         if (index < 0 || index >= browserTabs.Count) return;
         var tab = browserTabs[index];
         browserTabs.RemoveAt(index);
+        try { tab.Web.CoreWebView2?.Stop(); } catch (Exception) { /* Dispose below. */ }
         browserPages!.Children.Remove(tab.Web);
         // A window that closes itself before any file started was only a step on the way; the page that opened it may still start the file.
         if (tab.Watch is { } watch && !(watch.Popups.Remove(tab) && !watch.Seen.Task.IsCompleted)) watch.Closed();
@@ -279,7 +280,7 @@ public partial class MainWindow
             // Brave-like privacy: Strict tracking prevention blocks trackers and the ad networks that ride on them. Persists in the profile.
             if (core.Profile is { } profile) profile.PreferredTrackingPreventionLevel = Microsoft.Web.WebView2.Core.CoreWebView2TrackingPreventionLevel.Strict;
             // Real ad blocking (cosmetic ads, YouTube): load uBlock Origin into the profile. First run downloads it; failures leave browsing intact.
-            _ = AdBlock.EnsureAsync(core).ContinueWith(t => Log("Ad blocker: " + ShortError(t.Exception!.InnerException ?? t.Exception!)), TaskContinuationOptions.OnlyOnFaulted);
+            if (!settings.GoingDark) _ = AdBlock.EnsureAsync(core).ContinueWith(t => Log("Ad blocker: " + ShortError(t.Exception!.InnerException ?? t.Exception!)), TaskContinuationOptions.OnlyOnFaulted);
             if (!KeepWindowOnPageClose(tab.Web, core)) Log("Browser: this WebView2 version may close AgentDeck when a page closes its window");
             core.SourceChanged += (_, _) => { if (tab == selectedBrowserTab) UpdateBrowserAddress(false); };
             core.DocumentTitleChanged += (_, _) =>
@@ -290,6 +291,7 @@ public partial class MainWindow
             var history = 0UL;
             core.NavigationStarting += (_, e) =>
             {
+                if (!BrowserAllowed || !browserTabs.Contains(tab)) { e.Cancel = true; return; }
                 if (e.NavigationKind != CoreWebView2NavigationKind.BackOrForward) return;
                 history = e.NavigationId;
                 tab.Scripted |= tab.EverScripted; tab.SecretTyped |= tab.EverSecret;
@@ -350,6 +352,7 @@ public partial class MainWindow
     private async void BrowserPopup(BrowserTab opener, CoreWebView2NewWindowRequestedEventArgs e)
     {
         e.Handled = true;
+        if (!BrowserAllowed || !browserTabs.Contains(opener)) return;
         // A download page that counts down first opens its window without a click of its own; the task asked for that download.
         if (!e.IsUserInitiated && opener.Watch is not { Refuse: false } || !Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
             url.Scheme is not ("http" or "https" or "about")) return;

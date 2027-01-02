@@ -172,6 +172,9 @@ public partial class MainWindow
                 "/chats" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneChats)), json),
                 "/thread" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneThread(request.QueryString["chat"]))), json),
                 "/file" => PhoneFile(request, response),
+                "/factory" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => FactoryPage())), json),
+                "/factory/file" => FactoryFileForPhone(request, response),
+                "/factory/lines" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => FactoryLines(request.QueryString["id"]))), json),
                 "/models" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(() => PhoneModelsPage())), json),
                 "/agents" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneAgentsPage)), json),
                 "/routines" => (Encoding.UTF8.GetBytes(await Dispatcher.InvokeAsync(PhoneRoutinesPage)), json),
@@ -180,8 +183,9 @@ public partial class MainWindow
                 "/alerts" => await Dispatcher.InvokeAsync(() => { using var key = PushKey(); return (JsonSerializer.SerializeToUtf8Bytes(new { key = PhonePush.PublicKey(key) }), json); }),
                 _ => throw new InvalidOperationException("Unknown page."),
             };
-        var max = path == "/send" ? PhoneUploadMax : 256 * 1024;
+        var max = path is "/send" or "/factory" or "/factory/footage" ? PhoneUploadMax : 256 * 1024;
         if (request.HttpMethod != "POST" || request.Headers["X-AgentDeck"] != "1" || request.ContentLength64 < 0 || request.ContentLength64 > max) throw new InvalidOperationException("Refused.");
+        if (path == "/factory/footage") return (JsonSerializer.SerializeToUtf8Bytes(await FootageAsync(request.QueryString, request.InputStream)), json);
         using var reader = new StreamReader(request.InputStream, Encoding.UTF8);
         using var body = JsonDocument.Parse(await reader.ReadToEndAsync());
         string? Text(string key) => body.RootElement.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
@@ -202,6 +206,7 @@ public partial class MainWindow
                 if (preparing || ChatListLocked || routineRunning || busyQuick) return new { id = (string?)null, status = PcBusy };
                 return new { id = (string?)AddChat().Id, status = "" };
             }),
+            "/factory" => await await Dispatcher.InvokeAsync(() => FactoryActionAsync(body.RootElement)),
             "/reply" => new { status = await await Dispatcher.InvokeAsync(() => PhoneReplyToQuestionAsync(Text("chat"), Text("text") ?? "")) },
             "/mark" => new { status = await Dispatcher.InvokeAsync(() => PhoneMark(Text("chat"), Text("entry"), Text("action"), Text("why"))) },
             "/choice" => new { status = await Dispatcher.InvokeAsync(() => PhoneChoose(Text("chat"), Text("choice"))) },

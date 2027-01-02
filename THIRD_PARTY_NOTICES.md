@@ -36,6 +36,9 @@ Test-only, not shipped with the app: `src/AgentDeck.Playwright` is referenced on
 |---|---|---|
 | `src/AgentDeck/Terminal/xterm.js`, `xterm.css`, `addon-fit.js` | xterm.js | MIT (`src/AgentDeck/Terminal/LICENSE-xterm.txt`) |
 | `src/AgentDeck/Fonts` Inter 4.001, cut to four weights and to Latin, Greek and Cyrillic | The Inter Project | SIL OFL 1.1 (`src/AgentDeck/Fonts/Inter-LICENSE.txt`) |
+| `src/AgentDeck/Phone/captions` `Light.ttf`, `Black.ttf`: Inter 4, two weights, renamed | The Inter Project | SIL OFL 1.1 (`src/AgentDeck/Fonts/Inter-LICENSE.txt`) |
+| `src/AgentDeck/Phone/captions` `Punch.ttf` (Montserrat), `Comic.ttf` (Bangers), `Serif.ttf` (Instrument Serif), renamed | The Montserrat, Bangers and Instrument Serif Project Authors | SIL OFL 1.1 (`src/AgentDeck/Phone/captions/OFL.txt`) |
+| `src/AgentDeck/Phone/captions` `Cartoon.ttf`: Luckiest Guy, renamed | Copyright 2010 Brian J. Bonislawsky DBA Astigmatic | Apache-2.0 (http://www.apache.org/licenses/LICENSE-2.0) |
 | `site/assets/Instrument Serif` font | Instrument Serif Project | SIL OFL 1.1 (`site/assets/Instrument-Serif-LICENSE.txt`) |
 | `site/assets/Space Grotesk` font | Space Grotesk Project | SIL OFL 1.1 (`site/assets/Space-Grotesk-LICENSE.txt`) |
 

@@ -45,7 +45,8 @@ public partial class MainWindow
     internal string? ThinkerBlocker(string thinker, bool localOnly, AgentProfile? agent = null)
     {
         if (Thinker.Parse(thinker) is not { } t) return $"\"{thinker}\" is not a model AgentDeck knows, so nothing was sent to it. Edit the agent and pick a model.";
-        if (localOnly && t.Cloud) return $"{thinker} runs in the cloud and this project is local only.";
+        if (localOnly && t.Cloud && !(settings.GoingDark && !ChatLocalOnly(TurnChat) &&
+            t.Model?.StartsWith("Venice · ", StringComparison.Ordinal) == true)) return $"{thinker} runs in the cloud and this project is local only.";
         if (StopBlocker(thinker) is { } stopped) return stopped;
         var s = Effective();
         string? Missing(string command, string label) => ToolPath.Find(command) is null ? $"{label} is not installed on this PC. Set it up from Help, Tour, Engines." : null;
@@ -133,6 +134,7 @@ public partial class MainWindow
                 return Done($"Saved: {intent.Target} for \"{intent.Task}\". It applies on Smart routing whenever {intent.Target} can do the task; a model you pick or name still wins.{now} /routing forget {intent.Task} removes it.");
             }
             case RoutingIntent.Auto:
+                store.Save("confirm-cloud:" + chat.Id, false);
                 KeepLocal(chat.Id, false);
                 AgentPick.SelectedItem = SmartRouting;
                 RememberChatChoice(SmartRouting);

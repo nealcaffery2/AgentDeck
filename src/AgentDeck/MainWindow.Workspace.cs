@@ -420,8 +420,8 @@ public partial class MainWindow
         new CoreWebView2EnvironmentOptions(BrowserDriver.EnvironmentArguments) { AreBrowserExtensionsEnabled = true });
     // Going Dark's Tor browser tabs: their own profile folder, so no cookie or cache from the normal profile rides along.
     private Task<CoreWebView2Environment>? torEnvironment;
-    private Task<CoreWebView2Environment> BrowserEnvironment() => GoingDark.BrowserTor(settings)
-        ? torEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview-tor"), new CoreWebView2EnvironmentOptions(GoingDark.TorArguments(GoingDark.TorPort(settings))))
+    private Task<CoreWebView2Environment> BrowserEnvironment() => !BrowserAllowed ? throw new InvalidOperationException("Browser locked until verification passes.") : GoingDark.BrowserTor(settings)
+        ? torEnvironment ??= CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "webview-tor"), new CoreWebView2EnvironmentOptions(GoingDark.TorArguments(checkedBrowserPort)))
         : WebEnvironment();
 
     // Tool calls from agents (DeckTools): they run in the visible Terminal and Browser tabs.

@@ -19,6 +19,18 @@ internal static class Higgsfield
 
     internal static object Body(VideoPrompts p) => new { prompt = p.Positive, duration = Math.Clamp(p.Seconds, 3, 45), aspect_ratio = p.Aspect, resolution = "1080p" };
 
+    /// <summary>What this clip costs in US dollars, from Higgsfield's own estimate for this account. Nothing is made or charged.</summary>
+    internal static async Task<decimal> EstimateAsync(string keyId, string secret, VideoPrompts prompts, CancellationToken ct, HttpMessageHandler? handler = null)
+    {
+        using var api = new HttpClient(handler ?? new SocketsHttpHandler { AllowAutoRedirect = false }, handler is null) { BaseAddress = Base, Timeout = TimeSpan.FromSeconds(30) };
+        api.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Key", $"{keyId}:{secret}");
+        using var reply = await api.PostAsJsonAsync("estimate/" + Endpoint, Body(prompts), ct);
+        if (!reply.IsSuccessStatusCode) throw new InvalidOperationException(Failure((int)reply.StatusCode));
+        using var json = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+        return decimal.TryParse(json.RootElement.Get("usd").ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var usd) && usd > 0
+            ? usd : throw new InvalidOperationException("Higgsfield did not give a price.");
+    }
+
     /// <summary>Submits, polls the returned status URL until the request ends, then saves the mp4 in folder.</summary>
     internal static async Task<string> GenerateAsync(string keyId, string secret, VideoPrompts prompts, string folder, Action<string> say, CancellationToken ct,
         HttpMessageHandler? handler = null, TimeSpan? poll = null)

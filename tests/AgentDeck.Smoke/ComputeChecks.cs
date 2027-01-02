@@ -44,7 +44,7 @@ internal static class ComputeChecks
         var telemetry = GpuRental.ParseInstances(JsonNode.Parse("""{"instances":[{"id":1,"gpu_util":67.5},{"id":2,"gpu_util":null}]}"""));
         Check(telemetry[0].Utilization==67.5 && telemetry[1].Utilization==null,"GPU utilization preserves missing readings");
         var query = System.Text.Json.JsonSerializer.SerializeToNode(GpuRental.VastOfferQuery(48, "RTX 5090", true))!;
-        Check(query["geolocation"]?["in"]?[0]?.ToString() == "US" && query["gpu_name"]?["eq"]?.ToString() == "RTX_5090", "Vast search sends region and GPU filter to the marketplace");
+        Check(query["geolocation"]?["in"]?[0]?.ToString() == "US" && query["gpu_name"]?["eq"]?.ToString() == "RTX 5090", "Vast search sends region and GPU filter to the marketplace");
         Check(query["gpu_ram"]?["gte"]?.GetValue<double>() == 49152 && query["type"]?.ToString() == "ondemand", "Vast search requests 48 GiB and on-demand inventory");
         Check(!GpuRental.VastOfferQuery(24, "", false).ContainsKey("geolocation") && GpuRental.IsUs("Texas, US") && !GpuRental.IsUs("China, CN") && !GpuRental.IsUs(""), "US filtering rejects unknown and foreign hosts; worldwide remains optional");
         var instances = GpuRental.ParseInstances(JsonNode.Parse("""{"instances":[{"id":42,"gpu_name":"RTX 6000 Ada","gpu_ram":49152,"geolocation":"Texas, US","actual_status":"running","dph_total":0.5,"public_ipaddr":"192.0.2.9","ports":{"11434/tcp":[{"HostPort":"12345"}]}},{"id":43,"actual_status":"loading","gpu_ram":32768}]}"""));

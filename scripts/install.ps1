@@ -74,20 +74,30 @@ if ($link -and $link.LinkType) { $backupRoot = @($link.Target)[0] }
 $backup = Join-Path $backupRoot $stamp
 # runtimes (Ultron and Hermes Python environments) and worktrees (full git checkouts) are regenerable and large; models and runtime hold GGUF files and llama.cpp.
 $skipDirs = @('backups', 'models', 'runtime', 'runtimes', 'worktrees', 'cache', 'caches', 'node_modules')
+# Rebuildable folders deeper down: Hermes's own Python installs, GodsEye's downloaded code and build, browser caches, npm packages.
+# With them a backup was 69,000 files and 40 minutes; without, 2,600 files and one minute. RESTORE.ps1 never deletes, so a rollback leaves the current ones in place.
+$skipNested = '^(hermes-profiles\\[^\\]+\\(installs|tools|cache\\uv)|GodsEye\\[^\\]+\\(src|dist)|(webview|preview)\\.+\\(Cache|Code Cache|GPUCache|CacheStorage|Dawn\w*Cache)|.+\\node_modules)$'
 $skipExt = @('.gguf', '.safetensors', '.onnx', '.bin', '.pt', '.ckpt', '.npy', '.zip')
 $skipOver = 200MB
 $skipped = New-Object System.Collections.Generic.List[string]
+# Skipped folders are listed once and never walked: walking them is most of the time, and wrote a 23 MB SKIPPED.txt.
+function Get-BackupFile([string]$Folder, [string]$Prefix, [bool]$Filter) {
+  foreach ($item in Get-ChildItem -LiteralPath $Folder -Force -ErrorAction SilentlyContinue) {
+    if (-not $item.PSIsContainer) { $item; continue }
+    $relative = $item.FullName.Substring($Prefix.Length)
+    if ($Filter -and ($skipDirs -contains $relative -or $relative -match $skipNested)) { $skipped.Add($relative + '\ (folder)'); continue }
+    # A link deeper down can loop or leave the data folder; a top-level one is a folder moved to another drive.
+    if ($relative.Contains('\') -and $item.LinkType) { $skipped.Add($relative + '\ (link)'); continue }
+    Get-BackupFile $item.FullName $Prefix $Filter
+  }
+}
 function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
   if (-not (Test-Path -LiteralPath $From)) { return 0 }
   New-Item -ItemType Directory -Force $To | Out-Null
   $prefix = (Resolve-Path -LiteralPath $From).Path.TrimEnd('\') + '\'
   $count = 0
   $lastParent = $null
-  # Skipped folders are listed once, not walked: walking backups/ and worktrees/ wrote a 23 MB SKIPPED.txt on every install.
-  $files = foreach ($item in Get-ChildItem -LiteralPath $From -Force -ErrorAction SilentlyContinue) {
-    if ($item.PSIsContainer -and $Filter -and $skipDirs -contains $item.Name.ToLowerInvariant()) { $skipped.Add($item.Name + '\ (folder)'); continue }
-    if ($item.PSIsContainer) { Get-ChildItem -LiteralPath $item.FullName -Recurse -File -Force -ErrorAction SilentlyContinue } else { $item }
-  }
+  $files = Get-BackupFile $prefix.TrimEnd('\') $prefix $Filter
   foreach ($file in $files) {
     $relative = $file.FullName.Substring($prefix.Length)
     if ($Filter) {
@@ -95,8 +105,7 @@ function Copy-Backup([string]$From, [string]$To, [bool]$Filter) {
       if ($relative -eq 'ollama-inference.lock') { $skipped.Add($relative); continue }
       # SQLite rebuilds the shared-memory index. It vanishes when the last reader closes.
       if ($relative -eq 'agentdeck.db-shm') { $skipped.Add($relative); continue }
-      $top = $relative.Split('\')[0]
-      if (($relative.Contains('\') -and $skipDirs -contains $top.ToLowerInvariant()) -or $skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
+      if ($skipExt -contains $file.Extension.ToLowerInvariant() -or $file.Length -gt $skipOver) { $skipped.Add($relative); continue }
     }
     $destination = Join-Path $To $relative
     # Avoid PowerShell provider lookups for every file in large Hermes profiles.

@@ -1,0 +1,25 @@
+Windows host (trusted, ordinary desktop remains online)
+  AgentDeck Offline VM / Tk
+    Start -> check physical and commit headroom -> WSL process
+    Disabled prompt until exact readiness response
+    One question -> bounded JSON -> one plain-text answer
+    End -> close stdin, discard view
+    |
+    | private stdin/stdout, no question on command line
+    v
+Ubuntu 24.04 WSL2 host (trusted)
+  dedicated agentdeckvm account -> bridge.py (one session, EOF and deadline)
+    -> QEMU/KVM, no NIC, no display, no monitor, serial console only
+       |  read-only Debian root + read-only Qwen data disk
+       |  guest boundary
+       v
+  Debian 13
+    systemd -> nftables drop policy -> restricted service
+       -> adapter, socket, privilege, filesystem and swap checks
+       -> local model health check -> READY
+       -> validate prompt -> recheck -> llama-completion
+       -> answer on serial port, no interpreter or tool hooks
+  Power off -> volatile writes disappear with the VM
+
+Standard AgentDeck / Venice / connectors are outside this path.
+No trusted transport exists across a compromised host.

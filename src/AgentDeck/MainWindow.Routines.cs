@@ -17,6 +17,16 @@ public partial class MainWindow
         if (name == "routine_list") return JsonSerializer.Serialize(routines.Where(Mine).Select(Shown));
         if (PhoneRun(WorkspaceSession.Current.Value) && args["prompt"]?.GetValue<string>() is { } words && TaskNeeds.Analyze(TextSafety.Clean(words), null, false).SkipDownloadReview)
             return "Error: a routine asked for from the phone cannot save files without review. Leave that out, or tell the user to change it on the PC.";
+        void SaveChange(Routine saved, string action)
+        {
+            SaveRoutine(saved);
+            if (live.TryGetValue(owner, out var chat))
+            {
+                chat.RoutineChanges.RemoveAll(c => c.Id == saved.Id);
+                chat.RoutineChanges.Add(new(saved.Id, action, saved.Title, saved.Schedule));
+            }
+            RefreshOverview();
+        }
         if (name == "routine_update")
         {
             var id = args["id"]?.GetValue<string>();
@@ -31,12 +41,48 @@ public partial class MainWindow
                 "run_now" => routine with { RunOnce = true, NextRun = DateTimeOffset.Now, LastStatus = "Queued: run once" },
                 _ => throw new InvalidOperationException("Use edit, pause, resume, or run_now.")
             };
-            SaveRoutine(routine); RefreshOverview();
+            SaveChange(routine, action switch { "pause" => "Paused", "resume" => "Resumed", "run_now" => "Queued", _ => "Updated" });
             return JsonSerializer.Serialize(Shown(routine));
         }
         var created = ParseRoutine(args, owner);
-        SaveRoutine(created); RefreshOverview();
+        SaveChange(created, "Created");
         return JsonSerializer.Serialize(new { routine = Shown(created), execution = "It runs in its own chat while AgentDeck is open. Missed runs happen once when it reopens." });
+    }
+
+    // Only confirmed tool results get cards. Keep the original schedule in history, but open the current record.
+    private void AttachRoutineCards(TextBox content, RoutineChange[]? changes)
+    {
+        if (changes is null || content.Parent is not Panel { Parent: Border { Parent: StackPanel line } bubble }) return;
+        foreach (var change in changes)
+        {
+            var body = new DockPanel();
+            var clock = new TextBlock { Text = "\uE823", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 18,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) }.Themed(TextBlock.ForegroundProperty, "Muted");
+            body.Children.Add(clock);
+            var open = new Button { Content = "Open", Style = (Style)FindResource("QuietButton"), VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(12, 6, 12, 6) };
+            System.Windows.Automation.AutomationProperties.SetName(open, "Open routine " + change.Title);
+            open.Click += (_, _) =>
+            {
+                if (project is { } owner && routines.FirstOrDefault(r => r.ProjectId == owner.Id && r.Id == change.Id) is { } current)
+                    ShowRoutine(current);
+                else ComposerStatus.Text = "This routine is no longer available in this chat.";
+            };
+            DockPanel.SetDock(open, Dock.Right);
+            body.Children.Add(open);
+            var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            labels.Children.Add(new TextBlock { Text = change.Title, FontSize = ChatSize, FontWeight = FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap }.Themed(TextBlock.ForegroundProperty, "Text"));
+            labels.Children.Add(new TextBlock { Text = change.Action + " · " + change.Schedule, Margin = new Thickness(0, 4, 0, 0),
+                FontSize = 13, TextWrapping = TextWrapping.Wrap }.Themed(TextBlock.ForegroundProperty, "Muted"));
+            body.Children.Add(labels);
+            var receipt = new Border { Child = body, CornerRadius = new CornerRadius(16), Padding = new Thickness(18, 14, 14, 14),
+                Margin = new Thickness(0, 10, 0, 2), BorderThickness = new Thickness(1) };
+            receipt.SetResourceReference(Border.BackgroundProperty, "Control");
+            receipt.SetResourceReference(Border.BorderBrushProperty, "Line");
+            receipt.SetBinding(WidthProperty, new System.Windows.Data.Binding("MaxWidth") { Source = bubble });
+            line.Children.Insert(line.Children.Count - 1, receipt);
+        }
     }
 
     private Routine ParseRoutine(JsonObject args, string owner, Routine? previous = null)

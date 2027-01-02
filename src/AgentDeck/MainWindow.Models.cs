@@ -9,7 +9,7 @@ using System.Windows.Media;
 
 namespace AgentDeck;
 
-internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1)
+internal sealed record Hardware(double RamGb, double VramGb, string Gpu, double AvailableRam = -1, double AvailableVram = -1, double? CommitGb = null)
 {
     /// <summary>GPU memory a model may use: what is free now, else the card's total (AMD and Intel report no free figure here), else -1 for unknown.</summary>
     public double UsableVram => AvailableVram >= 0 ? AvailableVram : VramGb > 0 ? VramGb : -1;
@@ -43,13 +43,13 @@ public partial class MainWindow
         {
             using var smi = Process.Start(new ProcessStartInfo("nvidia-smi", "--query-gpu=name,memory.total,memory.free --format=csv,noheader,nounits")
                 { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true })!;
-            if (!smi.WaitForExit(3000)) { smi.Kill(true); return new Hardware(ram, 0, "GPU detection timed out", memory.Available); }
+            if (!smi.WaitForExit(3000)) { smi.Kill(true); return new Hardware(ram, 0, "GPU detection timed out", memory.Available, CommitGb: LocalMemory.FreeGb()); }
             var line = smi.StandardOutput.ReadLine();
             if (line?.Split(',') is [var name, var mb, var free] && double.TryParse(mb, out var vram) && double.TryParse(free, out var available))
-                return new Hardware(ram, vram / 1024, name.Trim(), memory.Available, available / 1024);
+                return new Hardware(ram, vram / 1024, name.Trim(), memory.Available, available / 1024, LocalMemory.FreeGb());
         }
         catch (System.ComponentModel.Win32Exception) { } // no NVIDIA driver: read AMD / Intel cards from the display driver's registry entry
-        return AdapterVram() is ({ } gpu, var gb) ? new Hardware(ram, gb, gpu, memory.Available) : new Hardware(ram, 0, "Dedicated GPU capacity unavailable", memory.Available);
+        return AdapterVram() is ({ } gpu, var gb) ? new Hardware(ram, gb, gpu, memory.Available, CommitGb: LocalMemory.FreeGb()) : new Hardware(ram, 0, "Dedicated GPU capacity unavailable", memory.Available, CommitGb: LocalMemory.FreeGb());
     }
 
     // The driver records dedicated memory as a 64-bit qwMemorySize; the WMI AdapterRAM field stops at 4 GB.
@@ -101,14 +101,15 @@ public partial class MainWindow
     internal static Hardware CreditIdleModels(Hardware pc, LocalModel model, JsonElement loaded, Func<string, bool> inUse, ICollection<string> owned)
     {
         if (pc.VramGb <= 0 || pc.AvailableVram < 0) return pc;
-        double held = 0;
+        double held = 0, mine = 0; // only a model AgentDeck loaded is sure to be dropped, so only it frees Windows memory
         foreach (var item in loaded.Get("models").Items())
         {
             if (item.Str("name") is not { } name || item.Get("size_vram") is not { ValueKind: JsonValueKind.Number } size || !size.TryGetInt64(out var bytes) || bytes <= 0) continue;
             var own = model.ViaOllama && name.Equals(model.Name, StringComparison.OrdinalIgnoreCase);
             if (own || !inUse(name) && (model.ViaOllama || owned.Contains(name))) held += bytes / 1073741824d;
+            if (own || !inUse(name) && owned.Contains(name)) mine += bytes / 1073741824d;
         }
-        return pc with { AvailableVram = Math.Min(pc.VramGb, pc.AvailableVram + held) };
+        return pc with { AvailableVram = Math.Min(pc.VramGb, pc.AvailableVram + held), CommitGb = pc.CommitGb + mine };
     }
 
     // Hermes and Ultron run a model under an agentdeck- alias that does not name it, so while anything runs every alias counts as used.
@@ -316,6 +317,8 @@ public partial class MainWindow
                 cancel.Visibility = Visibility.Visible; cancel.Tag = timeout;
                 try
                 {
+                    await ModelReadiness.CheckInstallAsync(OllamaModelFolder(), quant.Bytes);
+                    timeout.Token.ThrowIfCancellationRequested();
                     await OllamaClient.PullAsync(tag, line => Dispatcher.InvokeAsync(() => progress.Text = line), timeout.Token);
                     var models = await LocalInference.DiscoverAsync(timeout.Token); // the whole list: it replaces the roster's
                     var installed = models.FirstOrDefault(m => m.Name.Equals(tag, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException("Download completed but Ollama has not exposed this model. Refresh health and select it once it appears.");
@@ -327,7 +330,7 @@ public partial class MainWindow
                     RefreshAgents("Ollama · " + installed.Label);
                     progress.Text = $"Ready and selected: {installed.Name}. Detected capabilities: {string.Join(", ", installed.Capabilities)}. Set worker/orchestrator choices in Edit agent.";
                 }
-                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException)
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or OperationCanceledException or JsonException or System.IO.IOException or UnauthorizedAccessException)
                 { progress.Text = ex is OperationCanceledException ? "Download canceled. Retry to resume cached layers." : ShortError(ex); }
                 finally { get.IsEnabled = true; cancel.Tag = null; cancel.Visibility = Visibility.Collapsed; }
             };

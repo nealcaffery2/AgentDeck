@@ -99,11 +99,12 @@ internal static class VideoGeneration
 
     // ComfyUI's own Wan 2.2 TI2V-5B workflow: GGUF unet (ComfyUI-GGUF), umt5 text encoder, Wan 2.2 VAE, shift 8, 20 uni_pc steps at cfg 5.
     // Verified live on JARVIS 2026-12-18: 49 frames at 640x352 rendered to an mp4 in about 7 minutes with the first model load.
-    internal static Dictionary<string, object> Graph(string unet, VideoPrompts p)
+    // start is a picture already in ComfyUI's input folder at the clip's size: the clip's first frame.
+    internal static Dictionary<string, object> Graph(string unet, VideoPrompts p, string? start = null)
     {
         static object[] At(string node, int slot = 0) => [node, slot];
         var (width, height) = p.Size;
-        return new()
+        var graph = new Dictionary<string, object>
         {
             ["1"] = new { class_type = "UnetLoaderGGUF", inputs = new { unet_name = unet } },
             ["2"] = new { class_type = "CLIPLoader", inputs = new { clip_name = "umt5_xxl_fp8_e4m3fn_scaled.safetensors", type = "wan" } },
@@ -118,6 +119,10 @@ internal static class VideoGeneration
             ["11"] = new { class_type = "CreateVideo", inputs = new { images = At("8"), fps = 24 } },
             ["9"] = new { class_type = "SaveVideo", inputs = new { video = At("11"), filename_prefix = "agentdeck/video", format = "auto", codec = "auto" } },
         };
+        if (start is null) return graph;
+        graph["20"] = new { class_type = "LoadImage", inputs = new { image = start } };
+        graph["5"] = new { class_type = "Wan22ImageToVideoLatent", inputs = new { vae = At("3"), width, height, length = p.Frames, batch_size = 1, start_image = At("20") } };
+        return graph;
     }
 
     /// <summary>Renders on ComfyUI and saves the mp4 in folder. Local chat models leave the GPU first, as for images.</summary>
@@ -128,7 +133,12 @@ internal static class VideoGeneration
     {
         using var client = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false }, handler is null) { BaseAddress = server, Timeout = TimeSpan.FromSeconds(60) };
         if (handler is null) await OllamaClient.ReleaseGpuAsync(ct);
-        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct);
+        var mp4 = await ImageGeneration.ComfyRunAsync(client, server, graph, "video", 3600, handler is null ? 1000 : 1, ct, manageLocalMemory: handler is null);
+        return await SaveAsync(mp4, folder, ct);
+    }
+
+    internal static async Task<string> SaveAsync(byte[] mp4, string folder, CancellationToken ct)
+    {
         if (mp4.Length < 12 || !mp4.AsSpan(4, 4).SequenceEqual("ftyp"u8)) throw new InvalidOperationException("ComfyUI did not return an mp4 video.");
         Directory.CreateDirectory(folder); var path = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".mp4");
         await File.WriteAllBytesAsync(path, mp4, ct); return path;

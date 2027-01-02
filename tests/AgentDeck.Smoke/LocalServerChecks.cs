@@ -40,10 +40,18 @@ internal static class LocalServerChecks
         var nano = new LocalModel("nemotron-3-nano:4b", ["completion"], Bytes: 2800000000L, Parameters: 4, ContextTokens: 131072);
         var shortText = TaskNeeds.Analyze("Write one four-word headline about spring rain. Only the headline.", null, false);
         var smallRoster = new Roster(false, false, [nano]);
-        Check(CapabilityRouter.SmallText(new Settings(), smallRoster, shortText, 9) == nano &&
-              CapabilityRouter.SmallText(new Settings(OffModels: [nano.Id]), smallRoster, shortText, 9) == null &&
-              CapabilityRouter.SmallText(new Settings(), smallRoster, shortText with { Browser = true }, 9) == null,
-              "Light text can avoid cold heavyweight models without bypassing disabled models or tool requirements");
+        var strong = nano with { Name = "qwen:8b", Parameters = 8, Bytes = 5800000000L };
+        CapabilityRoute ChatRoute(Roster pool, Settings? policy = null) =>
+            CapabilityRouter.Select(policy ?? new Settings(), pool, shortText, new WorkspaceAccess(), [], DateTimeOffset.Now);
+        Check(ChatRoute(smallRoster with { Models = [nano with { Loaded = true }, strong] }).Model == strong,
+            "A warm 4B model cannot displace an eligible cold 8B model on short text");
+        Check(ChatRoute(smallRoster with { Codex = true, Models = [nano with { Parameters = 0 }] }).Agent == Agent.Codex,
+            "Missing metadata uses the 4B tag and routes automatic text to an available plan");
+        Check(ChatRoute(smallRoster, new Settings(Mode: "Manual assignment", ManualAgent: Agent.Ollama, LocalModel: nano.Id)).Model == nano,
+            "An explicit model selection still works");
+        var blocked = false;
+        try { ChatRoute(smallRoster); } catch (InvalidOperationException ex) { blocked = ex.Message.Contains("7B"); }
+        Check(blocked, "With only a tiny local model available, automatic chat asks for a choice");
         var detail = LocalServers.StudioDetails(JsonSerializer.SerializeToElement(new { models = new[] { new
         {
             key = "qwen4-35b-a3b", type = "llm", size_bytes = 32935823904L, loaded_instances = Array.Empty<string>(),

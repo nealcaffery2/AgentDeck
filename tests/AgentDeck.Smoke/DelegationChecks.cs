@@ -121,11 +121,10 @@ internal static class DelegationChecks
         Check(MainWindow.MinorStop("continue", [new Entry("You", "a story about a 16 year old", []), new Entry("Claude", "I can't help with that.", [])])
             && MainWindow.MinorStop("the kids one", []) && !MainWindow.MinorStop("continue", [new Entry("You", "write a poem", []), new Entry("Claude", "kids love poems", [])]),
             "The minors hard stop reads the user's earlier messages in the chat too, so a follow-up cannot carry a stopped request to an unrestricted model");
-        Check(runtime.Contains("Rekit(narrow: true); uncensoredChats.Add(project.Id);") && runtime.Contains("session.SuccessfulActions == 0 && session.SuccessfulCalls == session.Calls")
-            && runtime.Contains("if (!screen && !ModelCatalog.Uncensored(route.Model?.Name ??") && runtime.Contains("!MinorStop(prompt, entries))"),
-            "A hand-off after a decline covers every engine, keeps the request's own tools only, and is skipped after a failed or declined tool call, for screen control and for the minors stop");
-        Check(runtime.Contains("&& !(needs.Explicit && !strict && uncensoredChats.Contains(project.Id)))") && runtime.Contains("if (Visible()) Note($\"{declinedBy} declined this request, and it was not handed on. {noStandIn}\");"),
-            "A Grok chat that was handed on keeps answering, and a decline nobody could take says why");
+        Check(runtime.Contains("Provider declined. No other model was contacted.") && !runtime.Contains("uncensoredChats.Add(project.Id)"),
+            "A provider decline stops the turn and is not handed to another model");
+        Check(runtime.Contains("AcpClient.IsPick(agent.Thinker)") && runtime.Contains("cannot take this task"),
+            "A named Grok or added agent that cannot take the task says so instead of being swapped");
         Check(Approvals.CodeTaskBlock(new AgentProfile("reader", "Reader", "Codex", Approvals: Approvals.ReadOnly)) is { } blocked && blocked.Contains("Read only") && Approvals.CodeTaskBlock(new AgentProfile("worker", "Worker", "Codex")) is null && Approvals.CodeTaskBlock(null) is null
             && runtime.Contains("if (worktreeRun && !orchestrate && Approvals.CodeTaskBlock(agent) is { } readOnly)") && Source("MainWindow.Objective.cs").Contains("?? ReadOnlyBlocker(code, Seat(provider), step)"),
             "A Read only agent is refused a Build or Full run and a team code task before any file is written");

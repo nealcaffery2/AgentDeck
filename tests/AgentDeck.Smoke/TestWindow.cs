@@ -13,6 +13,7 @@ internal static class TestWindow
     public static void IdlePc()
     {
         OllamaClient.TestFreeVram = 15;
+        LocalMemory.FreeGb = () => 64;
         typeof(ResourceGovernor).GetField("sampler", Any)!.SetValue(ResourceGovernor.Shared,
             (Func<CancellationToken, Task<ResourceSample>>)(_ => Task.FromResult(new ResourceSample(DateTimeOffset.Now, 5, 64, 48, 16, 15, 0, null, []))));
     }

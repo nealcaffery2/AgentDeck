@@ -8,6 +8,20 @@ internal static class ComfyChecks
 {
     public static async Task RunAsync(string[]? live = null)
     {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            Require(!ComfyUi.LocalOptions(folder.FullName).Any(), "Ordinary ComfyUI installs retain their startup options");
+            File.WriteAllText(Path.Combine(folder.FullName, "agentdeck-models.yaml"), "");
+            File.WriteAllText(Path.Combine(folder.FullName, "agentdeck-compact.flag"), "");
+            var options = ComfyUi.LocalOptions(folder.FullName).ToArray();
+            Require(options.Contains("--cache-none") && options.Contains("--disable-async-offload") &&
+                options.Contains("--disable-pinned-memory") && options.Last() == "ComfyUI-GGUF",
+                "Dedicated renderer frees intermediates and keeps the GGUF loader");
+        }
+        finally { folder.Delete(true); }
+        Require(ImageGeneration.RetainWeights(4) && !ImageGeneration.RetainWeights(3.99) &&
+            !ImageGeneration.RetainWeights(null), "Warm local weights require at least 4 GiB of known memory headroom");
         Require(ImageGeneration.ComfyFamily("") == "klein" && ImageGeneration.ComfyFamily("auto") == "klein" && ImageGeneration.ComfyFamily("ideogram") == "ideogram"
             && ImageGeneration.ComfyFamily("flux-schnell") == "flux-schnell" && ImageGeneration.ComfyFamily("realisticStockPhoto_v10.safetensors") == "sdxl"
             && ImageGeneration.ComfyFamily("flux3-image-klein-nvfp4.safetensors") == "klein", "Image model names pick the right ComfyUI graph, FLUX 3 Klein by default");
@@ -99,6 +113,15 @@ internal static class ComfyChecks
             && ImageGeneration.ComfyPick("auto", null, media).StartsWith("flux-2")
             && ImageGeneration.ComfyPick("ltx-2.5.gguf", null, media).StartsWith("flux-2"),
             "Cartoons, photorealism and named image models stay on compatible image graphs with mixed media installed");
+        var jarvis = new ComfyModels(["flux3-image-klein-nvfp4.safetensors", "flux-2-klein-4b.safetensors", "z_image_turbo_int8_convrot.safetensors", "Wan2.2.safetensors", "ltx-2.5.gguf"], ["animagine-xl-4.0-opt.safetensors", "sd_xl_base_1.0.safetensors", "wan_all_in_one.safetensors"]);
+        var names = ImageGeneration.ComfyNames(jarvis);
+        Require(names is ["FLUX 3 Klein", "FLUX.2 Klein", "Z-Image Turbo", "animagine-xl-4.0-opt", "sd_xl_base_1.0"] && names.All(n => ImageGeneration.ComfyLabel(ImageGeneration.ComfyPick(n, null, jarvis, 12)) == n), "The page lists every picture model and no video model, and each name makes its own model's picture");
+        Require(ImageGeneration.ComfyFromPicture(null, jarvis) == jarvis.Diffusion[1] && ImageGeneration.ComfyFromPicture("sdxl", jarvis) == jarvis.Checkpoints[0] && ImageGeneration.ComfyFromPicture("sdxl", jarvis with { Checkpoints = [] }) == jarvis.Diffusion[1]
+            && ImageGeneration.ComfyFromPicture(null, new(["z_image_turbo.safetensors"], [])) is null, "A character's picture goes to a model that can use it, or to none");
+        var disk = Directory.CreateTempSubdirectory("comfy-disk").FullName;
+        Directory.CreateDirectory(Path.Combine(disk, "ComfyUI", "models", "checkpoints", "anime")); File.WriteAllText(Path.Combine(disk, "ComfyUI", "models", "checkpoints", "anime", "pony.safetensors"), "");
+        var onDisk = ComfyUi.OnDisk(disk); Directory.Delete(disk, true);
+        Require(onDisk is { Diffusion: [], Checkpoints: [@"anime\pony.safetensors"] }, "Models on disk are listed before ComfyUI has run");
         try { ImageGeneration.ComfyPick("auto", null, new(["Wan2.2.safetensors"], [])); Require(false, "A video model is never picked for a picture"); }
         catch (InvalidOperationException ex) when (ex.Message.Contains("no image model")) { Console.WriteLine("PASS A video model is never picked for a picture"); }
         string Json(ImagePrompts p) => JsonSerializer.Serialize(ImageGeneration.ComfyGraph("flux-2-klein-4b.safetensors", p));
